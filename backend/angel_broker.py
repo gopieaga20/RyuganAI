@@ -512,7 +512,11 @@ def get_quote(symbol: str):
         ensure_master_loading()   # symbol mapping needs the master; callers fall back to Yahoo meanwhile
         return None
 
-    mapped_sym, info = _lookup_with_fuzzy(symbol)
+    idx = _INDEX_TOKENS.get(_map_symbol(symbol))            # indices: the NSE/NFO lookup has no BSE entries, so Sensex used to fall back to
+    if idx:                                                  # Yahoo, which runs about 15 minutes behind for BSE
+        mapped_sym, info = _map_symbol(symbol), {"exch": idx[0], "token": idx[1]}
+    else:
+        mapped_sym, info = _lookup_with_fuzzy(symbol)
     if not info:
         return None
 

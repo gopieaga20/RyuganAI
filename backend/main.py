@@ -2249,6 +2249,43 @@ async def _option_chart(symbol: str, interval: str, range_: str) -> dict:
     }], "error": None}}
 
 
+_ANGEL_LIVE_INDEX_CHARTS = {"^BSESN", "SENSEX"}
+
+
+def index_chart_payload(symbol: str, candles: list) -> Optional[dict]:
+    """Angel candles -> Yahoo-shaped chart JSON. chartPreviousClose = the last close of the session before the latest one (the day's change), not the first candle."""
+    if not candles:
+        return None
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    days = [datetime.datetime.fromtimestamp(c["t"], ist).date() for c in candles]
+    prev = next((candles[k]["c"] for k in range(len(candles) - 1, -1, -1) if days[k] != days[-1]), candles[0]["o"])
+    closes = [c["c"] for c in candles]
+    return {"chart": {"result": [{
+        "meta": {"symbol": symbol, "regularMarketPrice": closes[-1], "chartPreviousClose": prev, "dataSource": "angel"},
+        "timestamp": [c["t"] for c in candles],
+        "indicators": {"quote": [{"open": [c["o"] for c in candles], "high": [c["h"] for c in candles], "low": [c["l"] for c in candles],
+                                  "close": closes, "volume": [c["v"] for c in candles]}]},
+    }], "error": None}}
+
+
+async def _index_chart(symbol: str, interval: str, range_: str) -> Optional[dict]:
+    """Intraday index candles from Angel (live), or None so the caller falls back to Yahoo."""
+    days = min(_OPTION_CHART_DAYS.get(range_, 30), 60)
+    key = ("angel-index", symbol, interval, range_)
+    cached = _candle_cache_get(key)
+    if cached is not None:
+        return cached
+    try:
+        candles = await asyncio.to_thread(get_angel_historical, symbol, interval, days)
+    except Exception as e:
+        print(f"[WARN] Angel index chart {symbol}: {e}")
+        return None
+    out = index_chart_payload(symbol, candles or [])
+    if out:
+        _candle_cache_put(key, out)
+    return out
+
+
 def _aggregate_yearly(chart_json: dict) -> dict:
     """Yahoo has no yearly interval, so roll its monthly candles up into calendar years
     (open = first month's open, close = last month's close, high/low = extremes, volume = sum).
@@ -2324,6 +2361,12 @@ async def get_yahoo_chart(symbol: str, interval: str = "15m", range: str = "3mo"
         angel_data = await asyncio.to_thread(get_angel_quote, symbol)
         if angel_data:
             return JSONResponse(content=angel_data)
+
+    # Sensex: Yahoo's BSE data is about 15 minutes late, so intraday charts come from Angel (live) when it is up, else Yahoo as before.
+    if symbol.upper() in _ANGEL_LIVE_INDEX_CHARTS and interval in _ANGEL_INTRADAY:
+        live = await _index_chart(symbol.upper(), interval, range)
+        if live:
+            return JSONResponse(content=live)
 
     # Real option contracts aren't on Yahoo — serve Angel's candles in Yahoo's response shape.
     if _OPTION_SYMBOL_RE.match(symbol.upper()):
