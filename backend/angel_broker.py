@@ -12,6 +12,15 @@ import threading
 import time
 import pyotp # type: ignore
 from datetime import datetime, timedelta
+from datetime import timezone as _tz
+
+_IST = _tz(timedelta(hours=5, minutes=30))
+
+
+def _now_ist() -> datetime:
+    """Current India time as a naive datetime. Angel reads candle from/to dates as IST, and the VM runs in UTC:
+    datetime.now() there was 5.5 hours behind, so today's candles were cut off (the Sensex chart showed no data for today)."""
+    return datetime.now(_IST).replace(tzinfo=None)
 
 # ── Module-level singletons ───────────────────────────────────────────────────
 _angel_obj = None          # SmartConnect instance (stateful session)
@@ -393,7 +402,7 @@ def search_option_contracts(query: str, limit: int = 40):
     else:
         underlyings = [u for u in _options_index if u in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY")]
 
-    now = datetime.now()
+    now = _now_ist()
     hits = []
     for u in underlyings:
         for c in _options_index[u]:
@@ -647,7 +656,7 @@ def get_historical(symbol: str, interval: str = "15m", days: int = 90):
         return None
 
     step = timedelta(days=_CHUNK_DAYS.get(angel_interval, 90))
-    end = datetime.now()
+    end = _now_ist()
     start_all = end - timedelta(days=days)
     by_ts = {}
     first_call = True

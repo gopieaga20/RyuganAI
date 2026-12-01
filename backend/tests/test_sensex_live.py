@@ -38,3 +38,13 @@ def test_index_chart_payload_uses_the_previous_session_close():
     assert m["regularMarketPrice"] == 105.0 and m["chartPreviousClose"] == 110.0
     assert len(j["chart"]["result"][0]["timestamp"]) == 3
     assert main.index_chart_payload("^BSESN", []) is None
+
+
+def test_history_window_ends_at_india_time_even_on_a_utc_server(monkeypatch):
+    windows = []
+    monkeypatch.setattr(ab, "get_angel_client", lambda: object())
+    monkeypatch.setattr(ab, "_is_loaded", True)
+    monkeypatch.setattr(ab, "_fetch_window", lambda client, info, iv, start, end: (windows.append(end) or [], None))
+    ab.get_historical("^BSESN", "15m", 2)
+    ist_now = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).replace(tzinfo=None)
+    assert abs((windows[0] - ist_now).total_seconds()) < 60

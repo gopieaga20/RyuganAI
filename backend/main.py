@@ -1932,7 +1932,7 @@ async def get_option_chain(underlying: str, expiry: Optional[str] = None, strike
             raise HTTPException(status_code=400, detail=f"Unknown expiry '{expiry}' for {underlying}.")
         chosen_expiry = expiry
     else:
-        today = datetime.datetime.now()
+        today = autotrader.now_ist().replace(tzinfo=None)          # India time: the VM runs in UTC
         future = [e for e in all_expiries if _parse_angel_expiry(e) >= today]
         chosen_expiry = future[0] if future else all_expiries[0]
 
