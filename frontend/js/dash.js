@@ -21,7 +21,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-let sel = { sym: 'NIFTY 50', tf: '15m', candles: [], news: null };
+let sel = { sym: 'NIFTY 50', tf: '15m', candles: [], news: null, pcr: null };   // pcr: from the option-chain pane, one of the votes
 let chainExpiry = null;
 
 /* ───────────── helpers ───────────── */
@@ -90,7 +90,8 @@ function renderStrategyPane() {
   const tf = CHART_TF.find(x => x.key === sel.tf) || CHART_TF[2];
   const scan = Scanner.results.get(sel.sym.toUpperCase());
   const vis = ChartView.visible();                         // in replay mode: only the candles shown so far
-  const chart = vis.length >= 60 ? evaluate(vis, { intraday: tf.intraday, news: sel.news?.headlines?.length ? sel.news.sentiment : null, disable: getDisabled(), callRule: getCallRule() }) : null;
+  const chart = vis.length >= 60 ? evaluate(vis, { intraday: tf.intraday, news: sel.news?.headlines?.length ? sel.news.sentiment : null, disable: getDisabled(), callRule: getCallRule(),
+    pcr: ChartView.replaying ? null : sel.pcr }) : null;         // replay shows the past: today's PCR does not apply to it
   ChartView.setLevels(chart?.ok && chart.call !== 'WAIT' ? chart.levels : null);
   if (scan?.ok && !ChartView.replaying) showCall(scan.call, scan.confidence, '15m + 5m');
   else if (chart?.ok) showCall(chart.call, chart.confidence, tf.label + (ChartView.replaying ? ' · replay' : ''));
@@ -168,6 +169,8 @@ function renderChain(el, d) {
   const rows = d.rows || [];
   if (!rows.length) { el.innerHTML = '<div class="empty-state">No strikes returned.</div>'; return; }
   const st = computeChainStats(rows);
+  const pcrNow = st ? st.pcr : null;
+  if (pcrNow !== sel.pcr && !chainExpiry) { sel.pcr = pcrNow; renderStrategyPane(); }   // the vote uses the nearest expiry's PCR
   const maxOi = Math.max(1, ...rows.flatMap(r => [r.ce?.oi || 0, r.pe?.oi || 0]));
   const step = rows.length > 1 ? Math.abs(rows[1].strike - rows[0].strike) : 50;
   const sug = Scanner.results.get(sel.sym.toUpperCase())?.option;
@@ -198,6 +201,7 @@ function renderChain(el, d) {
 /* ───────────── selection / wiring ───────────── */
 export async function selectSymbol(sym, tf) {
   sel.sym = (sym || 'NIFTY 50').trim();
+  sel.pcr = null;                                   // the new symbol's chain sets it when it loads
   if (tf) sel.tf = tf;
   sel.candles = []; sel.news = null; chainExpiry = null;
   ChartView.reset(sel.sym);                      // clear the old symbol's chart, levels and gap lines straight away

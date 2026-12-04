@@ -45,8 +45,8 @@ SCENARIOS = {
 }
 
 
-def run_js(candles, ends, intraday, news, disable=None, rule="score"):
-    p = subprocess.run([NODE, DUMP], input=json.dumps({"candles": candles, "ends": ends, "intraday": intraday, "news": news, "disable": disable or [], "rule": rule}),
+def run_js(candles, ends, intraday, news, disable=None, rule="checklist", pcr=None):
+    p = subprocess.run([NODE, DUMP], input=json.dumps({"candles": candles, "ends": ends, "intraday": intraday, "news": news, "disable": disable or [], "rule": rule, "pcr": pcr}),
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout)
@@ -54,14 +54,15 @@ def run_js(candles, ends, intraday, news, disable=None, rule="score"):
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize("name", list(SCENARIOS))
-@pytest.mark.parametrize("intraday,news", [(True, None), (True, "BULLISH"), (False, "BEARISH")])
-def test_python_vote_matches_javascript(name, intraday, news):
+@pytest.mark.parametrize("intraday", [True, False])
+@pytest.mark.parametrize("rule", ["checklist", "all", "score"])
+def test_python_vote_matches_javascript(name, intraday, rule):
     candles = make_candles(**SCENARIOS[name])
     ends = list(range(60, len(candles), 9))
-    js = run_js(candles, ends, intraday, news)
+    js = run_js(candles, ends, intraday, None, rule=rule)
     for row in js:
-        py = sv.evaluate(candles[: row["end"] + 1], intraday=intraday, news_label=news)
-        where = f"{name} end={row['end']}"
+        py = sv.evaluate(candles[: row["end"] + 1], intraday=intraday, rule=rule)
+        where = f"{name} {rule} end={row['end']}"
         assert py["call"] == row["call"], where
         assert py["confidence"] == row["confidence"], where
         assert py["score"] == row["score"] and py["maxScore"] == row["maxScore"], where
@@ -69,45 +70,6 @@ def test_python_vote_matches_javascript(name, intraday, news):
         assert py["atr"] == pytest.approx(row["atr"], abs=1e-6), where
         assert py["rsi"] == pytest.approx(row["rsi"], abs=1e-6), where
         assert [(v["id"], v["vote"], v["weight"]) for v in py["votes"]] == [(v["id"], v["vote"], v["weight"]) for v in row["votes"]], where
-
-
-def test_calls_actually_occur_in_the_fixtures():
-    """Guard against a vacuous parity test: the scenarios must produce real BUY CE / BUY PE calls."""
-    calls = set()
-    for name, kw in SCENARIOS.items():
-        c = make_candles(**kw)
-        for e in range(60, len(c), 9):
-            calls.add(sv.evaluate(c[: e + 1])["call"])
-    assert {"BUY CE", "BUY PE", "WAIT"} <= calls
-
-
-def test_too_few_candles():
-    r = sv.evaluate(make_candles(30, 0.1, 1, 0.5, 1))
-    assert r["call"] == "WAIT" and not r["ok"]
-
-
-def test_combine_rules():
-    ce = {"ok": True, "call": "BUY CE", "confidence": 70}
-    assert sv.combine(ce, {"ok": True, "call": "BUY PE"})["call"] == "WAIT"
-    assert sv.combine(ce, {"ok": True, "call": "BUY CE"})["confidence"] == 75
-    assert sv.combine(ce, {"ok": True, "call": "WAIT"})["call"] == "BUY CE"
-
-
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize("name", list(SCENARIOS))
-def test_smart_money_vote_matches_javascript_on_every_bar(name):
-    """The SMC vote is rare, so check it on EVERY bar (the general test samples one bar in nine)."""
-    candles = make_candles(**SCENARIOS[name])
-    ends = list(range(60, len(candles)))
-    js = run_js(candles, ends, True, None)
-    nonzero = 0
-    for e, r in zip(ends, js):
-        py = sv.evaluate(candles[: e + 1], intraday=True, news_label=None)
-        want = next(v["vote"] for v in r["votes"] if v["id"] == "smc")
-        got = next(v["vote"] for v in py["votes"] if v["id"] == "smc")
-        assert got == want, f"{name} bar {e}: python {got} vs javascript {want}"
-        nonzero += want != 0
-    assert nonzero >= 0
 
 
 def make_impulsive(n, seed):
@@ -135,83 +97,91 @@ def make_impulsive(n, seed):
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize("seed", [1, 2, 3, 4])
-def test_smart_money_vote_matches_javascript_on_bursty_markets(seed):
-    candles = make_impulsive(520, seed)
+@pytest.mark.parametrize("source", ["uptrend", "downtrend", "choppy_big", "burst1", "burst2", "burst3"])
+def test_every_part_matches_javascript_on_every_bar(source):
+    """S/R, trend lines and patterns are events on a few bars, so check every bar, not one in nine."""
+    candles = make_impulsive(420, int(source[-1])) if source.startswith("burst") else make_candles(**SCENARIOS[source])
     ends = list(range(60, len(candles)))
-    js = run_js(candles, ends, True, None)
-    nonzero = 0
+    js = run_js(candles, ends, True, None, rule="checklist")
+    counts = {}
     for e, r in zip(ends, js):
-        py = sv.evaluate(candles[: e + 1], intraday=True, news_label=None)
-        want = next(v["vote"] for v in r["votes"] if v["id"] == "smc")
-        got = next(v["vote"] for v in py["votes"] if v["id"] == "smc")
-        assert got == want, f"seed {seed} bar {e}: python {got} vs javascript {want}"
-        nonzero += want != 0
-    # setups are rare with the LuxAlgo rules; test_the_smc_fixtures_exercise_the_whole_indicator checks that votes do occur in the longer fixtures
+        py = sv.evaluate(candles[: e + 1], intraday=True)
+        assert [(v["id"], v["vote"]) for v in py["votes"]] == [(v["id"], v["vote"]) for v in r["votes"]], f"{source} bar {e}"
+        assert py["call"] == r["call"], f"{source} bar {e}"
+        for v in r["votes"]:
+            if v["vote"]:
+                counts[v["id"]] = counts.get(v["id"], 0) + 1
+    assert counts.get("emavwap", 0) and counts.get("rsi", 0) and counts.get("pohlc", 0), counts
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize("source", ["trend", "down", "choppy", "burst1", "burst2", "burst3"])
-def test_support_resistance_vote_matches_javascript_on_every_bar(source):
-    if source.startswith("burst"):
-        candles = make_impulsive(600, int(source[-1]) + 20)
-    else:
-        candles = make_candles(**SCENARIOS[{"trend": "uptrend", "down": "downtrend", "choppy": "choppy_big"}[source]])
-    ends = list(range(60, len(candles)))
-    js = run_js(candles, ends, True, None)
-    nonzero = 0
-    for e, r in zip(ends, js):
-        py = sv.evaluate(candles[: e + 1], intraday=True, news_label=None)
-        want = next(v["vote"] for v in r["votes"] if v["id"] == "sr")
-        got = next(v["vote"] for v in py["votes"] if v["id"] == "sr")
-        assert got == want, f"{source} bar {e}: python {got} vs javascript {want}"
-        nonzero += want != 0
-    print(f"{source}: {nonzero} non-zero S/R votes compared")
-    if source.startswith("burst"):
-        assert nonzero >= 1
+def test_the_fixtures_exercise_every_part():
+    """Guard against a vacuous parity test: across the fixtures every part votes both ways at least once, and calls occur."""
+    seen, calls = set(), set()
+    fixtures = [make_candles(**kw) for kw in SCENARIOS.values()] + [make_impulsive(420, s) for s in (1, 2, 3)]
+    for c in fixtures:
+        for e in range(60, len(c)):
+            r = sv.evaluate(c[: e + 1])
+            calls.add(r["call"])
+            seen |= {(v["id"], v["vote"]) for v in r["votes"] if v["vote"]}
+    for pid in [p for p in sv.STRATEGIES if p != "pcr"]:          # PCR needs a live chain; its own tests feed it
+        assert (pid, 1) in seen and (pid, -1) in seen, (pid, sorted(seen))
+    assert {"BUY CE", "BUY PE", "WAIT"} <= calls
 
 
-@pytest.mark.skipif(NODE is None, reason="node is not installed")
-def test_support_resistance_is_shown_but_does_not_change_the_call():
-    """Weight 0: the row appears in the strategy check, but the score, the maximum and the call are exactly what they were without it."""
-    candles = make_candles(**SCENARIOS["uptrend"])
-    py = sv.evaluate(candles, intraday=True, news_label=None)
-    sr = next(v for v in py["votes"] if v["id"] == "sr")
-    assert sr["weight"] == 0
-    others = [v for v in py["votes"] if v["id"] != "sr"]
-    assert py["score"] == sum(v["vote"] * v["weight"] for v in others)
-    assert py["maxScore"] == sum(v["weight"] for v in others)
-    daily = sv.evaluate(candles, intraday=False, news_label=None)
-    assert all(v["id"] != "sr" for v in daily["votes"])              # previous-day levels mean nothing on daily candles
+def test_too_few_candles():
+    r = sv.evaluate(make_candles(30, 0.1, 1, 0.5, 1))
+    assert r["call"] == "WAIT" and not r["ok"]
 
 
-# ───────────── strategies switched off in Profile > Strategies ─────────────
+def test_combine_rules():
+    ce = {"ok": True, "call": "BUY CE", "confidence": 70}
+    assert sv.combine(ce, {"ok": True, "call": "BUY PE"})["call"] == "WAIT"
+    assert sv.combine(ce, {"ok": True, "call": "BUY CE"})["confidence"] == 75
+    assert sv.combine(ce, {"ok": True, "call": "WAIT"})["call"] == "BUY CE"
+
+
+def V(**kw):
+    return [{"id": k, "vote": v, "weight": 1} for k, v in kw.items()]
+
+
+def test_checklist_rule():
+    assert sv.checklist(V(emavwap=1, rsi=1, sr=0, pohlc=1, trendline=1, pattern=0))["dir"] == 1
+    assert sv.checklist(V(emavwap=-1, rsi=-1, sr=-1, pohlc=-1, trendline=0, pattern=0))["dir"] == -1
+    assert sv.checklist(V(emavwap=1, rsi=1, sr=0, pohlc=1, trendline=0, pattern=0))["dir"] == 0          # only 1 confirming part
+    assert sv.checklist(V(emavwap=1, rsi=1, sr=-1, pohlc=1, trendline=1, pattern=1))["dir"] == 0         # one points the other way
+    assert sv.checklist(V(emavwap=1, rsi=0, sr=1, pohlc=1, trendline=1, pattern=1))["dir"] == 0          # the core must both agree
+    assert sv.checklist(V(emavwap=1, rsi=-1, sr=1, pohlc=1, trendline=1, pattern=1))["dir"] == 0
+    r = sv.checklist(V(emavwap=1, rsi=1, pohlc=1))                                                        # with only one confirming part on, it must agree
+    assert r["dir"] == 1 and r["agree"] == 3
+    assert sv.checklist(V(emavwap=1, rsi=1))["dir"] == 1                                                  # no confirming parts on: the core decides
+    assert sv.checklist(V(sr=1, pohlc=1, trendline=0, pattern=0))["dir"] == 1                             # core off: the others lean and agree
+    assert sv.checklist(V(sr=1, pohlc=-1))["dir"] == 0
+
+
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize("name", ["uptrend", "choppy_big"])
-@pytest.mark.parametrize("disable", [["smc"], ["news", "volume", "fvg"], ["trend", "rsi", "vwap", "structure", "fvg", "volume", "smc", "news"]])
-def test_disabled_strategies_give_the_same_answer_in_python_and_javascript(name, disable):
+@pytest.mark.parametrize("disable", [["pattern"], ["sr", "pohlc"], ["emavwap", "rsi"], ["emavwap", "rsi", "sr", "pohlc", "trendline", "pattern"]])
+def test_disabled_parts_give_the_same_answer_in_python_and_javascript(name, disable):
     candles = make_candles(**SCENARIOS[name])
-    ends = list(range(60, len(candles), 9))
-    js = run_js(candles, ends, True, "BULLISH", disable)
+    ends = list(range(60, len(candles), 7))
+    js = run_js(candles, ends, True, None, disable, rule="checklist")
     for row in js:
-        py = sv.evaluate(candles[: row["end"] + 1], intraday=True, news_label="BULLISH", disable=disable)
+        py = sv.evaluate(candles[: row["end"] + 1], intraday=True, disable=disable)
         where = f"{name} {disable} end={row['end']}"
-        assert (py["call"], py["confidence"], py["score"], py["maxScore"]) == (row["call"], row["confidence"], row["score"], row["maxScore"]), where
-        assert [v["id"] for v in py["votes"]] == [v["id"] for v in row["votes"]], where
+        assert py["call"] == row["call"] and py["confidence"] == row["confidence"], where
+        assert [(v["id"], v["vote"]) for v in py["votes"]] == [(v["id"], v["vote"]) for v in row["votes"]], where
         assert not {v["id"] for v in py["votes"]} & set(disable), where
 
 
-def test_a_disabled_strategy_casts_no_vote_and_the_score_is_rescaled():
+def test_with_every_part_off_the_answer_is_wait_not_a_crash():
     c = make_candles(**SCENARIOS["uptrend"])
-    full = sv.evaluate(c)
-    part = sv.evaluate(c, disable=["trend", "smc"])
-    assert "trend" not in [v["id"] for v in part["votes"]] and part["maxScore"] == full["maxScore"] - 4
-
-
-def test_with_every_weighted_strategy_off_the_answer_is_wait_not_a_crash():
-    c = make_candles(**SCENARIOS["uptrend"])
-    r = sv.evaluate(c, disable=[i for i, w in sv.STRATEGIES.items() if w > 0])
+    r = sv.evaluate(c, disable=list(sv.STRATEGIES))
     assert r["call"] == "WAIT" and r["confidence"] == 0 and r["maxScore"] == 0 and "switched on" in r["reason"]
+
+
+def test_daily_candles_leave_out_the_intraday_parts():
+    r = sv.evaluate(make_candles(**SCENARIOS["uptrend"]), intraday=False)
+    assert [v["id"] for v in r["votes"]] == ["rsi", "trendline", "pattern"]
 
 
 # ───────────── the LuxAlgo SMC port: everything it computes, bar by bar ─────────────
@@ -294,39 +264,25 @@ def test_luxalgo_rules_on_a_hand_made_series():
     assert all(o["mitigatedAt"] is None or o["mitigatedAt"] >= o["formedAt"] for o in r["obs"])
 
 
-# ───────────── call rule "all": every switched-on strategy must agree ─────────────
-FOUR = ["trend", "rsi", "volume", "news", "sr"]          # switched off below: only structure, FVG, SMC and VWAP count
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize("name", ["uptrend", "downtrend", "choppy_big"])
-def test_call_rule_all_gives_the_same_answer_in_python_and_javascript(name):
-    candles = make_candles(**SCENARIOS[name])
-    ends = list(range(60, len(candles), 3))
-    js = run_js(candles, ends, True, "BULLISH", FOUR, "all")
-    calls = set()
+@pytest.mark.parametrize("pcr", [1.35, 0.7, 1.0])
+def test_pcr_part_matches_javascript(pcr):
+    candles = make_candles(**SCENARIOS["uptrend"])
+    ends = list(range(60, len(candles), 5))
+    js = run_js(candles, ends, True, None, rule="checklist", pcr=pcr)
     for row in js:
-        py = sv.evaluate(candles[: row["end"] + 1], intraday=True, news_label="BULLISH", disable=FOUR, rule="all")
-        where = f"{name} end={row['end']}"
-        assert (py["call"], py["confidence"], py["score"], py["maxScore"]) == (row["call"], row["confidence"], row["score"], row["maxScore"]), where
-        calls.add(py["call"])
-    assert "WAIT" in calls
+        py = sv.evaluate(candles[: row["end"] + 1], intraday=True, pcr=pcr)
+        assert py["call"] == row["call"] and py["confidence"] == row["confidence"], row["end"]
+        assert [(v["id"], v["vote"]) for v in py["votes"]] == [(v["id"], v["vote"]) for v in row["votes"]], row["end"]
+        assert py["votes"][-1]["id"] == "pcr"
 
 
-def test_call_rule_all_needs_every_weighted_strategy_to_agree():
+def test_pcr_is_left_out_without_a_chain_and_read_from_open_interest():
     c = make_candles(**SCENARIOS["uptrend"])
-    seen = set()
-    for e in range(60, len(c)):
-        r = sv.evaluate(c[: e + 1], intraday=True, disable=FOUR, rule="all")
-        voters = [v["vote"] for v in r["votes"] if v["weight"] > 0]
-        assert {v["id"] for v in r["votes"]} <= {"structure", "fvg", "smc", "vwap"}
-        if r["call"] == "BUY CE":
-            assert all(x == 1 for x in voters) and r["confidence"] == 95
-        elif r["call"] == "BUY PE":
-            assert all(x == -1 for x in voters) and r["confidence"] == 95
-        seen.add(r["call"])
-    assert "WAIT" in seen
-    # the weighted rule is looser: whatever the all-agree rule calls, the score rule calls too (same direction) when the score reaches 3
-    full = sv.evaluate(c, intraday=True, disable=FOUR, rule="score")
-    assert full["call"] in ("WAIT", "BUY CE", "BUY PE")
-
+    assert "pcr" not in [v["id"] for v in sv.evaluate(c)["votes"]]
+    assert "pcr" not in [v["id"] for v in sv.evaluate(c, pcr=float("nan"))["votes"]]
+    assert next(v for v in sv.evaluate(c, pcr=0.6)["votes"] if v["id"] == "pcr")["vote"] == -1
+    rows = [{"strike": 100, "ce": {"oi": 1000}, "pe": {"oi": 1500}}, {"strike": 110, "ce": {"oi": 1000}, "pe": None}]
+    assert sv.chain_pcr(rows) == 0.75 and sv.chain_pcr([]) is None and sv.chain_pcr([{"strike": 1, "ce": None, "pe": {"oi": 5}}]) is None

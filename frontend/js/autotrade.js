@@ -58,7 +58,7 @@ export async function refreshAutoTrade() {
   const custom = Object.keys(st.symbols || {}).length;
   DOM.setText('at-rules', `Buys the ATM option when confidence ≥ ${st.min_confidence}% · max ${st.max_trades_per_day} new trades a day · max ${st.max_positions} open · one per stock · ` +
     `default stop −${pct(st.sl_pct)}% / target +${pct(st.tp_pct)}% of the premium · Nifty ${st.nifty_qty} units · ${custom ? `${custom} stock${custom > 1 ? 's' : ''} with their own settings · ` : ''}` +
-    `${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}${st.nifty_agree ? 'stocks must agree with the Nifty · ' : ''}entries ${hm(st.entry_from_min ?? 690)}–${hm(st.entry_to_min ?? 870)} IST${st.auto_stocks ? '' : ' · stocks: alerts only'}`);
+    `${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}${st.nifty_agree ? 'stocks must agree with the Nifty · ' : ''}${st.pcr_exit !== false ? 'PCR exit on · ' : ''}entries ${hm(st.entry_from_min ?? 690)}–${hm(st.entry_to_min ?? 870)} IST${st.auto_stocks ? '' : ' · stocks: alerts only'}`);
   DOM.setText('at-today', `${s.orders_today} / ${st.max_trades_per_day}`);
   lastOrders = s.orders || [];
   renderScan(s.last_scan);
@@ -133,6 +133,7 @@ function applySettingsView(d) {
   $('as-conf').value = s.min_confidence; $('as-maxpos').value = s.max_positions; $('as-maxday').value = s.max_trades_per_day;
   $('as-sl').value = pct(s.sl_pct); $('as-tp').value = pct(s.tp_pct); $('as-lots').value = s.lots;
   $('as-auto-stocks').checked = !!s.auto_stocks;
+  if ($('as-pcr-exit')) $('as-pcr-exit').checked = s.pcr_exit !== false;
   $('as-budget').value = s.premium_per_trade; $('as-cooldown').value = s.sl_cooldown_min;
   $('as-samedir').value = s.max_same_direction; $('as-stopsday').value = s.max_stops_per_day; $('as-niftyagree').checked = !!s.nifty_agree;
   $('as-nifty-day').value = s.nifty_max_per_day; $('as-stock-day').value = s.stock_max_per_day; $('as-product').value = s.product;
@@ -174,7 +175,7 @@ async function saveSettings() {
     const d = await post('/api/autotrade/settings', {
       min_confidence: Math.round(num('as-conf', 85)), max_positions: Math.round(num('as-maxpos', 5)), max_trades_per_day: Math.round(num('as-maxday', 5)),
       sl_pct: g.sl, tp_pct: g.tp, lots: g.lots, max_same_direction: Math.max(0, Math.round(num('as-samedir', 2))), max_stops_per_day: Math.max(0, Math.round(num('as-stopsday', 2))),
-      auto_stocks: $('as-auto-stocks').checked, premium_per_trade: Math.max(0, Math.round(num('as-budget', 15000))), sl_cooldown_min: Math.max(0, Math.round(num('as-cooldown', 60))),
+      auto_stocks: $('as-auto-stocks').checked, pcr_exit: $('as-pcr-exit')?.checked ?? true, premium_per_trade: Math.max(0, Math.round(num('as-budget', 15000))), sl_cooldown_min: Math.max(0, Math.round(num('as-cooldown', 60))),
       nifty_agree: $('as-niftyagree').checked, nifty_max_per_day: g.nifty, stock_max_per_day: g.stock, product: g.product,
       universe: settingsRows.map(r => r.symbol), symbols,
     });
@@ -190,7 +191,7 @@ async function resetSettings() {
   try {
     applySettingsView(await post('/api/autotrade/settings', {
       min_confidence: 85, max_positions: 5, max_trades_per_day: 5, sl_pct: 0.3, tp_pct: 0.3, lots: 1, nifty_max_per_day: 3, stock_max_per_day: 1,
-      premium_per_trade: 15000, sl_cooldown_min: 60, auto_stocks: false,
+      premium_per_trade: 15000, sl_cooldown_min: 60, auto_stocks: false, pcr_exit: true,
       product: 'INTRADAY', max_same_direction: 2, max_stops_per_day: 2, nifty_agree: true, symbols: {}, universe: settingsRows.map(r => r.symbol),
     }));
     $('as-msg').style.color = 'var(--green)'; $('as-msg').textContent = 'Reset to defaults.';

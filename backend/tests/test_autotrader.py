@@ -611,7 +611,7 @@ def test_strategies_switched_off_are_left_out_of_the_scan_and_news_is_not_fetche
     assert seen["disable"] == [["news", "smc"]] * 2 and fetched == []                 # both timeframes, and no headline request
     deps.disabled_strategies = None
     run(at.scan_symbol("TCS", deps))
-    assert fetched == ["TCS"]
+    assert fetched == []                                                               # news no longer votes, so headlines are never fetched
 
 
 def test_the_nifty_agreement_rule_works_with_a_single_strategy(patch_scan):
@@ -627,3 +627,48 @@ def test_the_nifty_agreement_rule_works_with_a_single_strategy(patch_scan):
     out = {r["symbol"]: r for r in run(at.run_cycle(MemStore(), cfg, make_deps(lots={"NIFTY": 65}), now=MON_10AM))}
     assert out["TCS"]["action"] == "SKIP" and "Nifty's own signal" in out["TCS"]["detail"]
 
+
+
+
+def test_the_scan_passes_the_live_pcr_to_the_vote(monkeypatch):
+    seen, asked = [], []
+
+    def fake_eval(c, **kw):
+        seen.append(kw.get("pcr"))
+        return {"ok": True, "call": "WAIT", "confidence": 0, "score": 0, "maxScore": 1, "votes": [], "reason": ""}
+    monkeypatch.setattr(at.sv, "evaluate", fake_eval)
+
+    async def candles(sym, iv, rng):
+        return [{"ts": i, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1} for i in range(80)]
+
+    async def pcr(und):
+        asked.append(und)
+        return 1.3
+    deps = at.Deps(fetch_candles=candles, fetch_headlines=None, get_contracts=lambda u: [], get_lot_size=lambda u: 1, fetch_ltp=None, fetch_pcr=pcr)
+    out = asyncio.run(at.scan_symbol("NIFTY 50", deps))
+    assert asked == ["NIFTY"] and seen == [1.3, 1.3] and out["pcr"] == 1.3
+    seen.clear(); asked.clear()
+    asyncio.run(at.scan_symbol("SENSEX", deps))                       # no NSE option chain: no PCR asked for
+    assert asked == [] and seen == [None, None]
+    deps.disabled_strategies = ["pcr"]
+    seen.clear()
+    asyncio.run(at.scan_symbol("NIFTY 50", deps))
+    assert asked == [] and seen == [None, None]
+
+
+def test_pcr_exit_rule_and_setting():
+    assert at.pcr_exit_reason(1, 0.75) == "PCR exit (0.75: calls heavy)"          # open CE, calls heavy: out
+    assert at.pcr_exit_reason(1, 0.95) is None and at.pcr_exit_reason(1, 1.5) is None
+    assert at.pcr_exit_reason(-1, 1.25) == "PCR exit (1.25: puts heavy)"          # open PE, puts heavy: out
+    assert at.pcr_exit_reason(-1, 1.1) is None and at.pcr_exit_reason(-1, 0.5) is None
+    assert at.pcr_exit_reason(1, None) is None and at.pcr_exit_reason(1, float("nan")) is None and at.pcr_exit_reason(0, 0.5) is None
+    assert at.DEFAULTS["pcr_exit"] is True and "pcr_exit" in at.USER_KEYS
+    assert at.merge_settings('{"pcr_exit": false}')["pcr_exit"] is False
+
+
+def test_the_settings_form_can_save_the_global_switches():
+    import main
+    fields = main.AutoTradeSettings.model_fields
+    for k in ("auto_stocks", "pcr_exit", "premium_per_trade", "sl_cooldown_min"):
+        assert k in fields, k                                                   # they were on the per-symbol model and silently dropped
+    assert "auto_stocks" not in main.SymbolSetting.model_fields

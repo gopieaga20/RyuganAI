@@ -4,10 +4,10 @@
 
 import { CONFIG } from './config.js';
 
-// Same defaults as backend/account.py until the server answers: VWAP alone.
-export const DEFAULT_ENABLED = ['vwap'];
-const ALL_IDS = ['trend', 'rsi', 'vwap', 'structure', 'fvg', 'volume', 'smc', 'sr', 'news'];
-const state = { disabled: ALL_IDS.filter(i => !DEFAULT_ENABLED.includes(i)), callRule: 'all', liveAllowed: false, loaded: false };
+// Same defaults as backend/account.py until the server answers: the six-part setup, all on, checklist rule.
+export const DEFAULT_ENABLED = ['emavwap', 'rsi', 'sr', 'pohlc', 'trendline', 'pattern', 'pcr'];
+export const CALL_RULES = ['checklist', 'all', 'score'];
+const state = { disabled: [], callRule: 'checklist', liveAllowed: false, loaded: false };
 
 /** [{id, enabled}] from /api/profile/settings -> ids that are switched off. Pure. */
 export const disabledFrom = settings => (settings?.strategies || []).filter(s => !s.enabled).map(s => s.id);
@@ -22,7 +22,7 @@ export function applySettings(settings) {
   if (!settings) return;
   const before = state.disabled.join(',') + '|' + state.callRule;
   state.disabled = disabledFrom(settings);
-  state.callRule = settings.call_rule === 'score' ? 'score' : 'all';
+  state.callRule = CALL_RULES.includes(settings.call_rule) ? settings.call_rule : 'checklist';
   state.liveAllowed = !!settings.live_allowed;
   state.loaded = true;
   if (typeof document !== 'undefined') {

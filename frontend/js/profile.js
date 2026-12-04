@@ -28,17 +28,20 @@ function say(id, text, ok = true) {
   el.textContent = text;
 }
 
-const DEFAULT_SET = ['vwap'];                 // same as backend/account.py DEFAULT_ENABLED
+const DEFAULT_SET = ['emavwap', 'rsi', 'sr', 'pohlc', 'trendline', 'pattern', 'pcr'];   // same as backend/account.py DEFAULT_ENABLED
 const WHAT = {
-  trend: 'Three moving averages stacked in order, price above (or below) all of them',
-  rsi: 'RSI 55-75 bullish, 25-45 bearish; the extremes are ignored',
-  vwap: "Price above or below the day's VWAP",
-  structure: 'Direction of the latest higher-high / lower-low break',
-  fvg: 'Price retests a fresh fair value gap and holds it',
-  volume: 'A candle on 1.5x average volume closing up or down',
-  smc: 'LuxAlgo SMC: internal trend, an unmitigated order block tapped, price in discount (long) or premium (short)',
-  sr: "Previous day's high / low and swing levels (shown, carries no weight)",
-  news: "The stock's own headlines from the last 24 hours",
+  emavwap: "Core: price above the day's VWAP and a rising 9 EMA (bullish), below both with a falling 9 EMA (bearish)",
+  rsi: 'Core: RSI 55-75 bullish, 25-45 bearish; the extremes are ignored',
+  sr: "Breakout, break-and-retest or rejection of the previous day's high / low and swing levels",
+  pohlc: "Price above the previous day's pivot (H+L+C)/3 and its close (bullish), below both (bearish)",
+  trendline: 'Lines through the last two swing lows / highs: a fresh break of the line, or riding it in a trending swing',
+  pattern: 'Double top / bottom, ascending / descending triangle, bull / bear flag breakouts; engulfing or pin bar at a level',
+  pcr: 'Live option chain, nearest expiry, 8 strikes around the money: PCR above 1.2 bullish, below 0.8 bearish. Not in backtests (no history)',
+};
+const RULE_TEXT = {
+  checklist: (core, oth) => `A call needs ${core ? 'EMA 9 + VWAP and RSI (the switched-on core) to agree, plus ' : ''}${Math.min(2, oth)} of the ${oth} confirming parts, with none pointing the other way.`,
+  all: n => `A call needs all ${n} switched-on parts to agree. The more you switch on, the rarer the calls.`,
+  score: n => `Each part votes +1 / -1; a call needs the total to reach ±${CALL_SCORE} (${n} on).`,
 };
 
 /* ───────────── menu and tabs ───────────── */
@@ -103,11 +106,11 @@ function weightOf(id) { return (settings?.strategies || []).find(s => s.id === i
 
 function renderStrategies() {
   const body = $('pf-strat-body'); if (!body || !settings) return;
-  $('pf-call-rule').value = settings.call_rule === 'score' ? 'score' : 'all';
+  $('pf-call-rule').value = ['checklist', 'all', 'score'].includes(settings.call_rule) ? settings.call_rule : 'checklist';
   body.innerHTML = STRATEGIES.map(s => {
     const on = (settings.strategies.find(x => x.id === s.id)?.enabled) !== false;
     return `<tr class="${on ? '' : 'off'}" data-id="${s.id}"><td><label class="at-switch-wrap sm"><input type="checkbox" class="pf-strat-on" ${on ? 'checked' : ''}><span class="at-slider"></span></label></td>
-      <td><b>${esc(s.name)}</b></td><td>${weightOf(s.id) || '0 (shown only)'}</td><td class="muted small">${esc(WHAT[s.id] || '')}</td></tr>`;
+      <td><b>${esc(s.name)}</b>${s.core ? ' <span class="pill">core</span>' : ''}</td><td>${weightOf(s.id)}</td><td class="muted small">${esc(WHAT[s.id] || '')}</td></tr>`;
   }).join('');
   stratSummary();
 }
@@ -115,16 +118,14 @@ function renderStrategies() {
 function chosen() { return [...document.querySelectorAll('#pf-strat-body tr')].filter(tr => tr.querySelector('.pf-strat-on').checked).map(tr => tr.dataset.id); }
 
 function stratSummary() {
-  const ids = chosen(), total = ids.reduce((a, i) => a + weightOf(i), 0), el = $('pf-strat-sum'), all = $('pf-call-rule').value === 'all';
-  const voters = ids.filter(i => weightOf(i) > 0).length;
+  const ids = chosen(), el = $('pf-strat-sum'), rule = $('pf-call-rule').value;
   document.querySelectorAll('#pf-strat-body tr').forEach(tr => tr.classList.toggle('off', !tr.querySelector('.pf-strat-on').checked));
-  const ok = all ? voters > 0 : total >= CALL_SCORE;
+  const core = ids.filter(i => STRATEGIES.find(s => s.id === i)?.core).length, oth = ids.length - core;
+  const ok = ids.length > 0 && (rule !== 'score' || ids.length >= CALL_SCORE);
   el.classList.toggle('bad', !ok);
-  el.textContent = all
-    ? (ok ? `${ids.length} of ${STRATEGIES.length} on. A call needs all ${voters} that carry weight to agree. The more you switch on, the rarer the calls.`
-      : 'No strategy with a vote weight is on, so no call could ever appear. Switch one on.')
-    : (ok ? `${ids.length} of ${STRATEGIES.length} on. Maximum score ${total}; a call needs ±${CALL_SCORE}.`
-      : `Maximum score would be ${total}: a call needs ±${CALL_SCORE}, so no call could ever appear. Switch more strategies on.`);
+  el.textContent = !ids.length ? 'Nothing is switched on, so no call could ever appear. Switch a part on.'
+    : !ok ? `The score rule needs at least ${CALL_SCORE} parts on.`
+      : `${ids.length} of ${STRATEGIES.length} on. ` + (rule === 'checklist' ? RULE_TEXT.checklist(core, oth) : RULE_TEXT[rule](ids.length));
   $('pf-save-strat').disabled = !ok;
 }
 
@@ -252,7 +253,7 @@ export async function initProfile(user) {
   $('pf-signout').addEventListener('click', signOut);
   $('pf-save-strat').addEventListener('click', saveStrategies);
   $('pf-all-strat').addEventListener('click', () => { document.querySelectorAll('.pf-strat-on').forEach(c => { c.checked = true; }); stratSummary(); });
-  $('pf-default-strat')?.addEventListener('click', () => { document.querySelectorAll('#pf-strat-body tr').forEach(tr => { tr.querySelector('.pf-strat-on').checked = DEFAULT_SET.includes(tr.dataset.id); }); $('pf-call-rule').value = 'all'; stratSummary(); });
+  $('pf-default-strat')?.addEventListener('click', () => { document.querySelectorAll('#pf-strat-body tr').forEach(tr => { tr.querySelector('.pf-strat-on').checked = DEFAULT_SET.includes(tr.dataset.id); }); $('pf-call-rule').value = 'checklist'; stratSummary(); });
   $('pf-strat-body').addEventListener('change', stratSummary);
   $('pf-call-rule').addEventListener('change', stratSummary);
   wireLive(); wireAi();

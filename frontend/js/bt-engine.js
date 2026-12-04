@@ -3,21 +3,21 @@
  *
  * The same rules as the 4-year reports (tools/bt_strategies.mjs), so the page reproduces them:
  *  - the app's strategy vote (strategies.js evaluate) on a rolling 250-candle window, read on a candle's close, filled at the NEXT candle's open;
- *  - a call when the selected strategies agree (rule 'all') or their weighted score reaches the threshold (rule 'score'), and ADX >= minimum;
+ *  - a call by the same rules as the app (checklist / all / score, strategies.js), and ADX >= minimum;
  *  - entries only inside the time window and never on the day's last candle; one open trade per symbol;
  *  - the trade is an ATM option: a MODELLED premium (no historical option prices exist), delta 0.5, time decay, stop -X% / target +Y% of premium,
  *    squared off at 15:15 the same day; Rs premium per trade, full option charges and a round-trip bid-ask spread.
  */
-import { evaluate, STRATEGIES } from './strategies.js';
+import { evaluate, STRATEGIES, checklist } from './strategies.js';
 import { Indicators } from './indicators.js';
 import { istParts } from './candles.js';
 
 export const WINDOW = 250;
 export const WARMUP = 60;
-export const VOTE_IDS = ['trend', 'rsi', 'vwap', 'structure', 'fvg', 'volume', 'smc', 'sr'];
+export const VOTE_IDS = STRATEGIES.filter(s => !s.live).map(s => s.id);   // PCR needs the live option chain: there is no history to backtest it
 export const REF_STOCK_VOL = 0.0148;          // median daily volatility of 33 large F&O stocks, 2022-2026: a stock this volatile has a 2%-of-spot ATM premium
 export const DEFAULTS = {
-  ids: ['vwap'], rule: 'all', minScore: 3, minAdx: 20, fromMin: 11 * 60 + 30, toMin: 14 * 60 + 30, squareOffMin: 15 * 60 + 15,
+  ids: VOTE_IDS.slice(), rule: 'checklist', minScore: 3, minAdx: 20, fromMin: 11 * 60 + 30, toMin: 14 * 60 + 30, squareOffMin: 15 * 60 + 15,
   premium: 10000, slPct: 30, tpPct: 30, spreadPct: 1, delta: 0.5,
   idxPrem: 0.0055, idxTheta: 0.07, stkPrem: 0.02, stkTheta: 0.03,
 };
@@ -48,9 +48,11 @@ export function dailyVol(candles) {
   return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1));
 }
 
-/** +1 (CE) / -1 (PE) / 0 from one candle's votes. Rule 'all': every selected strategy votes the same non-zero way. Rule 'score': weighted sum >= minScore. */
-export function signalOf(rec, ids, rule = 'all', minScore = 3, minAdx = 20) {
+/** +1 (CE) / -1 (PE) / 0 from one candle's votes, by the app's rules: 'checklist' (strategies.js checklist), 'all' (every selected part votes the
+ *  same non-zero way) or 'score' (sum of votes >= minScore). */
+export function signalOf(rec, ids, rule = 'checklist', minScore = 3, minAdx = 20) {
   if (!rec || !(rec.adx >= minAdx) || !ids.length) return 0;
+  if (rule === 'checklist') return checklist(ids.map(id => ({ id, name: id, vote: rec.v[id] || 0 }))).dir;
   if (rule === 'all') {
     let d = 0;
     for (const id of ids) { const x = rec.v[id] || 0; if (!x || (d && x !== d)) return 0; d = x; }

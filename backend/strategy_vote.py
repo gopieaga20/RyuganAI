@@ -11,9 +11,31 @@ from typing import Optional
 
 IST_MS = 5.5 * 3600 * 1000
 
+# The six-part setup (Dec 2026). The older strategies (EMA stack, structure, FVG, volume, SMC, news) no longer vote; their functions stay below for backtests.
 STRATEGIES = {  # id -> weight
-    "trend": 2, "rsi": 1, "vwap": 1, "structure": 2, "fvg": 1, "volume": 1, "smc": 2, "sr": 0, "news": 1,
+    "emavwap": 1, "rsi": 1, "sr": 1, "pohlc": 1, "trendline": 1, "pattern": 1, "pcr": 1,
 }
+NAMES = {"emavwap": "EMA 9 + VWAP", "rsi": "RSI momentum", "sr": "Support / resistance", "pohlc": "Previous day OHLC", "trendline": "Trend line", "pattern": "Chart pattern",
+         "pcr": "Put-call ratio (PCR)"}
+PCR_BULL, PCR_BEAR = 1.2, 0.8          # open-interest PCR: puts heavy = bullish lean, calls heavy = bearish lean
+
+
+def pcr_vote(pcr: float) -> dict:
+    if pcr > PCR_BULL:
+        return {"vote": 1, "reason": f"PCR {pcr:.2f}: puts heavy, bullish lean"}
+    if pcr < PCR_BEAR:
+        return {"vote": -1, "reason": f"PCR {pcr:.2f}: calls heavy, bearish lean"}
+    return {"vote": 0, "reason": f"PCR {pcr:.2f}: balanced"}
+
+
+def chain_pcr(rows: list):
+    """Open-interest PCR of option-chain rows [{strike, ce: {oi}, pe: {oi}}] (same as option-chain.js computeChainStats), or None."""
+    ce = sum((r.get("ce") or {}).get("oi") or 0 for r in rows)
+    pe = sum((r.get("pe") or {}).get("oi") or 0 for r in rows)
+    return pe / ce if rows and ce > 0 else None
+CORE_IDS = ("emavwap", "rsi")
+CHECKLIST_MIN = 2
+CALL_RULES = ("checklist", "all", "score")
 MIN_ADX = 20
 CALL_SCORE = 3
 
@@ -521,9 +543,194 @@ def sr_signal(candles, i, k=3):
 
 
 # ───────────── the vote (same rules as strategies.js evaluate) ─────────────
-def evaluate(candles, intraday: bool = True, news_label: Optional[str] = None, swing_k: int = 3, disable=None, rule: str = "score") -> dict:
-    """`disable`: strategy ids left out of the vote (Profile > Strategies). `rule`: "score" = the weighted score must reach +-3; "all" = every switched-on
-    strategy that carries weight must vote the same way. Same rules as strategies.js `opts.disable` / `opts.callRule`."""
+# ───────────── the six-part setup (same as setup.js) ─────────────
+LOOKBACK = 75
+
+
+def ema_vwap_signal(candles, i):
+    closes = [x["c"] for x in candles]
+    e9 = ema(closes, 9)
+    vw = vwap_ist(candles)[i]
+    c = candles[i]["c"]
+    if not i > 0 or vw != vw:
+        return {"vote": 0, "reason": "Not enough data for EMA 9 / VWAP"}
+    rising, falling = e9[i] > e9[i - 1], e9[i] < e9[i - 1]
+    if c > vw and c > e9[i] and rising:
+        return {"vote": 1, "reason": f"Price {c:.2f} above VWAP {vw:.2f} and a rising EMA 9 {e9[i]:.2f}"}
+    if c < vw and c < e9[i] and falling:
+        return {"vote": -1, "reason": f"Price {c:.2f} below VWAP {vw:.2f} and a falling EMA 9 {e9[i]:.2f}"}
+    return {"vote": 0, "reason": f"Price {c:.2f}, VWAP {vw:.2f}, EMA 9 {e9[i]:.2f}: not lined up"}
+
+
+def pohlc_signal(candles, i):
+    L = session_levels(candles, i)
+    if not L:
+        return {"vote": 0, "reason": "No previous session in the data", "levels": None}
+    P = (L["pdh"] + L["pdl"] + L["pdc"]) / 3
+    c = candles[i]["c"]
+    levels = {"pdh": L["pdh"], "pdl": L["pdl"], "pdc": L["pdc"], "pivot": P, "r1": 2 * P - L["pdl"], "s1": 2 * P - L["pdh"]}
+    if c > P and c > L["pdc"]:
+        return {"vote": 1, "levels": levels, "reason": f"Above the previous day's pivot {P:.2f} and close {L['pdc']:.2f}"}
+    if c < P and c < L["pdc"]:
+        return {"vote": -1, "levels": levels, "reason": f"Below the previous day's pivot {P:.2f} and close {L['pdc']:.2f}"}
+    return {"vote": 0, "levels": levels, "reason": f"Between the previous day's pivot {P:.2f} and close {L['pdc']:.2f}"}
+
+
+def last_swings(candles, i, k=3):
+    pv = [p for p in pivots(candles, i, k) if p["idx"] >= i - LOOKBACK]
+    lows = [p for p in pv if p["type"] == "L"][-2:]
+    highs = [p for p in pv if p["type"] == "H"][-2:]
+    return (lows if len(lows) == 2 else None), (highs if len(highs) == 2 else None)
+
+
+def _line_at(a, b, x):
+    return a["price"] + (b["price"] - a["price"]) / (b["idx"] - a["idx"]) * (x - a["idx"])
+
+
+def _fresh_cross(candles, i, value_at, d):
+    v = value_at(i)
+    if (not candles[i]["c"] > v) if d > 0 else (not candles[i]["c"] < v):
+        return False
+    for q in range(max(0, i - 3), i):
+        if (candles[q]["c"] <= value_at(q)) if d > 0 else (candles[q]["c"] >= value_at(q)):
+            return True
+    return False
+
+
+def trendline_signal(candles, i, k=3):
+    lows, highs = last_swings(candles, i, k)
+    c = candles[i]["c"]
+    sup = (lambda x, a=lows[0], b=lows[1]: _line_at(a, b, x)) if lows and lows[1]["price"] > lows[0]["price"] else None
+    res = (lambda x, a=highs[0], b=highs[1]: _line_at(a, b, x)) if highs and highs[1]["price"] < highs[0]["price"] else None
+    hh = bool(highs and highs[1]["price"] > highs[0]["price"])
+    ll = bool(lows and lows[1]["price"] < lows[0]["price"])
+    votes, why = [], ""
+    if res and _fresh_cross(candles, i, res, 1):
+        votes.append(1)
+        why = f"Broke above the falling trend line ({res(i):.2f})"
+    if sup and _fresh_cross(candles, i, sup, -1):
+        votes.append(-1)
+        why = f"Broke below the rising trend line ({sup(i):.2f})"
+    if not votes:
+        if sup and hh and c > sup(i) and not (res and c < res(i)):
+            votes.append(1)
+            why = f"Riding the rising trend line {sup(i):.2f} with higher highs"
+        if res and ll and c < res(i) and not (sup and c > sup(i)):
+            votes.append(-1)
+            why = f"Under the falling trend line {res(i):.2f} with lower lows"
+    out = {"support": sup(i) if sup else None, "resistance": res(i) if res else None}
+    if not votes:
+        return {"vote": 0, "reason": "No clear trend line" if (lows or highs) else "Not enough swing points for a trend line", **out}
+    if any(v != votes[0] for v in votes):
+        return {"vote": 0, "reason": "Trend lines conflict", **out}
+    return {"vote": votes[0], "reason": why, **out}
+
+
+def pattern_signal(candles, i, k=3):
+    none = {"vote": 0, "kind": None, "reason": "No pattern completed on this candle"}
+    if i < 20:
+        return none
+    c, p = candles[i], candles[i - 1]
+    atr_v = avg_range(candles, i)
+    rng = c["h"] - c["l"]
+    if not atr_v > 0:
+        return none
+    found = []
+    lows, highs = last_swings(candles, i, k)
+
+    def flat(level):
+        return lambda x: level
+
+    if lows and abs(lows[1]["price"] - lows[0]["price"]) <= 0.5 * atr_v and lows[1]["idx"] - lows[0]["idx"] >= 5:
+        neck = max(candles[q]["h"] for q in range(lows[0]["idx"], lows[1]["idx"] + 1))
+        if _fresh_cross(candles, i, flat(neck), 1):
+            found.append((1, "double bottom", f"Double bottom near {lows[1]['price']:.2f}: closed above the neckline {neck:.2f}"))
+    if highs and abs(highs[1]["price"] - highs[0]["price"]) <= 0.5 * atr_v and highs[1]["idx"] - highs[0]["idx"] >= 5:
+        neck = min(candles[q]["l"] for q in range(highs[0]["idx"], highs[1]["idx"] + 1))
+        if _fresh_cross(candles, i, flat(neck), -1):
+            found.append((-1, "double top", f"Double top near {highs[1]['price']:.2f}: closed below the neckline {neck:.2f}"))
+    if highs and lows and abs(highs[1]["price"] - highs[0]["price"]) <= 0.3 * atr_v and lows[1]["price"] > lows[0]["price"]:
+        top = max(highs[0]["price"], highs[1]["price"]) + 0.1 * atr_v
+        if _fresh_cross(candles, i, flat(top), 1):
+            found.append((1, "ascending triangle", f"Ascending triangle: broke the flat top {top:.2f}"))
+    if highs and lows and abs(lows[1]["price"] - lows[0]["price"]) <= 0.3 * atr_v and highs[1]["price"] < highs[0]["price"]:
+        bot = min(lows[0]["price"], lows[1]["price"]) - 0.1 * atr_v
+        if _fresh_cross(candles, i, flat(bot), -1):
+            found.append((-1, "descending triangle", f"Descending triangle: broke the flat bottom {bot:.2f}"))
+    for ln in range(3, 9):
+        s_, e = i - ln, i - ln - 1
+        if e - 6 < 0:
+            break
+        ch = max(candles[q]["h"] for q in range(s_, i))
+        cl = min(candles[q]["l"] for q in range(s_, i))
+        pole_lo = min(candles[q]["l"] for q in range(e - 5, e + 1))
+        pole_hi = max(candles[q]["h"] for q in range(e - 5, e + 1))
+        up_pole, dn_pole = candles[e]["c"] - pole_lo, pole_hi - candles[e]["c"]
+        if up_pole >= 2.5 * atr_v and ch - cl <= 0.5 * up_pole and cl >= candles[e]["c"] - 0.5 * up_pole and c["c"] > ch and p["c"] <= ch:
+            found.append((1, "bull flag", f"Bull flag: a {up_pole:.2f} pole, then a close above the flag {ch:.2f}"))
+            break
+        if dn_pole >= 2.5 * atr_v and ch - cl <= 0.5 * dn_pole and ch <= candles[e]["c"] + 0.5 * dn_pole and c["c"] < cl and p["c"] >= cl:
+            found.append((-1, "bear flag", f"Bear flag: a {dn_pole:.2f} pole, then a close below the flag {cl:.2f}"))
+            break
+    if rng > 0:
+        L = session_levels(candles, i)
+        sup, res = [], []
+        if L:
+            P = (L["pdh"] + L["pdl"] + L["pdc"]) / 3
+            sup += [L["pdl"], 2 * P - L["pdh"]]
+            res += [L["pdh"], 2 * P - L["pdl"]]
+        if lows:
+            sup += [lows[0]["price"], lows[1]["price"]]
+        if highs:
+            res += [highs[0]["price"], highs[1]["price"]]
+        body = abs(c["c"] - c["o"])
+        up = c["h"] - max(c["o"], c["c"])
+        dn = min(c["o"], c["c"]) - c["l"]
+        bull_eng = p["c"] < p["o"] and c["c"] > c["o"] and c["c"] >= p["o"] and c["o"] <= p["c"]
+        bear_eng = p["c"] > p["o"] and c["c"] < c["o"] and c["c"] <= p["o"] and c["o"] >= p["c"]
+        hammer = dn >= 2 * body and up <= body and c["c"] >= c["l"] + 2 * rng / 3
+        star = up >= 2 * body and dn <= body and c["c"] <= c["l"] + rng / 3
+        near_sup = next((x for x in sup if abs(c["l"] - x) <= 0.3 * atr_v), None)
+        near_res = next((x for x in res if abs(c["h"] - x) <= 0.3 * atr_v), None)
+        if (bull_eng or hammer) and near_sup is not None:
+            found.append((1, "bullish engulfing at support" if bull_eng else "hammer at support", f"{'Bullish engulfing' if bull_eng else 'Hammer'} at support {near_sup:.2f}"))
+        if (bear_eng or star) and near_res is not None:
+            found.append((-1, "bearish engulfing at resistance" if bear_eng else "shooting star at resistance", f"{'Bearish engulfing' if bear_eng else 'Shooting star'} at resistance {near_res:.2f}"))
+    if not found:
+        return none
+    if any(f[0] != found[0][0] for f in found):
+        return {"vote": 0, "kind": None, "reason": "Patterns conflict: " + ", ".join(f[1] for f in found)}
+    return {"vote": found[0][0], "kind": " + ".join(f[1] for f in found), "reason": "; ".join(f[2] for f in found)}
+
+
+def checklist(votes):
+    core = [v for v in votes if v["id"] in CORE_IDS]
+    oth = [v for v in votes if v["id"] not in CORE_IDS]
+    if core:
+        if all(v["vote"] == 1 for v in core):
+            d = 1
+        elif all(v["vote"] == -1 for v in core):
+            d = -1
+        else:
+            return {"dir": 0, "agree": 0, "why": " and ".join(NAMES[v["id"]] for v in core) + " do not point the same way"}
+    else:
+        s_ = sum(v["vote"] for v in oth)
+        d = 1 if s_ > 0 else -1 if s_ < 0 else 0
+        if not d:
+            return {"dir": 0, "agree": 0, "why": "The parts do not lean either way"}
+    need = min(CHECKLIST_MIN, len(oth))
+    agree = sum(1 for v in oth if v["vote"] == d)
+    against = [v for v in oth if v["vote"] == -d]
+    if against:
+        return {"dir": 0, "agree": 0, "why": ", ".join(NAMES[v["id"]] for v in against) + (" points" if len(against) == 1 else " point") + " the other way"}
+    if agree < need:
+        return {"dir": 0, "agree": 0, "why": f"Only {agree} of {len(oth)} confirming parts agree (need {need})"}
+    return {"dir": d, "agree": len(core) + agree, "why": ""}
+
+
+def evaluate(candles, intraday: bool = True, news_label: Optional[str] = None, swing_k: int = 3, disable=None, rule: str = "checklist", pcr: Optional[float] = None) -> dict:
+    """The six-part setup, same as strategies.js. `disable`: ids switched off in Profile. `rule`: "checklist" (default), "all" or "score".
+    `news_label` is accepted for compatibility and ignored: news no longer votes."""
     n = len(candles)
     if n < 60:
         return {"ok": False, "reason": f"Need at least 60 candles (have {n})", "votes": [], "call": "WAIT",
@@ -532,27 +739,20 @@ def evaluate(candles, intraday: bool = True, news_label: Optional[str] = None, s
     c = candles[i]
     price = c["c"]
     closes = [x["c"] for x in candles]
-    ef, es, e50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
     rsi_v = rsi(closes, 14)[i]
     atr_v = atr(candles, 14)[i] or (c["h"] - c["l"]) or 1
     adx_v = adx(candles, 14)[i]
-    vw = vwap_ist(candles)[i] if intraday else None
-    S = build_structure(candles, swing_k)
-
     votes = []
     off = set(disable or ())
 
     def add(id_, vote, reason):
         if id_ in off:
             return
-        votes.append({"id": id_, "weight": STRATEGIES[id_], "vote": vote, "reason": reason})
+        votes.append({"id": id_, "name": NAMES[id_], "weight": STRATEGIES[id_], "vote": vote, "reason": reason})
 
-    if ef[i] > es[i] and es[i] > e50[i] and price > e50[i]:
-        add("trend", 1, "EMA9 > EMA21 > EMA50, price above all")
-    elif ef[i] < es[i] and es[i] < e50[i] and price < e50[i]:
-        add("trend", -1, "EMA9 < EMA21 < EMA50, price below all")
-    else:
-        add("trend", 0, "EMAs are tangled, no clean trend stack")
+    if intraday:                                   # left out on daily+ candles (VWAP is intraday)
+        e = ema_vwap_signal(candles, i)
+        add("emavwap", e["vote"], e["reason"])
 
     if rsi_v >= 75:
         add("rsi", 0, f"RSI {rsi_v:.0f} is overbought, not chasing")
@@ -565,73 +765,45 @@ def evaluate(candles, intraday: bool = True, news_label: Optional[str] = None, s
     else:
         add("rsi", 0, f"RSI {rsi_v:.0f} is neutral")
 
-    if intraday:
-        if price > vw:
-            add("vwap", 1, f"Price {price:.2f} is above VWAP {vw:.2f}")
-        elif price < vw:
-            add("vwap", -1, f"Price {price:.2f} is below VWAP {vw:.2f}")
-        else:
-            add("vwap", 0, "Price is at VWAP")
-
-    bias = S["trend"][i]
-    if bias == 1:
-        add("structure", 1, "Higher-high structure")
-    elif bias == -1:
-        add("structure", -1, "Lower-low structure")
-    else:
-        add("structure", 0, "Structure undecided")
-
-    dir_t = "LONG" if bias == 1 else "SHORT" if bias == -1 else None
-    z = fvg_retest(S, candles, i, dir_t, 12) if dir_t else None
-    if z:
-        add("fvg", 1 if dir_t == "LONG" else -1, f"Retest of a {'bullish' if dir_t == 'LONG' else 'bearish'} gap held")
-    else:
-        add("fvg", 0, "No fresh gap being retested")
-
-    v_sum, v_k = 0.0, 0
-    for q in range(max(0, i - 20), i):
-        v_sum += candles[q].get("v") or 0
-        v_k += 1
-    v_avg = v_sum / v_k if v_k else 0
-    cv = c.get("v") or 0
-    if not (cv > 0) or not (v_avg > 0):
-        add("volume", 0, "No volume data for this symbol")
-    elif cv > 1.5 * v_avg and c["c"] > c["o"]:
-        add("volume", 1, f"Up candle on {cv / v_avg:.1f}x average volume")
-    elif cv > 1.5 * v_avg and c["c"] < c["o"]:
-        add("volume", -1, f"Down candle on {cv / v_avg:.1f}x average volume")
-    else:
-        add("volume", 0, "Volume is ordinary")
-
-    sm = {"vote": 0, "reason": "switched off"} if "smc" in off else smc_signal(candles)
-    add("smc", sm["vote"], sm["reason"])
-
-    if intraday:
-        sr = sr_signal(candles, i, swing_k)
-        add("sr", sr["vote"], sr["reason"])
-
-    if news_label:
-        add("news", 1 if news_label == "BULLISH" else -1 if news_label == "BEARISH" else 0, f"Headlines are {news_label.lower()}")
+    if intraday:                                   # left out on daily+ candles: previous-session levels are an intraday measure
+        srr = sr_signal(candles, i, swing_k)
+        add("sr", srr["vote"], srr["reason"])
+        po = pohlc_signal(candles, i)
+        add("pohlc", po["vote"], po["reason"])
+    tl = trendline_signal(candles, i, swing_k)
+    add("trendline", tl["vote"], tl["reason"])
+    pt = pattern_signal(candles, i, swing_k)
+    add("pattern", pt["vote"], pt["reason"])
+    if pcr is not None and pcr == pcr and pcr > 0 and pcr != float("inf"):      # live option-chain PCR; left out when there is none
+        pp = pcr_vote(pcr)
+        add("pcr", pp["vote"], pp["reason"])
 
     score = sum(v["vote"] * v["weight"] for v in votes)
     max_score = sum(v["weight"] for v in votes)
-    call, why = "WAIT", ""
+    call, why, agreeing = "WAIT", "", 0
     if max_score <= 0:
-        why = "No strategy with a vote weight is switched on"
+        why = "No strategy is switched on"
     elif adx_v < MIN_ADX:
         why = f"ADX {adx_v:.0f} is below {MIN_ADX}: range-bound, no call"
+    elif rule == "checklist":
+        r = checklist(votes)
+        if r["dir"]:
+            call, agreeing = ("BUY CE" if r["dir"] > 0 else "BUY PE"), r["agree"]
+        else:
+            why = r["why"]
     elif rule == "all":
-        voters = [v["vote"] for v in votes if v["weight"] > 0]
+        voters = [v["vote"] for v in votes]
         if all(x == 1 for x in voters):
             call = "BUY CE"
         elif all(x == -1 for x in voters):
             call = "BUY PE"
         else:
-            why = f"Not every switched-on strategy agrees ({sum(1 for x in voters if x == 1)} up, {sum(1 for x in voters if x == -1)} down, {sum(1 for x in voters if x == 0)} neutral)"
+            why = f"Not every switched-on part agrees ({sum(1 for x in voters if x == 1)} up, {sum(1 for x in voters if x == -1)} down, {sum(1 for x in voters if x == 0)} neutral)"
+        agreeing = len(votes)
     elif score >= CALL_SCORE:
-        call = "BUY CE"
+        call, agreeing = "BUY CE", sum(1 for v in votes if v["vote"] == 1)
     elif score <= -CALL_SCORE:
-        call = "BUY PE"
+        call, agreeing = "BUY PE", sum(1 for v in votes if v["vote"] == -1)
     else:
         why = f"Votes are mixed (score {score:+d} of ±{max_score})"
     if max_score <= 0:
@@ -639,7 +811,7 @@ def evaluate(candles, intraday: bool = True, news_label: Optional[str] = None, s
     elif call == "WAIT":
         confidence = _round(30 + 20 * abs(score) / max_score)
     else:
-        confidence = min(95, _round(50 + 45 * abs(score) / max_score))
+        confidence = min(95, _round(50 + 45 * agreeing / len(votes)))
     d = 1 if call == "BUY CE" else -1 if call == "BUY PE" else (1 if score >= 0 else -1)
     levels = {"entry": price, "sl": price - d * 1.5 * atr_v, "t1": price + d * 2 * atr_v, "t2": price + d * 3.5 * atr_v, "atr": atr_v}
     return {"ok": True, "call": call, "confidence": confidence, "score": score, "maxScore": max_score, "adx": adx_v,

@@ -57,6 +57,7 @@ import outcomes
 import auth
 import account
 import screener
+import strategy_vote
 import delivery
 import premarket
 import crypto
@@ -136,9 +137,9 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
         return get_lot_sizes().get(und)
 
     return autotrader.Deps(fetch_candles=candles, fetch_headlines=headlines, get_contracts=contracts,
-                           get_lot_size=lot, fetch_ltp=_fetch_ltp, fetch_events=events,
+                           get_lot_size=lot, fetch_ltp=_fetch_ltp, fetch_events=events, fetch_pcr=live_pcr,
                            disabled_strategies=await account.disabled_strategies(pool) if pool is not None else None,
-                           call_rule=await account.call_rule(pool) if pool is not None else "score")
+                           call_rule=await account.call_rule(pool) if pool is not None else "checklist")
 
 
 _autotrade_state = {"last_run": None, "next_run": None, "running": False}
@@ -430,6 +431,12 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 continue
             async with pool.acquire() as conn:
                 positions = await conn.fetch("SELECT * FROM positions")
+            pcr_exit_on = False
+            if any(p["source"] == "auto" for p in positions):
+                try:
+                    pcr_exit_on = bool((await autotrader.load_settings(pool)).get("pcr_exit", True))
+                except Exception:
+                    pcr_exit_on = False
             for pos in positions:
                 ltp = await _fetch_ltp(pos["price_symbol"] or pos["symbol"])
                 if ltp is None:
@@ -451,6 +458,10 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 reason = sl_tp_breached(pos["type"], ltp, float(pos["sl"]), float(pos["tp"]))
                 if (not reason and pos["source"] == "auto" and pos["product"] == "MIS" and autotrader.squareoff_due(autotrader.now_ist())):
                     reason = "Auto square-off 15:15"            # an INTRADAY auto position does not stay open past the close
+                if not reason and pos["source"] == "auto" and pcr_exit_on:
+                    und = autotrader.underlying_from_contract(pos["symbol"])
+                    if und:
+                        reason = autotrader.pcr_exit_reason(autotrader.direction_of_contract(pos["symbol"]), await live_pcr(und))
                 if not reason:
                     await _position_alerts(pool, f"paper{pos['id']}", "PAPER" + (" AUTO" if pos["source"] == "auto" else ""), pos["symbol"],
                                            float(pos["entry_price"]), ltp, float(pos["sl"]), float(pos["tp"]), pos["type"] == "LONG")
@@ -970,12 +981,14 @@ class SymbolSetting(BaseModel):
     enabled: Optional[bool] = None
     max_per_day: Optional[int] = Field(default=None, ge=1, le=50)
     product: Optional[str] = Field(default=None, pattern="^(INTRADAY|CARRYFORWARD)$")
-    auto_stocks: Optional[bool] = None
-    premium_per_trade: Optional[int] = Field(default=None, ge=0, le=500000)
-    sl_cooldown_min: Optional[int] = Field(default=None, ge=0, le=375)
 
 
 class AutoTradeSettings(BaseModel):
+    # these four used to sit on SymbolSetting by mistake, so the Settings form could never save them (the server kept its defaults)
+    auto_stocks: Optional[bool] = None
+    pcr_exit: Optional[bool] = None
+    premium_per_trade: Optional[int] = Field(default=None, ge=0, le=500000)
+    sl_cooldown_min: Optional[int] = Field(default=None, ge=0, le=375)
     min_confidence: Optional[int] = Field(default=None, ge=50, le=100)
     max_positions: Optional[int] = Field(default=None, ge=1, le=20)
     max_trades_per_day: Optional[int] = Field(default=None, ge=1, le=50)
@@ -1013,7 +1026,7 @@ def _settings_view(cfg: dict) -> dict:
     return {"settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "universe",
                                                               "nifty_max_per_day", "stock_max_per_day", "product",
                                                               "max_same_direction", "max_stops_per_day", "nifty_agree",
-                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min")},
+                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "pcr_exit", "entry_from_min", "entry_to_min")},
             "symbols": rows}
 
 
@@ -1905,6 +1918,33 @@ def _parse_angel_expiry(s: str) -> datetime.datetime:
         return datetime.datetime.strptime(s, "%d%b%Y")
     except Exception:
         return datetime.datetime.max
+
+
+_pcr_cache: dict = {}
+PCR_TTL = 180                     # seconds: open interest changes slowly, and each chain read costs Angel calls
+
+
+async def live_pcr(underlying: str) -> Optional[float]:
+    """Open-interest PCR of the nearest expiry, 8 strikes either side of the money (the dashboard's chain window), cached 3 minutes. None on any failure."""
+    key = underlying.strip().upper()
+    hit = _pcr_cache.get(key)
+    if hit and time.time() - hit[0] < PCR_TTL:
+        return hit[1]
+    try:
+        chain = await get_option_chain(key, strikes=8)
+        val = strategy_vote.chain_pcr(chain.get("rows") or [])
+    except Exception as e:
+        print(f"[WARN] PCR for {key} unavailable: {getattr(e, 'detail', e)}")
+        val = None
+    _pcr_cache[key] = (time.time(), val)
+    return val
+
+
+@app.get("/api/fo/pcr")
+async def get_pcr(underlying: str):
+    """The PCR the strategy vote uses for this underlying (null when there is no option chain)."""
+    v = await live_pcr(underlying)
+    return {"underlying": underlying.strip().upper(), "pcr": round(v, 4) if v is not None else None, "ttl": PCR_TTL}
 
 
 @app.get("/api/fo/option-chain")

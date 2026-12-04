@@ -10,17 +10,19 @@ function session(day, closes, start = 9 * 60 + 15) {
 }
 const rec = (v, adx = 25) => ({ v, adx });
 
-test('signal: all-agree rule, weighted score, ADX gate', () => {
-  assert.equal(signalOf(rec({ vwap: 1, trend: 1 }), ['vwap', 'trend']), 1);
-  assert.equal(signalOf(rec({ vwap: 1, trend: 0 }), ['vwap', 'trend']), 0);
-  assert.equal(signalOf(rec({ vwap: -1, trend: 1 }), ['vwap', 'trend']), 0);
-  assert.equal(signalOf(rec({ vwap: -1 }), ['vwap']), -1);
-  assert.equal(signalOf(rec({ vwap: 1 }, 15), ['vwap']), 0);                    // ADX below 20
-  assert.equal(signalOf(rec({ trend: 1, vwap: 1 }), ['trend', 'vwap'], 'score', 3), 1);   // 2 + 1
-  assert.equal(signalOf(rec({ trend: 1, vwap: 0 }), ['trend', 'vwap'], 'score', 3), 0);
-  assert.equal(signalOf(rec({ sr: 1, vwap: 1 }), ['sr', 'vwap'], 'score', 1), 1);         // sr weighs 0
-  assert.equal(signalOf(null, ['vwap']), 0);
-  assert.equal(signalOf(rec({ vwap: 1 }), []), 0);
+test('signal: checklist (default), all-agree and score rules, ADX gate', () => {
+  const SIX = ['emavwap', 'rsi', 'sr', 'pohlc', 'trendline', 'pattern'];
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, pohlc: 1, trendline: 1 }), SIX), 1);
+  assert.equal(signalOf(rec({ emavwap: -1, rsi: -1, sr: -1, pattern: -1 }), SIX), -1);
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, pohlc: 1 }), SIX), 0);                       // only one confirming part
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, pohlc: 1, trendline: 1, sr: -1 }), SIX), 0);  // one against
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, pohlc: 1, trendline: 1 }, 15), SIX), 0);      // ADX below 20
+  assert.equal(signalOf(rec({ emavwap: 1, pohlc: 1 }), ['emavwap', 'pohlc'], 'all'), 1);
+  assert.equal(signalOf(rec({ emavwap: 1, pohlc: 0 }), ['emavwap', 'pohlc'], 'all'), 0);
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, sr: 1 }), ['emavwap', 'rsi', 'sr'], 'score', 3), 1);
+  assert.equal(signalOf(rec({ emavwap: 1, rsi: 1, sr: 0 }), ['emavwap', 'rsi', 'sr'], 'score', 3), 0);
+  assert.equal(signalOf(null, SIX), 0);
+  assert.equal(signalOf(rec({ emavwap: 1 }), []), 0);
 });
 
 function sym(closes, votes, extra = {}) {
@@ -32,15 +34,15 @@ test('candidates respect the entry window, the date range and the last candle of
   const closes = Array.from({ length: 25 }, () => 100);
   const votes = closes.map(() => rec({ vwap: 1 }));
   const s = sym(closes, votes);
-  const cfg = { ...DEFAULTS, fromMin: 10 * 60, toMin: 11 * 60 };
+  const cfg = { ...DEFAULTS, ids: ['vwap'], rule: 'all', fromMin: 10 * 60, toMin: 11 * 60 };
   // WARMUP is 60 candles: one session of 25 gives none
   assert.equal(candidates(s, cfg).length, 0);
   const long = { sym: 'Y', isIndex: true, candles: [...session(0, Array(25).fill(100)), ...session(1, Array(25).fill(100)), ...session(2, Array(25).fill(100))] };
   long.votes = long.candles.map(() => rec({ vwap: 1 }));
-  const c = candidates(long, { ...DEFAULTS, fromMin: 9 * 60 + 15, toMin: 15 * 60 + 30 });
+  const c = candidates(long, { ...DEFAULTS, ids: ['vwap'], rule: 'all', fromMin: 9 * 60 + 15, toMin: 15 * 60 + 30 });
   assert.ok(c.length > 0 && c.every(x => x.i >= 60));
   assert.ok(c.every(x => long.meta[x.i + 1].day === long.meta[x.i].day));          // never the day's last candle
-  const ranged = candidates(long, { ...DEFAULTS, fromMin: 0, toMin: 24 * 60, startTs: t(2, 12 * 60), endTs: t(2, 13 * 60) });
+  const ranged = candidates(long, { ...DEFAULTS, ids: ['vwap'], rule: 'all', fromMin: 0, toMin: 24 * 60, startTs: t(2, 12 * 60), endTs: t(2, 13 * 60) });
   assert.ok(ranged.length > 0 && ranged.every(x => long.candles[x.i].ts >= t(2, 12 * 60) && long.candles[x.i].ts <= t(2, 13 * 60)));
 });
 
@@ -88,7 +90,7 @@ test('a full run returns the breakdowns', () => {
   const candles = [];
   for (let d = 0; d < 6; d++) candles.push(...session(d, Array.from({ length: 25 }, (_, k) => 10000 + (d % 2 ? -1 : 1) * k * 5)));
   const s = { sym: 'N', label: 'Nifty', isIndex: true, candles, votes: candles.map((c, i) => rec({ vwap: Math.floor(i / 25) % 2 ? -1 : 1 })) };
-  const r = runBacktest([s], { ids: ['vwap'], fromMin: 9 * 60 + 30, toMin: 14 * 60 + 30 });
+  const r = runBacktest([s], { ids: ['vwap'], rule: 'all', fromMin: 9 * 60 + 30, toMin: 14 * 60 + 30 });
   assert.ok(r.stats.n > 0 && r.signals >= r.stats.n);
   assert.equal(r.bySymbol[0].key, 'Nifty');
   assert.ok(r.bySide.length >= 1 && r.byMonth.length === 1 && r.byExit.length >= 1);

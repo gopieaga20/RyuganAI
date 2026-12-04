@@ -18,6 +18,7 @@ import { buildSmc } from '../frontend/js/smc.js';
 import { RULES, ruleRows } from './smc_rules.mjs';
 import { precompute } from './bt_lib.mjs';
 import { srSignal } from '../frontend/js/sr.js';
+import { emaVwapSignal, pohlcSignal, trendlineSignal, patternSignal } from '../frontend/js/setup.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(root, 'tools', '.cache');
@@ -101,6 +102,13 @@ function signal(u, i, def) {
   return d0;
 }
 function signal0(u, i, def) {
+  if (def.mode === 'checklist') {                      // the six-part setup: the core strategies agree, at least `min` of the others agree, none against
+    let d = 0;
+    for (const id of def.core) { const v = vote(u, i, id); if (!v || (d && v !== d)) return 0; d = v; }
+    let agree = 0;
+    for (const id of def.others) { const v = vote(u, i, id); if (v === -d) return 0; if (v === d) agree++; }
+    return agree >= def.min ? d : 0;
+  }
   if (def.mode === 'all') {
     let d = 0;
     for (const id of def.ids) { const v = vote(u, i, id); if (v === 0) return 0; if (d && v !== d) return 0; d = v; }
@@ -135,7 +143,7 @@ function candidates(def) {
     if (def.only && u.sym !== def.only) continue;
     if (def.indexOnly && !u.isIndex) continue;
     for (let i = Math.max(60, WINDOW_START ? u.candles.findIndex(c => c.ts >= WINDOW_START) : 60); i < u.candles.length - 1; i++) {
-      const r = u.pre[i]; if (!r || r.adx < 20) continue;
+      const r = u.pre[i]; if (!r || (!def.noAdx && r.adx < (def.minAdx ?? 20))) continue;
       const m = u.meta[i];
       if (m.min < (def.from ?? 10 * 60 + 15) || m.min > (def.to ?? 14 * 60 + 30) || u.meta[i + 1].day !== m.day) continue;
       const dir = signal(u, i, def); if (!dir) continue;
@@ -601,6 +609,102 @@ if (process.argv[2] === 'srroom') {
   fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(root, 'reports', 'sr_room_rule_backtest' + TAG + '.md'), T.join(NLr) + NLr);
   console.log(T.join(NLr));
+  process.exit(0);
+}
+
+// ───────────── six-part setup (S/R, previous OHLC, RSI, EMA9+VWAP, trend line, chart pattern): DATA=1500d MAXPOS=99 node tools/bt_strategies.mjs setup6 ─────────────
+if (process.argv[2] === 'setup6') {
+  const NLs6 = String.fromCharCode(10), f0 = x => String(Math.round(x));
+  const vols = U.map(u => {
+    const byDay = new Map(); u.candles.forEach((c, i) => byDay.set(u.meta[i].day, c.c));
+    const cl = [...byDay.values()], r = []; for (let k = 1; k < cl.length; k++) r.push(Math.log(cl[k] / cl[k - 1]));
+    const m = r.reduce((a, b) => a + b, 0) / r.length; return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1));
+  });
+  const sv = U.map((u, i) => (u.isIndex ? null : vols[i])).filter(x => x).sort((a, b) => a - b), med = sv[Math.floor(sv.length / 2)];
+  U.forEach((u, i) => { u.volRatio = Math.min(2.5, Math.max(0.5, vols[i] / med)); });
+  for (const u of U) {
+    const f = path.join(dir, `setup6_${u.sym}${TAG}.json`);
+    let rows;
+    if (fs.existsSync(f) && JSON.parse(fs.readFileSync(f, 'utf8')).n === u.candles.length) rows = JSON.parse(fs.readFileSync(f, 'utf8')).rows;
+    else {
+      const t0 = Date.now();
+      rows = u.candles.map((c, i) => {
+        if (i < 60) return [0, 0, 0, 0];
+        const win = u.candles.slice(Math.max(0, i - WINDOW + 1), i + 1), j = win.length - 1;
+        return [emaVwapSignal(win, j).vote, pohlcSignal(win, j).vote, trendlineSignal(win, j).vote, patternSignal(win, j).vote];
+      });
+      fs.writeFileSync(f, JSON.stringify({ n: u.candles.length, rows }));
+      console.error(u.sym, 'votes', ((Date.now() - t0) / 1000).toFixed(0) + 's');
+    }
+    const col = k => Int8Array.from(rows.map(r => (r ? r[k] : 0)));
+    u.extra = { emavwap: col(0), pohlc: col(1), trendline: col(2), pattern: col(3) };
+  }
+  const SCEN = [['sd_vol', 'No spread'], ['sd_vol_sp1', '1% spread'], ['sd_vol_sp2', '2% spread']];
+  const CK = (min, extra = {}) => ({ mode: 'checklist', core: ['emavwap', 'rsi'], others: ['sr', 'pohlc', 'trendline', 'pattern'], min, ...extra });
+  const A = ids => ({ mode: 'all', ids }), LATE = 11 * 60 + 30, EARLY = 9 * 60 + 30;
+  const defs = [
+    { id: 'setup', name: 'SETUP: EMA9+VWAP and RSI agree, 2+ of S/R, prev OHLC, trend line, pattern, none against', def: CK(2) },
+    { id: 'setup-930', name: '... entries from 09:30', def: CK(2, { from: EARLY }) },
+    { id: 'setup-late', name: '... entries from 11:30', def: CK(2, { from: LATE }) },
+    { id: 'setup-noadx', name: '... without the ADX >= 20 filter', def: CK(2, { noAdx: true }) },
+    { id: 'setup-idx', name: '... Nifty + Bank Nifty only', def: CK(2, { indexOnly: true }) },
+    { id: 'setup-idx-930', name: '... Nifty + Bank Nifty only, from 09:30', def: CK(2, { indexOnly: true, from: EARLY }) },
+    { id: 'setup1', name: 'Looser: 1+ of the other four', def: CK(1) },
+    { id: 'setup3', name: 'Stricter: 3+ of the other four', def: CK(3) },
+    { id: 'core', name: 'Core only: EMA9+VWAP and RSI agree', def: A(['emavwap', 'rsi']) },
+    { id: 'emavwap', name: 'Part: EMA9 + VWAP', def: A(['emavwap']) },
+    { id: 'pohlc', name: 'Part: previous day OHLC', def: A(['pohlc']) },
+    { id: 'trendline', name: 'Part: trend line', def: A(['trendline']) },
+    { id: 'pattern', name: 'Part: chart pattern', def: A(['pattern']) },
+    { id: 'sr', name: 'Part: support / resistance', def: A(['sr']) },
+    { id: 'vwap-late', name: 'Reference: VWAP alone from 11:30 (current default)', def: { ...A(['vwap']), from: LATE } },
+    { id: 'random', name: 'Reference: random direction', def: A(['random']) },
+  ];
+  let sd6 = 6006; const rr = () => { sd6 = (Math.imul(sd6, 1664525) + 1013904223) >>> 0; return sd6 / 4294967296; };
+  const erf = z => { const t = 1 / (1 + 0.3275911 * Math.abs(z)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z); return z >= 0 ? y : -y; };
+  const control = (base, P, actual, n) => {
+    if (n < 100) return { ctrl: NaN, p: NaN };
+    const nets = [];
+    for (let k = 0; k < 6; k++) for (const t of simulate(base.map(c => ({ ...c, dir: rr() < 0.5 ? -c.dir : c.dir })), P)) nets.push(t.net);
+    const m = nets.reduce((a, b) => a + b, 0) / nets.length, sd = Math.sqrt(nets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, nets.length - 1));
+    return { ctrl: m, p: 0.5 * (1 - erf((actual - m) / (sd / Math.sqrt(n)) / Math.SQRT2)) };
+  };
+  const quarter = ts => { const d = new Date(ts + 19800000); return d.getUTCFullYear() + 'Q' + (Math.floor(d.getUTCMonth() / 3) + 1); };
+  const yr = ts => String(new Date(ts + 19800000).getUTCFullYear());
+  const rows = defs.map(d => {
+    const base = candidates(d.def), out = { ...d, signals: base.length, raw: rawEdge(base), res: {} };
+    for (const [m] of SCEN) {
+      const tr = simulate(base, MODELS[m]), st = stats(tr, CUT), c = control(base, MODELS[m], st.avg, st.n);
+      const byQ = new Map(); tr.forEach(t => byQ.set(quarter(t.ts), (byQ.get(quarter(t.ts)) || 0) + t.net));
+      out.res[m] = { tr, st, ...c, qPos: [...byQ.values()].filter(v => v > 0).length, qN: byQ.size };
+    }
+    console.error('done', d.id);
+    return out;
+  });
+  const T = [];
+  T.push('# Six-part setup backtest: S/R, previous OHLC, RSI, EMA 9 + VWAP, trend line, chart pattern' + NLs6);
+  T.push('Generated ' + new Date().toISOString().slice(0, 10) + ' by `DATA=' + SUF + ' MAXPOS=' + MAXPOS + ' node tools/bt_strategies.mjs setup6` (engine with the same-candle re-entry fix). ' + U.length + ' symbols, 15-minute candles, ' + new Date(T0).toISOString().slice(0, 10) + ' to ' + new Date(T1).toISOString().slice(0, 10) + '. Rules in `frontend/js/setup.js` (+ RSI and S/R from strategies.js / sr.js).' + NLs6);
+  T.push('**Call rule (checklist).** EMA 9 + VWAP and RSI must both point the same way; of support/resistance, previous-day OHLC, trend line and chart pattern at least 2 must agree and none may point the other way. Signal on a candle close, filled at the next open, entries 10:15-14:30 IST unless stated, ADX >= 20 unless stated; ATM option, 10,000 Rs premium, stop -30% / target +30%, squared off at 15:15, one position per symbol; **modelled option prices** (volatility-scaled premium, spread 0/1/2%). p = against a coin flip on the same entry candles.' + NLs6);
+  T.push('| Rule | Spread | Signals | Trades | Avg Rs/trade | PF | Win | First 60% / last 40% | Coin flip | p | Quarters + | Move 1h (bps) |' + NLs6 + '|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const x of rows) for (const [m, label] of SCEN) {
+    const r = x.res[m], st = r.st;
+    T.push('| ' + x.name + ' | ' + label + ' | ' + x.signals + ' | ' + st.n + ' | ' + (st.n ? '**' + f0(st.avg) + '**' : '-') + ' | ' + st.pf.toFixed(2) + ' | ' + st.win.toFixed(0) + '% | ' + (st.nFirst ? f0(st.first) : '-') + ' / ' + (st.nLast ? f0(st.last) : '-') + ' | ' + (Number.isFinite(r.ctrl) ? f0(r.ctrl) : '-') + ' | ' + (Number.isFinite(r.p) ? r.p.toFixed(3) : '-') + ' | ' + r.qPos + ' of ' + r.qN + ' | ' + x.raw.bps.toFixed(1) + ' |');
+  }
+  T.push('');
+  const main = rows.find(x => x.id === 'setup').res.sd_vol_sp1.tr;
+  const side = a => a.length ? a.length + ' trades, ' + f0(a.reduce((x, t) => x + t.net, 0) / a.length) + ' Rs' : '-';
+  const per = new Map(); main.forEach(t => { const o = per.get(t.sym) || { n: 0, net: 0 }; o.n++; o.net += t.net; per.set(t.sym, o); });
+  const syms = [...per.entries()].map(([k, o]) => ({ k: k.replace(/_NS$/, '').replace(/^_/, '^'), n: o.n, net: o.net })).sort((a, b) => b.net - a.net);
+  T.push('## Detail: the setup, 1% spread' + NLs6);
+  T.push('- Symbols profitable: ' + syms.filter(q => q.net > 0).length + ' of ' + syms.length + '. Best: ' + syms.slice(0, 5).map(q => q.k + ' ' + f0(q.net) + ' (' + q.n + ')').join(', ') + '. Worst: ' + syms.slice(-5).reverse().map(q => q.k + ' ' + f0(q.net) + ' (' + q.n + ')').join(', ') + '.');
+  T.push('- By year: ' + [...new Set(main.map(t => yr(t.ts)))].sort().map(y => y + ' ' + side(main.filter(t => yr(t.ts) === y))).join(' | '));
+  T.push('- BUY CE: ' + side(main.filter(t => t.dir > 0)) + ' | BUY PE: ' + side(main.filter(t => t.dir < 0)) + ' | indices: ' + side(main.filter(t => t.idx)) + ' | stocks: ' + side(main.filter(t => !t.idx)));
+  const ex = {}; main.forEach(t => { ex[t.why] = (ex[t.why] || 0) + 1; });
+  T.push('- Exits: ' + Object.entries(ex).map(([k, v]) => k + ' ' + v).join(', '));
+  T.push('');
+  fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'reports', 'setup6_backtest' + TAG + '.md'), T.join(NLs6) + NLs6);
+  console.log(T.join(NLs6));
   process.exit(0);
 }
 

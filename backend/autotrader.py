@@ -54,6 +54,7 @@ DEFAULTS = {
     "max_same_direction": 2,         # open auto positions allowed to bet the same way (all CE or all PE)
     "max_stops_per_day": 2,          # stop-losses today after which no new auto trade is opened (0 = no limit)
     "nifty_agree": True,             # a stock call must agree with the Nifty's own signal
+    "pcr_exit": True,                # close an open auto CE when the underlying's PCR turns bearish (< 0.8), an open PE when it turns bullish (> 1.2); live only, untested
     "entry_from_min": 11 * 60 + 30,   # IST minutes since midnight (11:30: entries before it backtested far weaker, see reports/vwap_stress_test_slots99_1500d.md)
     "auto_stocks": False,            # False: only Nifty 50 and Bank Nifty are traded automatically, stocks give calls and alerts only (their option spreads can eat the edge)
     "entry_to_min": 14 * 60 + 30,
@@ -78,7 +79,7 @@ def default_enabled(cfg: dict, und) -> bool:
 # What the user can change (Paper Trading page -> Settings). Everything else always comes from the code defaults above.
 USER_KEYS = {"enabled", "min_confidence", "max_positions", "max_trades_per_day", "universe", "sl_pct", "tp_pct", "lots", "symbols",
              "nifty_max_per_day", "stock_max_per_day", "product", "max_same_direction", "max_stops_per_day", "nifty_agree",
-             "premium_per_trade", "sl_cooldown_min", "auto_stocks"}
+             "premium_per_trade", "sl_cooldown_min", "auto_stocks", "pcr_exit"}
 PRODUCTS = ("INTRADAY", "CARRYFORWARD")
 SQUAREOFF_MIN = 15 * 60 + 15      # INTRADAY auto positions are closed from 15:15 IST
 # The first version of the settings row saved the WHOLE config (including old stop/target values), so when it is migrated
@@ -201,6 +202,18 @@ def pick_contract(contracts: list, spot: float, today: dt.date, opt_type: str, m
     return min(pool, key=lambda c: (abs(c["strike"] - spot), c["strike"]))
 
 
+def pcr_exit_reason(direction: int, pcr) -> Optional[str]:
+    """Exit for an open option when the option chain turns against it: a CE (direction +1) when PCR falls below the bearish level, a PE when it rises
+    above the bullish level (the same levels the PCR vote uses). None when there is no PCR or nothing to do."""
+    if pcr is None or pcr != pcr or not direction:
+        return None
+    if direction > 0 and pcr < sv.PCR_BEAR:
+        return f"PCR exit ({pcr:.2f}: calls heavy)"
+    if direction < 0 and pcr > sv.PCR_BULL:
+        return f"PCR exit ({pcr:.2f}: puts heavy)"
+    return None
+
+
 def direction_of_contract(symbol: str) -> int:
     """+1 for a call option (bets up), -1 for a put (bets down), 0 if unknown."""
     s = (symbol or "").upper()
@@ -271,7 +284,8 @@ class Deps:
     fetch_ltp: Callable[[str], Awaitable[Optional[float]]]
     fetch_events: Optional[Callable[[dt.date], Awaitable[dict]]] = None   # date -> {underlying: purpose} (board meetings, results)
     disabled_strategies: Optional[list] = None                            # strategy ids the owner switched off in Profile > Strategies
-    call_rule: str = "score"                                              # 'all' = every switched-on strategy must agree; 'score' = weighted score of +-3
+    call_rule: str = "checklist"                                          # 'checklist' (default), 'all' = every switched-on part agrees, 'score' = sum of votes +-3
+    fetch_pcr: Optional[Callable[[str], Awaitable[Optional[float]]]] = None   # underlying -> live open-interest PCR (None: the PCR part is left out)
 
 
 class Store:
@@ -298,19 +312,27 @@ async def scan_symbol(sym: str, deps: Deps) -> dict:
 
         async def no_news():
             return []
-        c15, c5, heads = await asyncio.gather(
+
+        async def pcr_of():
+            und = underlying_of(sym)
+            if "pcr" in off or not deps.fetch_pcr or not und:
+                return None
+            return await deps.fetch_pcr(und)
+        c15, c5, heads, pcr = await asyncio.gather(
             deps.fetch_candles(sym, "15m", "1mo"), deps.fetch_candles(sym, "5m", "5d"),
-            no_news() if "news" in off else deps.fetch_headlines(key), return_exceptions=True)
+            no_news(), pcr_of(), return_exceptions=True)        # news no longer votes (six-part setup, Dec 2026)
+        pcr = pcr if isinstance(pcr, (int, float)) else None
         if isinstance(c15, Exception) or len(c15) < 60:
             return {"sym": sym, "ok": False, "call": "WAIT", "confidence": 0,
                     "note": f"no usable 15m data ({c15 if isinstance(c15, Exception) else len(c15)})"}
         label = news_label(heads) if not isinstance(heads, Exception) else None
-        r15 = sv.evaluate(c15, intraday=True, news_label=label, disable=off, rule=deps.call_rule)
-        r5 = sv.evaluate(c5, intraday=True, disable=off, rule=deps.call_rule) if not isinstance(c5, Exception) and len(c5) >= 60 else None
+        r15 = sv.evaluate(c15, intraday=True, news_label=label, disable=off, rule=deps.call_rule, pcr=pcr)
+        r5 = sv.evaluate(c5, intraday=True, disable=off, rule=deps.call_rule, pcr=pcr) if not isinstance(c5, Exception) and len(c5) >= 60 else None
         fin = sv.combine(r15, r5)
         fin["sym"] = sym
         fin["candle_ts"] = c15[-1]["ts"]
         fin["news"] = label
+        fin["pcr"] = round(pcr, 2) if pcr is not None else None
         return fin
     except Exception as e:                      # one bad symbol must never stop the cycle
         return {"sym": sym, "ok": False, "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}

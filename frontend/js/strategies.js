@@ -1,62 +1,63 @@
 'use strict';
-/* Multi-strategy vote that turns candles (+ news) into a BUY CE / BUY PE / WAIT call.
- * Pure functions, no DOM: unit-tested in frontend/tests/strategies.test.mjs.
+/* The strategy vote that turns candles into a BUY CE / BUY PE / WAIT call. Pure functions, no DOM: unit-tested in frontend/tests/strategies.test.mjs;
+ * backend/strategy_vote.py is an exact Python port (tests/test_strategy_parity.py).
  *
- * Everything is evaluated on the LAST fully-formed candle only, using data up to and including it.
- * These are classic rules; backtests of them have NOT shown a proven edge, so the UI labels calls as unproven. */
+ * The six-part setup (owner's choice, Dec 2026): EMA 9 + VWAP, RSI, support / resistance, previous day OHLC, trend line, chart pattern (setup.js, sr.js).
+ * Call rule "checklist" (default): EMA 9 + VWAP and RSI must point the same way, at least 2 of the other four must agree and none may point the
+ * other way. "all" = every switched-on part agrees; "score" = the sum of the votes reaches +-3.
+ * The older strategies (EMA 9/21/50 stack, structure BOS/CHoCH, FVG retest, volume push, SMC, news) no longer vote; their code is kept for
+ * backtests and chart overlays (smc-structure.js, smc.js). Everything is read on the LAST fully-formed candle only. Backtests have not shown a
+ * proven edge for these rules, so the UI labels calls as unproven. */
 import { Indicators } from './indicators.js';
-import { buildStructure, fvgRetest } from './smc-structure.js';
-import { smcSignal } from './smc.js';
 import { srSignal } from './sr.js';
-import { vwapIst } from './candles.js';
+import { emaVwapSignal, pohlcSignal, trendlineSignal, patternSignal } from './setup.js';
 
 export const STRATEGIES = [
-  { id: 'trend',     name: 'EMA trend 9/21/50',    weight: 2 },
-  { id: 'rsi',       name: 'RSI momentum',         weight: 1 },
-  { id: 'vwap',      name: 'VWAP side',            weight: 1 },
-  { id: 'structure', name: 'Structure BOS / CHoCH', weight: 2 },
-  { id: 'fvg',       name: 'FVG retest',           weight: 1 },
-  { id: 'volume',    name: 'Volume push',          weight: 1 },
-  { id: 'smc',       name: 'Smart money (SMC, LuxAlgo port)', weight: 2 },
-  // Support / resistance is SHOWN but carries weight 0: backtests (reports/strategy_backtest_report.md, section 2c) found that forcing it into the vote made results worse.
-  { id: 'sr',        name: 'Support / resistance (previous day high-low)', weight: 0 },
-  { id: 'news',      name: 'News sentiment',       weight: 1 },
+  { id: 'emavwap',   name: 'EMA 9 + VWAP',                 weight: 1, core: true },
+  { id: 'rsi',       name: 'RSI momentum',                  weight: 1, core: true },
+  { id: 'sr',        name: 'Support / resistance',          weight: 1 },
+  { id: 'pohlc',     name: 'Previous day OHLC',             weight: 1 },
+  { id: 'trendline', name: 'Trend line',                    weight: 1 },
+  { id: 'pattern',   name: 'Chart pattern',                 weight: 1 },
+  { id: 'pcr',       name: 'Put-call ratio (PCR)',          weight: 1, live: true },   // needs the live option chain: left out when there is none
 ];
-
+export const CORE_IDS = STRATEGIES.filter(s => s.core).map(s => s.id);
 export const MIN_ADX = 20;       // below this the market is treated as range-bound: no call
-export const CALL_SCORE = 3;     // weighted vote needed for a BUY CE / BUY PE
+export const CALL_SCORE = 3;     // "score" rule: sum of votes needed for a BUY CE / BUY PE
+export const CHECKLIST_MIN = 2;  // "checklist" rule: how many of the non-core parts must agree
+export const PCR_BULL = 1.2, PCR_BEAR = 0.8;   // open-interest PCR: puts heavy = bullish lean, calls heavy = bearish lean (same reading as the option-chain pane)
+
+/** PCR vote: +1 above PCR_BULL, -1 below PCR_BEAR, else 0. */
+export function pcrVote(pcr) {
+  if (pcr > PCR_BULL) return { vote: 1, reason: `PCR ${pcr.toFixed(2)}: puts heavy, bullish lean` };
+  if (pcr < PCR_BEAR) return { vote: -1, reason: `PCR ${pcr.toFixed(2)}: calls heavy, bearish lean` };
+  return { vote: 0, reason: `PCR ${pcr.toFixed(2)}: balanced` };
+}
 
 const f2 = x => (Number.isFinite(x) ? x.toFixed(2) : '--');
 
 /** @param candles [{ts,o,h,l,c,v}] oldest first, needs ~60+ bars
- *  @param opts {intraday:boolean, news:{label}|null, swingK:number,
- *              minAdx, callScore, weights:{id:number}, disable:[id], callRule:'score'|'all'}
- *  callRule 'all': every switched-on strategy that carries weight must vote the same way (default 'score': the weighted score reaches +-callScore) */
+ *  @param opts {intraday, swingK, minAdx, callScore, disable:[id], callRule:'checklist'|'all'|'score', pcr: number|null (live option-chain PCR)} */
 export function evaluate(candles, opts = {}) {
   const n = candles.length;
   if (n < 60) return { ok: false, reason: `Need at least 60 candles (have ${n})`, votes: [], call: 'WAIT', confidence: 0, score: 0, maxScore: 0 };
-  const intraday = opts.intraday !== false;
+  const intraday = opts.intraday !== false, k = opts.swingK || 3;
   const i = n - 1, c = candles[i], price = c.c;
   const closes = candles.map(x => x.c);
-  const ef = Indicators.ema(closes, 9), es = Indicators.ema(closes, 21), e50 = Indicators.ema(closes, 50);
   const rsi = Indicators.rsi(closes, 14)[i];
   const atr = Indicators.atr(candles, 14)[i] || (c.h - c.l) || 1;
   const adx = Indicators.adx(candles, 14)[i];
-  const vw = intraday ? vwapIst(candles)[i] : null;
-  const S = buildStructure(candles, opts.swingK || 3);
 
   const votes = [];
   const off = new Set(opts.disable || []);
   const add = (id, vote, reason) => {
     if (off.has(id)) return;
     const s = STRATEGIES.find(x => x.id === id);
-    votes.push({ id, name: s.name, weight: opts.weights?.[id] ?? s.weight, vote, reason });
+    votes.push({ id, name: s.name, weight: s.weight, vote, reason });
   };
 
-  // 1. trend stack
-  if (ef[i] > es[i] && es[i] > e50[i] && price > e50[i]) add('trend', 1, `EMA9 ${f2(ef[i])} > EMA21 ${f2(es[i])} > EMA50 ${f2(e50[i])}, price above all`);
-  else if (ef[i] < es[i] && es[i] < e50[i] && price < e50[i]) add('trend', -1, `EMA9 ${f2(ef[i])} < EMA21 ${f2(es[i])} < EMA50 ${f2(e50[i])}, price below all`);
-  else add('trend', 0, 'EMAs are tangled, no clean trend stack');
+  // 1. EMA 9 + VWAP (intraday: VWAP resets each session; on daily+ candles only the EMA side is meaningful, so it stays neutral)
+  if (intraday) { const e = emaVwapSignal(candles, i); add('emavwap', e.vote, e.reason); }         // left out on daily+ candles (VWAP is intraday)
 
   // 2. RSI momentum (no chasing extremes)
   if (rsi >= 75) add('rsi', 0, `RSI ${rsi.toFixed(0)} is overbought, not chasing`);
@@ -65,72 +66,63 @@ export function evaluate(candles, opts = {}) {
   else if (rsi < 45) add('rsi', -1, `RSI ${rsi.toFixed(0)} shows bearish momentum`);
   else add('rsi', 0, `RSI ${rsi.toFixed(0)} is neutral`);
 
-  // 3. VWAP (intraday only; meaningless on daily+ candles)
-  if (intraday) {
-    if (price > vw) add('vwap', 1, `Price ${f2(price)} is above VWAP ${f2(vw)}`);
-    else if (price < vw) add('vwap', -1, `Price ${f2(price)} is below VWAP ${f2(vw)}`);
-    else add('vwap', 0, 'Price is at VWAP');
+  // 3. support / resistance, 4. previous day OHLC: both need an earlier session in the data (intraday only)
+  let srRead = null, po = null;
+  if (intraday) {                                  // left out on daily+ candles: previous-session levels are an intraday measure
+    srRead = srSignal(candles, i, k); add('sr', srRead.vote, srRead.reason);
+    po = pohlcSignal(candles, i); add('pohlc', po.vote, po.reason);
   }
 
-  // 4. market structure
-  const bias = S.trend[i];
-  let lastEv = null, evAge = 0;
-  for (let q = i; q >= Math.max(0, i - 30); q--) if (S.events[q]) { lastEv = S.events[q]; evAge = i - q; break; }
-  const evTxt = lastEv ? `last ${lastEv.type} ${lastEv.dir === 'LONG' ? 'up' : 'down'} ${evAge} bar${evAge === 1 ? '' : 's'} ago` : 'no recent break';
-  if (bias === 1) add('structure', 1, `Higher-high structure, ${evTxt}`);
-  else if (bias === -1) add('structure', -1, `Lower-low structure, ${evTxt}`);
-  else add('structure', 0, 'Structure undecided');
+  // 5. trend line, 6. chart pattern
+  const tl = trendlineSignal(candles, i, k); add('trendline', tl.vote, tl.reason);
+  const pt = patternSignal(candles, i, k); add('pattern', pt.vote, pt.reason);
 
-  // 5. FVG retest in the direction of the structure
-  const dirT = bias === 1 ? 'LONG' : bias === -1 ? 'SHORT' : null;
-  const z = dirT ? fvgRetest(S, candles, i, dirT, 12) : null;
-  if (z) add('fvg', dirT === 'LONG' ? 1 : -1, `Retest of a ${dirT === 'LONG' ? 'bullish' : 'bearish'} gap ${f2(z.bottom)}-${f2(z.top)} held`);
-  else add('fvg', 0, 'No fresh gap being retested');
-
-  // 6. volume push (skipped when the feed has no volume)
-  let vSum = 0, vK = 0;
-  for (let q = Math.max(0, i - 20); q < i; q++) { vSum += candles[q].v || 0; vK++; }
-  const vAvg = vK ? vSum / vK : 0;
-  if (!(c.v > 0) || !(vAvg > 0)) add('volume', 0, 'No volume data for this symbol');
-  else if (c.v > 1.5 * vAvg && c.c > c.o) add('volume', 1, `Up candle on ${(c.v / vAvg).toFixed(1)}x average volume`);
-  else if (c.v > 1.5 * vAvg && c.c < c.o) add('volume', -1, `Down candle on ${(c.v / vAvg).toFixed(1)}x average volume`);
-  else add('volume', 0, 'Volume is ordinary');
-
-  // 7. smart money concepts (port of LuxAlgo's indicator, see smc.js): internal trend up/down, an unmitigated order block tapped by a candle in that
-  //    direction, price in the discount (long) or premium (short) half of the swing range. Skipped (and not computed) when switched off in Profile.
-  const sm = off.has('smc') ? { vote: 0, reason: 'switched off' } : smcSignal(candles);
-  add('smc', sm.vote, sm.reason);
-
-  // 8. support / resistance: previous-day high / low and swing levels (intraday only: previous-session levels mean nothing on daily candles)
-  let srRead = null;
-  if (intraday) { srRead = srSignal(candles, i, opts.swingK || 3); add('sr', srRead.vote, srRead.reason); }
-
-  // 9. news
-  if (opts.news) {
-    const l = opts.news.label;
-    add('news', l === 'BULLISH' ? 1 : l === 'BEARISH' ? -1 : 0, `Headlines are ${String(l).toLowerCase()}`);
-  }
+  // 7. put-call ratio from the live option chain (no history exists, so backtests and symbols without a chain leave it out)
+  if (Number.isFinite(opts.pcr) && opts.pcr > 0) { const p = pcrVote(opts.pcr); add('pcr', p.vote, p.reason); }
 
   const score = votes.reduce((a, v) => a + v.vote * v.weight, 0);
   const maxScore = votes.reduce((a, v) => a + v.weight, 0);
-  const minAdx = opts.minAdx ?? MIN_ADX, callScore = opts.callScore ?? CALL_SCORE;
-  let call = 'WAIT', why = '';
-  if (maxScore <= 0) why = 'No strategy with a vote weight is switched on';
+  const minAdx = opts.minAdx ?? MIN_ADX, callScore = opts.callScore ?? CALL_SCORE, rule = opts.callRule || 'checklist';
+  let call = 'WAIT', why = '', agreeing = 0;
+  if (maxScore <= 0) why = 'No strategy is switched on';
   else if (adx < minAdx) why = `ADX ${adx.toFixed(0)} is below ${minAdx}: range-bound, no call`;
-  else if (opts.callRule === 'all') {
-    const voters = votes.filter(v => v.weight > 0).map(v => v.vote);
+  else if (rule === 'checklist') {
+    const r = checklist(votes);
+    if (r.dir) { call = r.dir > 0 ? 'BUY CE' : 'BUY PE'; agreeing = r.agree; } else why = r.why;
+  } else if (rule === 'all') {
+    const voters = votes.map(v => v.vote);
     if (voters.every(x => x === 1)) call = 'BUY CE';
     else if (voters.every(x => x === -1)) call = 'BUY PE';
-    else why = `Not every switched-on strategy agrees (${voters.filter(x => x === 1).length} up, ${voters.filter(x => x === -1).length} down, ${voters.filter(x => x === 0).length} neutral)`;
-  }
-  else if (score >= callScore) call = 'BUY CE';
-  else if (score <= -callScore) call = 'BUY PE';
+    else why = `Not every switched-on part agrees (${voters.filter(x => x === 1).length} up, ${voters.filter(x => x === -1).length} down, ${voters.filter(x => x === 0).length} neutral)`;
+    agreeing = votes.length;
+  } else if (score >= callScore) { call = 'BUY CE'; agreeing = votes.filter(v => v.vote === 1).length; }
+  else if (score <= -callScore) { call = 'BUY PE'; agreeing = votes.filter(v => v.vote === -1).length; }
   else why = `Votes are mixed (score ${score > 0 ? '+' : ''}${score} of ±${maxScore})`;
-  const confidence = maxScore <= 0 ? 0 : call === 'WAIT' ? Math.round(30 + 20 * Math.abs(score) / maxScore) : Math.min(95, Math.round(50 + 45 * Math.abs(score) / maxScore));
+  const confidence = maxScore <= 0 ? 0 : call === 'WAIT' ? Math.round(30 + 20 * Math.abs(score) / maxScore) : Math.min(95, Math.round(50 + 45 * agreeing / votes.length));
 
   const dir = call === 'BUY CE' ? 1 : call === 'BUY PE' ? -1 : (score >= 0 ? 1 : -1);
   const levels = { entry: price, sl: price - dir * 1.5 * atr, t1: price + dir * 2 * atr, t2: price + dir * 3.5 * atr, atr };
-  return { ok: true, call, confidence, score, maxScore, adx, rsi, price, atr, votes, levels, smc: sm, sr: srRead, reason: why, ts: c.ts };
+  return { ok: true, call, confidence, score, maxScore, adx, rsi, price, atr, votes, levels, sr: srRead, pohlc: po, trendline: tl, pattern: pt, reason: why, ts: c.ts };
+}
+
+/** The checklist rule over the switched-on votes: {dir: +1|-1|0, agree, why}. */
+export function checklist(votes) {
+  const core = votes.filter(v => CORE_IDS.includes(v.id)), oth = votes.filter(v => !CORE_IDS.includes(v.id));
+  let d = 0;
+  if (core.length) {
+    if (core.every(v => v.vote === 1)) d = 1;
+    else if (core.every(v => v.vote === -1)) d = -1;
+    else return { dir: 0, agree: 0, why: `${core.map(v => v.name).join(' and ')} do not point the same way` };
+  } else {
+    const s = oth.reduce((a, v) => a + v.vote, 0);
+    d = s > 0 ? 1 : s < 0 ? -1 : 0;
+    if (!d) return { dir: 0, agree: 0, why: 'The parts do not lean either way' };
+  }
+  const need = Math.min(CHECKLIST_MIN, oth.length);
+  const agree = oth.filter(v => v.vote === d).length, against = oth.filter(v => v.vote === -d);
+  if (against.length) return { dir: 0, agree: 0, why: `${against.map(v => v.name).join(', ')} point${against.length === 1 ? 's' : ''} the other way` };
+  if (agree < need) return { dir: 0, agree: 0, why: `Only ${agree} of ${oth.length} confirming parts agree (need ${need})` };
+  return { dir: d, agree: core.length + agree, why: '' };
 }
 
 /** Primary timeframe decides; the faster timeframe must not disagree. */

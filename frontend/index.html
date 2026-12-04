@@ -683,11 +683,11 @@
             <div id="bt-strats" class="bt-chips"></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
               <div class="fg"><label>Call when</label>
-                <select id="bt-rule"><option value="all">All selected agree</option><option value="score">Weighted score reaches</option></select></div>
+                <select id="bt-rule"><option value="checklist">Checklist (core + 2 confirming, none against)</option><option value="all">All selected agree</option><option value="score">Votes add up to</option></select></div>
               <div class="fg" id="bt-minscore-wrap"><label>Score at least</label><input type="number" id="bt-minscore" value="3" min="1" max="12" style="width:70px"></div>
               <div class="fg"><label>Min ADX</label><input type="number" id="bt-adx" value="20" min="0" max="60" style="width:70px"></div>
             </div>
-            <div class="sc-s" style="margin-top:6px">Ticked by default: the strategies switched on in Profile. Support/resistance carries weight 0 in a weighted score.</div>
+            <div class="sc-s" style="margin-top:6px">Ticked by default: the parts switched on in Profile. Checklist: EMA 9 + VWAP and RSI must agree, plus 2 of the other selected parts, none against.</div>
           </div>
         </div>
         <div class="card mb12">
@@ -1048,8 +1048,9 @@
             <div class="at-set-grid pf-grid" style="margin-bottom:10px">
               <label title="How the switched-on strategies turn into a call">How they combine
                 <select id="pf-call-rule">
-                  <option value="all">All switched-on strategies must agree (default)</option>
-                  <option value="score">Weighted score (needs +-3, ADX 20+)</option>
+                  <option value="checklist">Checklist: core agrees + 2 confirming, none against (default)</option>
+                  <option value="all">All switched-on parts must agree</option>
+                  <option value="score">Score: votes add up to +-3</option>
                 </select></label>
             </div>
             <div class="tbl-wrap">
@@ -1061,7 +1062,7 @@
             <div class="pf-strat-sum small" id="pf-strat-sum"></div>
             <div class="at-set-actions">
               <button type="button" class="btn btn-primary btn-sm" id="pf-save-strat">Save strategies</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="pf-default-strat" title="VWAP alone (the backtested default)">Back to default</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="pf-default-strat" title="All six parts on, checklist rule">Back to default</button>
               <button type="button" class="btn btn-ghost btn-sm" id="pf-all-strat">Switch all on</button>
               <span class="small" id="pf-strat-msg"></span>
             </div>
@@ -1243,6 +1244,7 @@
               <label title="Rupees of option premium per auto trade, rounded down to whole lots (at least one lot). Keeps every trade about the same size, so one stop-loss cannot wipe out several targets. 0 = use the lots instead">Premium per trade (Rs)<input id="as-budget" type="number" min="0" max="500000" step="1000"></label>
               <label title="After a stop-loss, no new auto trade on the same stock or index for this many minutes. 0 = no wait">Wait after a stop-loss (min)<input id="as-cooldown" type="number" min="0" max="375" step="5"></label>
               <label class="as-check" title="Off (default): only Nifty 50, Bank Nifty, HDFC Bank, ICICI Bank, ITC and Bharti Airtel are traded automatically; other stocks give calls and alerts only. Stock options have wider spreads than the index options. A tick in the per-stock table below still wins"><span>Auto-trade stocks</span><input id="as-auto-stocks" type="checkbox"></label>
+              <label class="as-check" title="On (default): an open auto CE is closed when the underlying's PCR falls below 0.8 (calls heavy), an open PE when it rises above 1.2 (puts heavy). Uses the live option chain, checked every 20 seconds with a 3-minute cache. Not backtested: no history of open interest exists"><span>PCR exit</span><input id="as-pcr-exit" type="checkbox"></label>
               <label class="as-check" title="A stock call is taken only when the Nifty's own signal points the same way"><span>Stock must agree with Nifty</span><input id="as-niftyagree" type="checkbox"></label>
               <label title="Intraday positions are squared off at 15:15 IST. Carry-forward positions stay open until the stop or target is hit">Product
                 <select id="as-product"><option value="CARRYFORWARD">Carry-forward (NRML)</option><option value="INTRADAY">Intraday (MIS)</option></select></label>

@@ -48,10 +48,10 @@ function stratChips() {
   const off = new Set(getDisabled()), on = VOTE_IDS.filter(id => !off.has(id));
   box.innerHTML = VOTE_IDS.map(id => {
     const s = STRATEGIES.find(x => x.id === id);
-    return `<label class="bt-chip"><input type="checkbox" value="${id}"${(on.length ? on.includes(id) : id === 'vwap') && id !== 'sr' ? ' checked' : ''}> ${DOM.esc(s.name)}${s.weight ? '' : ' <i>(weight 0)</i>'}</label>`;
+    return `<label class="bt-chip"><input type="checkbox" value="${id}"${(on.length ? on.includes(id) : true) ? ' checked' : ''}> ${DOM.esc(s.name)}${s.core ? ' <i>(core)</i>' : ''}</label>`;
   }).join('');
   const rule = getCallRule();
-  if ($('bt-rule')) $('bt-rule').value = rule === 'score' ? 'score' : 'all';
+  if ($('bt-rule')) $('bt-rule').value = ['checklist', 'all', 'score'].includes(rule) ? rule : 'checklist';
 }
 
 function symbolChips() {

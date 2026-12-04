@@ -85,22 +85,32 @@ export const Scanner = (() => {
     } catch (e) { return { error: 'Option chain unavailable' }; }
   }
 
+  /** Live open-interest PCR for the symbol's option chain from the server (cached there for 3 minutes), or null. */
+  async function pcrFor(sym) {
+    const u = underlyingOf(sym).chain;
+    if (!u || getDisabled().includes('pcr')) return null;
+    try {
+      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/fo/pcr?underlying=${encodeURIComponent(u)}`);
+      return r.ok ? (await r.json()).pcr : null;
+    } catch { return null; }
+  }
+
   async function scanOne(sym) {
     const key = sym.toUpperCase();
     try {
-      const [c15, c5, news] = await Promise.all([
-        fetchCandles(sym, '15m', '1mo'), fetchCandles(sym, '5m', '5d'), NewsFilter.fetch(underlyingOf(sym).news).catch(() => null),
+      const [c15, c5, news, pcr] = await Promise.all([
+        fetchCandles(sym, '15m', '1mo'), fetchCandles(sym, '5m', '5d'), NewsFilter.fetch(underlyingOf(sym).news).catch(() => null), pcrFor(sym),
       ]);
       if (c15.length < 60) throw new Error(`only ${c15.length} candles of 15m data`);
       const nw = news && news.headlines?.length ? news.sentiment : null;
       const off = getDisabled(), callRule = getCallRule();
-      const r15 = evaluate(c15, { intraday: true, news: nw, disable: off, callRule });
-      const r5 = c5.length >= 60 ? evaluate(c5, { intraday: true, disable: off, callRule }) : null;
+      const r15 = evaluate(c15, { intraday: true, news: nw, disable: off, callRule, pcr });
+      const r5 = c5.length >= 60 ? evaluate(c5, { intraday: true, disable: off, callRule, pcr }) : null;
       const fin = combine(r15, r5);
       const out = {
         sym: key, ok: true, price: c15[c15.length - 1].c, changePct: sessionChange(c15),
         call: fin.call, confidence: fin.confidence, score: fin.score, maxScore: fin.maxScore, adx: fin.adx,
-        votes: fin.votes, levels: fin.levels, note: fin.note, newsLabel: nw ? nw.label : 'NONE',
+        votes: fin.votes, levels: fin.levels, note: fin.note, newsLabel: nw ? nw.label : 'NONE', pcr,
         headlines: news?.headlines || [], at: Date.now(), candleTs: c15[c15.length - 1].ts, option: null,
       };
       if (out.call !== 'WAIT') out.option = await optionFor(sym, out.call, out.price);

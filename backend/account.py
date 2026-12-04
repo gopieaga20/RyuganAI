@@ -21,10 +21,12 @@ import strategy_vote
 router = APIRouter()
 hooks: dict = {"live_off": None}                       # type: dict[str, Optional[Callable]]
 _cache: dict = {"live": None, "enabled": None, "rule": None}   # loaded on first use, refreshed whenever the owner saves
-# The default strategy set and rule (set 14 Nov 2026): VWAP alone. Backtests (4 years, 34 symbols, same-day exit, reports/vwap_stress_test_slots99_1500d.md): VWAP alone
-# +150 Rs per trade before a spread, +50 with a 1% round-trip spread, -50 with 2%, positive in both halves; every combination with Structure, FVG, SMC or EMA trend was worse.
-DEFAULT_ENABLED = ["vwap"]
-CALL_RULES = ("all", "score")
+# The strategy set (Dec 2026, the owner's choice): the six-part setup, all switched on, combined by the checklist rule (EMA 9 + VWAP and RSI agree,
+# at least 2 of S/R, previous-day OHLC, trend line and chart pattern agree, none against). See reports/setup6_backtest_1500d.md.
+DEFAULT_ENABLED = list(strategy_vote.STRATEGIES)
+CALL_RULES = strategy_vote.CALL_RULES
+DEFAULT_RULE = "checklist"
+SET_KEY, SET_VERSION = "profile.strategy_set", "six-2026-12"     # settings saved before the six-part setup are ignored once
 
 
 def _pool(request: Request):
@@ -56,25 +58,29 @@ async def enabled_strategies(pool) -> list:
         except ValueError:
             ids = None
         known = all_strategy_ids()
+        if await auth.get_setting(pool, SET_KEY, "") != SET_VERSION:
+            ids = None                                   # saved for the old strategy set: start from the new defaults
         _cache["enabled"] = [i for i in known if i in (ids if isinstance(ids, list) else DEFAULT_ENABLED)]
     return list(_cache["enabled"])
 
 
 async def call_rule(pool) -> str:
-    """How the switched-on strategies combine into a call: 'all' (every one must agree, the default) or 'score' (weighted score of +-3)."""
+    """How the switched-on strategies combine into a call: 'checklist' (the default), 'all' (every one must agree) or 'score' (sum of votes of +-3)."""
     if _cache["rule"] is None:
-        v = await auth.get_setting(pool, "profile.call_rule", "all")
-        _cache["rule"] = v if v in CALL_RULES else "all"
+        v = await auth.get_setting(pool, "profile.call_rule", DEFAULT_RULE)
+        if await auth.get_setting(pool, SET_KEY, "") != SET_VERSION:
+            v = DEFAULT_RULE
+        _cache["rule"] = v if v in CALL_RULES else DEFAULT_RULE
     return _cache["rule"]
 
 
 def rule_problem(ids: list, rule: str):
     """Why this set of strategies could never produce a call under `rule`, or None."""
-    weights = [strategy_vote.STRATEGIES[i] for i in ids]
-    if rule == "all":
-        return None if any(w > 0 for w in weights) else "Keep at least one strategy with a vote weight switched on (support/resistance has weight 0)."
-    return None if sum(weights) >= strategy_vote.CALL_SCORE else (
-        f"With the weighted-score rule the switched-on strategies' vote weights must add up to at least {strategy_vote.CALL_SCORE} (support/resistance has weight 0).")
+    if not ids:
+        return "Keep at least one strategy switched on."
+    if rule == "score" and sum(strategy_vote.STRATEGIES[i] for i in ids) < strategy_vote.CALL_SCORE:
+        return f"With the score rule at least {strategy_vote.CALL_SCORE} strategies must be switched on."
+    return None
 
 
 async def disabled_strategies(pool) -> list:
@@ -114,7 +120,7 @@ class SettingsPatch(BaseModel):
     live_allowed: Optional[bool] = None
     password: Optional[str] = Field(default=None, max_length=200)       # required to switch live trading ON
     strategies_enabled: Optional[list[str]] = Field(default=None, max_length=50)
-    call_rule: Optional[str] = Field(default=None, pattern="^(all|score)$")
+    call_rule: Optional[str] = Field(default=None, pattern="^(checklist|all|score)$")
 
 
 async def _need_user(request: Request) -> dict:
@@ -247,12 +253,10 @@ async def patch_settings(body: SettingsPatch, request: Request):
         bad = rule_problem(ids, rule)
         if bad:
             raise HTTPException(status_code=422, detail=bad)
-        if body.strategies_enabled is not None:
-            await auth.set_setting(pool, "profile.strategies_enabled", json.dumps(ids))
-            _cache["enabled"] = ids
-        if body.call_rule is not None:
-            await auth.set_setting(pool, "profile.call_rule", rule)
-            _cache["rule"] = rule
+        await auth.set_setting(pool, "profile.strategies_enabled", json.dumps(ids))      # both are saved, so the pair belongs to the six-part set
+        await auth.set_setting(pool, "profile.call_rule", rule)
+        await auth.set_setting(pool, SET_KEY, SET_VERSION)
+        _cache["enabled"], _cache["rule"] = ids, rule
     if body.signups_open is not None:
         await auth.set_setting(pool, "profile.signups_open", "1" if body.signups_open else "0")
     if body.live_allowed is not None:
