@@ -222,7 +222,7 @@ export function initDash() {
   $('ch-tf').innerHTML = CHART_TF.map(t => `<button data-tf="${t.key}" class="${t.key === sel.tf ? 'active' : ''}">${t.label}</button>`).join('');
   $('ch-tf').addEventListener('click', e => { const b = e.target.closest('button'); if (b) selectSymbol(sel.sym, b.dataset.tf); });
   // overlay toggles
-  const saved = (() => { try { return JSON.parse(store.get('ryugan_overlays') || '{}'); } catch { return {}; } })();
+  const saved = (() => { try { return JSON.parse(store.get('ryugan_overlays_v2') || '{}'); } catch { return {}; } })();
   $('ch-ovl').innerHTML = CHART_OVERLAYS.map(o => {
     const on = saved[o.id] ?? o.on;
     return `<label class="chip-toggle"><input type="checkbox" data-ov="${o.id}"${on ? ' checked' : ''}><span>${o.label}</span></label>`;
@@ -273,7 +273,7 @@ export function initDash() {
   CHART_OVERLAYS.forEach(o => ChartView.setOverlay && ok && (saved[o.id] !== undefined) && ChartView.setOverlay(o.id, saved[o.id]));
   $('ch-ovl').addEventListener('change', e => {
     const id = e.target.dataset.ov; if (!id) return;
-    saved[id] = e.target.checked; store.set('ryugan_overlays', JSON.stringify(saved));
+    saved[id] = e.target.checked; store.set('ryugan_overlays_v2', JSON.stringify(saved));
     ChartView.setOverlay(id, e.target.checked);
   });
   $('ch-fit').addEventListener('click', () => ChartView.fit());

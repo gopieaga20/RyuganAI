@@ -7,25 +7,32 @@ import { buildStructure } from './smc-structure.js';
 import { evaluate } from './strategies.js';
 import { getDisabled, getCallRule } from './strategy-prefs.js';
 import { sessionLevels } from './sr.js';
+import { lastSwings } from './setup.js';
 import { buildSmc } from './smc.js';
 import { toCandles, vwapIst } from './candles.js';
 import { CHART_TF } from './timeframes.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
+// The first group draws the parts of the strategy setup (setup.js / strategies.js) and is on by default; the rest are extra indicators and the
+// older SMC drawings (they no longer vote), off by default.
 export const CHART_OVERLAYS = [
-  { id: 'ema',     label: 'EMA 9/21/50', on: true },
+  { id: 'ema9',    label: 'EMA 9',       on: true },
   { id: 'vwap',    label: 'VWAP',        on: true },
-  { id: 'bb',      label: 'Bollinger',   on: false },
-  { id: 'vol',     label: 'Volume',      on: true },
   { id: 'rsi',     label: 'RSI',         on: true },
-  { id: 'struct',  label: 'SMC structure', on: true },
-  { id: 'fvg',     label: 'FVG zones',   on: true },
-  { id: 'ob',      label: 'Order blocks', on: true },
+  { id: 'sr',      label: 'Prev day OHLC + pivot', on: true },
+  { id: 'swing',   label: 'Swing S/R',   on: true },
+  { id: 'trend',   label: 'Trend lines', on: true },
+  { id: 'pattern', label: 'Patterns',    on: true },
+  { id: 'signals', label: 'Signals',     on: true },
+  { id: 'vol',     label: 'Volume',      on: true },
+  { id: 'ema',     label: 'EMA 21/50',   on: false },
+  { id: 'bb',      label: 'Bollinger',   on: false },
+  { id: 'struct',  label: 'SMC structure', on: false },
+  { id: 'fvg',     label: 'FVG zones',   on: false },
+  { id: 'ob',      label: 'Order blocks', on: false },
   { id: 'eq',      label: 'Equal highs/lows', on: false },
   { id: 'pd',      label: 'Premium / discount', on: false },
-  { id: 'sr',      label: 'Prev day H/L', on: true },
-  { id: 'signals', label: 'Signals',     on: true },
 ];
 
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -34,7 +41,7 @@ export const ChartView = (() => {
   let main = null, rsiChart = null, el = null, rsiEl = null;
   let candleS = null, volS = null, rsiS = null, rsiHi = null, rsiLo = null;
   let lines = {};                 // id -> line series (ema9, ema21, ema50, vwap, bbU, bbM, bbL)
-  let fvgLines = [], priceLines = [], obLines = [];
+  let fvgLines = [], priceLines = [], obLines = [], trendLines = [];
   let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), levels: null };
   let unsub = null, loadSeq = 0, onData = null, syncing = false;
   let legendEl = null, idxByTime = new Map(), ind = null;
@@ -116,7 +123,7 @@ export const ChartView = (() => {
     volS.setData(o.vol ? cs.map(c => ({ time: t(c), value: c.v || 0, color: c.c >= c.o ? upC : dnC })) : []);
     const closes = cs.map(c => c.c);
     const intraday = state.tf.intraday;
-    lines.ema9.setData(o.ema ? series(cs, Indicators.ema(closes, 9), 9) : []);
+    lines.ema9.setData(o.ema9 ? series(cs, Indicators.ema(closes, 9), 9) : []);
     lines.ema21.setData(o.ema ? series(cs, Indicators.ema(closes, 21), 21) : []);
     lines.ema50.setData(o.ema ? series(cs, Indicators.ema(closes, 50), 50) : []);
     lines.vwap.setData(o.vwap && intraday ? series(cs, vwapIst(cs), 1) : []);
@@ -137,6 +144,7 @@ export const ChartView = (() => {
     drawOb();
     drawLevels();
     drawSR();
+    drawTrend();
     updateLegend(cs.length - 1);
   }
 
@@ -151,6 +159,10 @@ export const ChartView = (() => {
     obLines = [];
     for (const pl of priceLines) candleS.removePriceLine(pl);
     priceLines = [];
+    for (const x of trendLines) main.removeSeries(x);
+    trendLines = [];
+    for (const pl of srLines) candleS.removePriceLine(pl);
+    srLines = [];
     idxByTime = new Map(); ind = null;
     updateLegend(-1);
   }
@@ -165,7 +177,8 @@ export const ChartView = (() => {
     const when = new Date(c.ts).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false, day: '2-digit', month: 'short', hour: state.tf.intraday ? '2-digit' : undefined, minute: state.tf.intraday ? '2-digit' : undefined, year: state.tf.intraday ? undefined : '2-digit' });
     let h = `<span class="lg-t">${when}</span><span>O <b>${n2(c.o)}</b></span><span>H <b>${n2(c.h)}</b></span><span>L <b>${n2(c.l)}</b></span>` +
       `<span>C <b class="${up ? 'lg-up' : 'lg-dn'}">${n2(c.c)}</b></span><span class="${chg >= 0 ? 'lg-up' : 'lg-dn'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>` + (v ? `<span>Vol <b>${v}</b></span>` : '');
-    if (ind && state.overlays.ema) h += `<span class="lg-e9">EMA9 ${n2(ind.ema9[i])}</span><span class="lg-e21">EMA21 ${n2(ind.ema21[i])}</span><span class="lg-e50">EMA50 ${n2(ind.ema50[i])}</span>`;
+    if (ind && state.overlays.ema9) h += `<span class="lg-e9">EMA9 ${n2(ind.ema9[i])}</span>`;
+    if (ind && state.overlays.ema) h += `<span class="lg-e21">EMA21 ${n2(ind.ema21[i])}</span><span class="lg-e50">EMA50 ${n2(ind.ema50[i])}</span>`;
     if (ind && ind.vwap && state.overlays.vwap) h += `<span class="lg-vw">VWAP ${n2(ind.vwap[i])}</span>`;
     if (ind && state.overlays.rsi) h += `<span class="lg-rs">RSI ${n2(ind.rsi[i], 1)}</span>`;
     legendEl.innerHTML = h;
@@ -206,14 +219,18 @@ export const ChartView = (() => {
         for (const q of R.eqs) marks.push({ time: t(cs[q.i]), position: q.type === 'EQH' ? 'aboveBar' : 'belowBar', shape: 'circle', color: '#a78bfa', text: q.type });
       }
     }
-    if (o.signals && cs.length > 80) {
-      // replay the vote over the most recent bars; mark where a CE/PE call first appears
+    if ((o.signals || o.pattern) && cs.length > 80) {
+      // replay the vote over the most recent bars (no PCR: there is no history of it): mark where a CE/PE call first appears, and every completed pattern
       let prev = 'WAIT';
       for (let k = Math.max(60, cs.length - 90); k < cs.length; k++) {
         const r = evaluate(cs.slice(0, k + 1), { intraday: state.tf.intraday, disable: getDisabled(), callRule: getCallRule() });
-        if (r.ok && r.call !== 'WAIT' && prev !== r.call) {
+        if (o.signals && r.ok && r.call !== 'WAIT' && prev !== r.call) {
           const ce = r.call === 'BUY CE';
           marks.push({ time: t(cs[k]), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', text: r.call, size: 2 });
+        }
+        if (o.pattern && r.ok && r.pattern?.vote) {
+          const bull = r.pattern.vote > 0;
+          marks.push({ time: t(cs[k]), position: bull ? 'belowBar' : 'aboveBar', shape: 'circle', color: bull ? '#7dd3fc' : '#f0abfc', text: patternTag(r.pattern.kind), size: 1 });
         }
         prev = r.ok ? r.call : 'WAIT';
       }
@@ -284,17 +301,50 @@ export const ChartView = (() => {
     }
   }
 
-  /** Previous day high / low / close as horizontal lines (intraday charts only): the levels the support/resistance strategy reads. */
+  /** Short marker text for a pattern kind. */
+  function patternTag(kind) {
+    const k = String(kind || '');
+    return k.includes('double bottom') ? 'DB' : k.includes('double top') ? 'DT' : k.includes('triangle') ? (k.includes('ascending') ? 'Asc tri' : 'Desc tri')
+      : k.includes('flag') ? (k.includes('bull') ? 'Bull flag' : 'Bear flag') : k.includes('engulfing') ? 'Engulf' : k.includes('hammer') ? 'Hammer' : k.includes('star') ? 'Star' : 'Pattern';
+  }
+
+  /** The levels the S/R and previous-day OHLC parts read (intraday charts only): previous day high / low / close, its pivot with R1 / S1, and the last
+   *  two swing highs (resistance) and lows (support). */
   let srLines = [];
   function drawSR() {
     for (const pl of srLines) candleS.removePriceLine(pl);
     srLines = [];
-    const cs = cur();
-    if (!state.overlays.sr || !state.tf.intraday || cs.length < 30) return;
+    const cs = cur(), o = state.overlays;
+    if (!state.tf.intraday || cs.length < 30) return;
+    const add = (price, color, title, style = 0) => srLines.push(candleS.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
     const L = sessionLevels(cs, cs.length - 1);
-    if (!L) return;
-    const add = (price, color, title) => srLines.push(candleS.createPriceLine({ price, color, lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title }));
-    add(L.pdh, css('--up', '#4ade80'), 'PDH'); add(L.pdl, css('--down', '#f87171'), 'PDL'); add(L.pdc, css('--tx-3', '#94a3b8'), 'PDC');
+    if (o.sr && L) {
+      const P = (L.pdh + L.pdl + L.pdc) / 3;
+      add(L.pdh, css('--up', '#4ade80'), 'PDH'); add(L.pdl, css('--down', '#f87171'), 'PDL'); add(L.pdc, css('--tx-3', '#94a3b8'), 'PDC');
+      add(P, '#fbbf24', 'Pivot', 1); add(2 * P - L.pdl, 'rgba(74,222,128,.6)', 'R1', 2); add(2 * P - L.pdh, 'rgba(248,113,113,.6)', 'S1', 2);
+    }
+    if (o.swing && cs.length > 20) {
+      const { lows, highs } = lastSwings(cs, cs.length - 1);
+      if (highs) for (const h of highs) add(h.price, 'rgba(239,83,80,.55)', 'Swing R', 3);
+      if (lows) for (const l of lows) add(l.price, 'rgba(38,166,154,.55)', 'Swing S', 3);
+    }
+  }
+
+  /** Trend lines through the last two swing lows (support) and swing highs (resistance), extended to the last candle: the trend-line part's lines. */
+  function drawTrend() {
+    for (const x of trendLines) main.removeSeries(x);
+    trendLines = [];
+    const cs = cur();
+    if (!state.overlays.trend || cs.length < 30) return;
+    const last = cs.length - 1, { lows, highs } = lastSwings(cs, last);
+    const draw = (a, b, color) => {
+      const slope = (b.price - a.price) / (b.idx - a.idx);
+      const s = main.addLineSeries({ color, lineWidth: 2, lineStyle: 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      s.setData([{ time: t(cs[a.idx]), value: a.price }, { time: t(cs[last]), value: a.price + slope * (last - a.idx) }]);
+      trendLines.push(s);
+    };
+    if (lows && lows[1].price > lows[0].price) draw(lows[0], lows[1], '#26a69a');          // rising support (the line the strategy rides / watches for a break)
+    if (highs && highs[1].price < highs[0].price) draw(highs[0], highs[1], '#ef5350');     // falling resistance
   }
 
   function drawLevels() {
