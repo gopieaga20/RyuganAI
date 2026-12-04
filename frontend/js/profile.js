@@ -4,7 +4,6 @@
 
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { STRATEGIES, CALL_SCORE } from './strategies.js';
 import { applySettings, loadPrefs, isLiveAllowed } from './strategy-prefs.js';
 import { signOut } from './auth.js';
 
@@ -27,22 +26,6 @@ function say(id, text, ok = true) {
   el.style.color = ok ? 'var(--green)' : 'var(--down)';
   el.textContent = text;
 }
-
-const DEFAULT_SET = ['emavwap', 'rsi', 'sr', 'pohlc', 'trendline', 'pattern', 'pcr'];   // same as backend/account.py DEFAULT_ENABLED
-const WHAT = {
-  emavwap: "Core: price above the day's VWAP and a rising 9 EMA (bullish), below both with a falling 9 EMA (bearish)",
-  rsi: 'Core: RSI 55-75 bullish, 25-45 bearish; the extremes are ignored',
-  sr: "Breakout, break-and-retest or rejection of the previous day's high / low and swing levels",
-  pohlc: "Price above the previous day's pivot (H+L+C)/3 and its close (bullish), below both (bearish)",
-  trendline: 'Lines through the last two swing lows / highs: a fresh break of the line, or riding it in a trending swing',
-  pattern: 'Double top / bottom, ascending / descending triangle, bull / bear flag breakouts; engulfing or pin bar at a level',
-  pcr: 'Live option chain, nearest expiry, 8 strikes around the money: PCR 0.7 or more bullish, under 0.5 bearish. Not in backtests (no history)',
-};
-const RULE_TEXT = {
-  checklist: (core, oth) => `A call needs ${core ? 'EMA 9 + VWAP and RSI (the switched-on core) to agree, plus ' : ''}${Math.min(2, oth)} of the ${oth} confirming parts, with none pointing the other way.`,
-  all: n => `A call needs all ${n} switched-on parts to agree. The more you switch on, the rarer the calls.`,
-  score: n => `Each part votes +1 / -1; a call needs the total to reach ±${CALL_SCORE} (${n} on).`,
-};
 
 /* ───────────── menu and tabs ───────────── */
 function closeMenu() { $('profile-menu').style.display = 'none'; $('profile-btn').setAttribute('aria-expanded', 'false'); }
@@ -99,42 +82,6 @@ async function savePassword() {
 async function toggleSignups() {
   try { settings = await api('/api/profile/settings', 'PATCH', { signups_open: $('pf-signups').checked }); say('pf-signups-msg', settings.signups_open ? 'Sign-ups are OPEN. Switch off after the invited person has registered.' : 'Sign-ups are closed.', !settings.signups_open || true); }
   catch (e) { $('pf-signups').checked = !$('pf-signups').checked; say('pf-signups-msg', e.message, false); }
-}
-
-/* ───────────── strategies ───────────── */
-function weightOf(id) { return (settings?.strategies || []).find(s => s.id === id)?.weight ?? STRATEGIES.find(s => s.id === id)?.weight ?? 0; }
-
-function renderStrategies() {
-  const body = $('pf-strat-body'); if (!body || !settings) return;
-  $('pf-call-rule').value = ['checklist', 'all', 'score'].includes(settings.call_rule) ? settings.call_rule : 'checklist';
-  body.innerHTML = STRATEGIES.map(s => {
-    const on = (settings.strategies.find(x => x.id === s.id)?.enabled) !== false;
-    return `<tr class="${on ? '' : 'off'}" data-id="${s.id}"><td><label class="at-switch-wrap sm"><input type="checkbox" class="pf-strat-on" ${on ? 'checked' : ''}><span class="at-slider"></span></label></td>
-      <td><b>${esc(s.name)}</b>${s.core ? ' <span class="pill">core</span>' : ''}</td><td>${weightOf(s.id)}</td><td class="muted small">${esc(WHAT[s.id] || '')}</td></tr>`;
-  }).join('');
-  stratSummary();
-}
-
-function chosen() { return [...document.querySelectorAll('#pf-strat-body tr')].filter(tr => tr.querySelector('.pf-strat-on').checked).map(tr => tr.dataset.id); }
-
-function stratSummary() {
-  const ids = chosen(), el = $('pf-strat-sum'), rule = $('pf-call-rule').value;
-  document.querySelectorAll('#pf-strat-body tr').forEach(tr => tr.classList.toggle('off', !tr.querySelector('.pf-strat-on').checked));
-  const core = ids.filter(i => STRATEGIES.find(s => s.id === i)?.core).length, oth = ids.length - core;
-  const ok = ids.length > 0 && (rule !== 'score' || ids.length >= CALL_SCORE);
-  el.classList.toggle('bad', !ok);
-  el.textContent = !ids.length ? 'Nothing is switched on, so no call could ever appear. Switch a part on.'
-    : !ok ? `The score rule needs at least ${CALL_SCORE} parts on.`
-      : `${ids.length} of ${STRATEGIES.length} on. ` + (rule === 'checklist' ? RULE_TEXT.checklist(core, oth) : RULE_TEXT[rule](ids.length));
-  $('pf-save-strat').disabled = !ok;
-}
-
-async function saveStrategies() {
-  try {
-    settings = await api('/api/profile/settings', 'PATCH', { strategies_enabled: chosen(), call_rule: $('pf-call-rule').value });
-    applySettings(settings); renderStrategies();
-    say('pf-strat-msg', 'Saved. The dashboard updates now; the auto-scanner uses it from its next scan.');
-  } catch (e) { say('pf-strat-msg', e.message, false); }
 }
 
 /* ───────────── live permission ───────────── */
@@ -251,14 +198,9 @@ export async function initProfile(user) {
   $('pf-save-pw').addEventListener('click', savePassword);
   $('pf-signups').addEventListener('change', toggleSignups);
   $('pf-signout').addEventListener('click', signOut);
-  $('pf-save-strat').addEventListener('click', saveStrategies);
-  $('pf-all-strat').addEventListener('click', () => { document.querySelectorAll('.pf-strat-on').forEach(c => { c.checked = true; }); stratSummary(); });
-  $('pf-default-strat')?.addEventListener('click', () => { document.querySelectorAll('#pf-strat-body tr').forEach(tr => { tr.querySelector('.pf-strat-on').checked = DEFAULT_SET.includes(tr.dataset.id); }); $('pf-call-rule').value = 'checklist'; stratSummary(); });
-  $('pf-strat-body').addEventListener('change', stratSummary);
-  $('pf-call-rule').addEventListener('change', stratSummary);
   wireLive(); wireAi();
   document.addEventListener('prefs-changed', applyLiveVisibility);
   await loadPrefs();
   try { settings = await api('/api/profile/settings'); } catch { settings = null; }
-  fillAccount(); renderStrategies(); applyLiveVisibility(); renderLive();
+  fillAccount(); applyLiveVisibility(); renderLive();
 }

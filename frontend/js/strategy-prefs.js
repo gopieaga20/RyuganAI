@@ -4,8 +4,8 @@
 
 import { CONFIG } from './config.js';
 
-// Same defaults as backend/account.py until the server answers: the six-part setup, all on, checklist rule.
-export const DEFAULT_ENABLED = ['emavwap', 'rsi', 'sr', 'pohlc', 'trendline', 'pattern', 'pcr'];
+// Same defaults as backend/account.py: no strategy is installed at the moment.
+export const DEFAULT_ENABLED = [];
 export const CALL_RULES = ['checklist', 'all', 'score'];
 const state = { disabled: [], callRule: 'checklist', liveAllowed: false, loaded: false };
 

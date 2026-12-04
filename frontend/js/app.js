@@ -8,17 +8,18 @@ import { DOM } from './dom-utils.js';
 import { State } from './state.js';
 import { WL } from './watchlist.js';
 import { fetchLiveTickers, fetchGlobalCues, debounceSearch } from './market-data.js';
-import { refreshNiftySignal, generateSignal, qs, generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
+import { generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
 import { askA, sendChat } from './chat.js';
 import { PAGES, parseRoute, hashFor, titleFor } from './route.js';
+import { initTrend, loadTrend } from './trend.js';
+import { NewsFilter } from './news.js';
 import { initTiles } from './tiles.js';
 import { initTilt } from './tilt.js';
-import { initBacktest, onBacktestShown } from './backtest.js';
 import { loadLotSizes } from './lot-sizes.js';
 import {
   refreshPaperTrading, resetPaperTrading, paperTradingLoop, _fetchDayStats,
-  onPTSymSelect, ptSetDir, ptOrderTypeChange, ptPlaceOrder, ptFetchLTP, ptAutoFillSignal,
-  executeCurrentSignal, executePaperTrade, squareOffPosition, ptModifyPosition, cancelPTOrder
+  onPTSymSelect, ptSetDir, ptOrderTypeChange, ptPlaceOrder, ptFetchLTP,
+  executePaperTrade, squareOffPosition, ptModifyPosition, cancelPTOrder
 } from './paper-trading.js';
 import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
 import { loadOptionChain, runFoAnalysis } from './option-chain.js';
@@ -84,10 +85,9 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (nav && btn && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2, behavior: 'auto' });
   // Refresh paper trading data when switching to that tab
   if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); }
-  if (t === 'nifty') fetchGlobalCues();
+  if (t === 'nifty') { initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
-  if (t === 'backtest') { initBacktest(); onBacktestShown(); }
 }
 
 
@@ -119,10 +119,9 @@ window.addEventListener('load', async () => {
 
   fetchGlobalCues();
   setInterval(() => { if (!document.hidden) fetchGlobalCues(); }, 60000);   // used to load once and never again
-  refreshNiftySignal();
   loadLotSizes();                   // current lot sizes from the exchange list, not hardcoded
 
-  DOM.setText('nticker', 'Welcome to R-Yugan AI — loading live Nifty 50 signal...');
+  DOM.setText('nticker', 'Welcome to R-Yugan AI');
 });
 
 /* ═══════════════════════════════════════════
@@ -141,12 +140,8 @@ export function toggleTheme() {
 }
 window.toggleTheme = toggleTheme;
 
-window.refreshNiftySignal = refreshNiftySignal;
-window.executeCurrentSignal = executeCurrentSignal;
 window.fetchGlobalCues = fetchGlobalCues;
 window.debounceSearch = debounceSearch;
-window.generateSignal = generateSignal;
-window.qs = qs;
 window.generateMorningBrief = generateMorningBrief;
 window.analyzeFO = analyzeFO;
 window.loadSectors = loadSectors;
@@ -157,13 +152,12 @@ window.ptOrderTypeChange = ptOrderTypeChange;
 window.onPTSymSelect = onPTSymSelect;
 window.ptPlaceOrder = ptPlaceOrder;
 window.ptFetchLTP = ptFetchLTP;
-window.ptAutoFillSignal = ptAutoFillSignal;
 window.refreshPaperTrading = refreshPaperTrading;
 window.resetPaperTrading = resetPaperTrading;
 window.WL = WL;
 // Not referenced by static index.html markup, but generated dynamically into
 // onclick="..." attributes by renderSigCard() / renderPTPositions() at runtime
-// (see signals.js / paper-trading.js) — must stay on window for those clicks to work.
+// (see paper-trading.js) — must stay on window for those clicks to work.
 window.executePaperTrade = executePaperTrade;
 window.squareOffPosition = squareOffPosition;
 window.cancelPTOrder = cancelPTOrder;

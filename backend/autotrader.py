@@ -54,7 +54,6 @@ DEFAULTS = {
     "max_same_direction": 2,         # open auto positions allowed to bet the same way (all CE or all PE)
     "max_stops_per_day": 2,          # stop-losses today after which no new auto trade is opened (0 = no limit)
     "nifty_agree": True,             # a stock call must agree with the Nifty's own signal
-    "pcr_exit": True,                # close an open auto CE when the underlying's PCR turns bearish (under 0.5), an open PE when it turns bullish (0.7 or more); live only, untested
     "entry_from_min": 11 * 60 + 30,   # IST minutes since midnight (11:30: entries before it backtested far weaker, see reports/vwap_stress_test_slots99_1500d.md)
     "auto_stocks": False,            # False: only Nifty 50 and Bank Nifty are traded automatically, stocks give calls and alerts only (their option spreads can eat the edge)
     "entry_to_min": 14 * 60 + 30,
@@ -79,7 +78,7 @@ def default_enabled(cfg: dict, und) -> bool:
 # What the user can change (Paper Trading page -> Settings). Everything else always comes from the code defaults above.
 USER_KEYS = {"enabled", "min_confidence", "max_positions", "max_trades_per_day", "universe", "sl_pct", "tp_pct", "lots", "symbols",
              "nifty_max_per_day", "stock_max_per_day", "product", "max_same_direction", "max_stops_per_day", "nifty_agree",
-             "premium_per_trade", "sl_cooldown_min", "auto_stocks", "pcr_exit"}
+             "premium_per_trade", "sl_cooldown_min", "auto_stocks"}
 PRODUCTS = ("INTRADAY", "CARRYFORWARD")
 SQUAREOFF_MIN = 15 * 60 + 15      # INTRADAY auto positions are closed from 15:15 IST
 # The first version of the settings row saved the WHOLE config (including old stop/target values), so when it is migrated
@@ -200,18 +199,6 @@ def pick_contract(contracts: list, spot: float, today: dt.date, opt_type: str, m
     if not pool:
         return None
     return min(pool, key=lambda c: (abs(c["strike"] - spot), c["strike"]))
-
-
-def pcr_exit_reason(direction: int, pcr) -> Optional[str]:
-    """Exit for an open option when the option chain turns against it: a CE (direction +1) when PCR falls below the bearish level, a PE when it rises
-    above the bullish level (the same levels the PCR vote uses). None when there is no PCR or nothing to do."""
-    if pcr is None or pcr != pcr or not direction:
-        return None
-    if direction > 0 and pcr < sv.PCR_BEAR:
-        return f"PCR exit ({pcr:.2f}: bearish)"
-    if direction < 0 and pcr >= sv.PCR_BULL:
-        return f"PCR exit ({pcr:.2f}: bullish)"
-    return None
 
 
 def direction_of_contract(symbol: str) -> int:

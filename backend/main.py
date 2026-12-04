@@ -60,6 +60,7 @@ import screener
 import strategy_vote
 import delivery
 import premarket
+import trend
 import crypto
 import ai_providers
 
@@ -101,9 +102,10 @@ async def lifespan(app: FastAPI):
     exit_task = asyncio.create_task(_live_exit_loop(pool))
     screener_task = asyncio.create_task(screener.screener_loop(pool))
     premarket_task = asyncio.create_task(premarket.premarket_loop(pool))
+    trend_task = asyncio.create_task(trend.trend_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task):
         task.cancel()
         try:
             await task
@@ -431,12 +433,6 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 continue
             async with pool.acquire() as conn:
                 positions = await conn.fetch("SELECT * FROM positions")
-            pcr_exit_on = False
-            if any(p["source"] == "auto" for p in positions):
-                try:
-                    pcr_exit_on = bool((await autotrader.load_settings(pool)).get("pcr_exit", True))
-                except Exception:
-                    pcr_exit_on = False
             for pos in positions:
                 ltp = await _fetch_ltp(pos["price_symbol"] or pos["symbol"])
                 if ltp is None:
@@ -458,10 +454,6 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 reason = sl_tp_breached(pos["type"], ltp, float(pos["sl"]), float(pos["tp"]))
                 if (not reason and pos["source"] == "auto" and pos["product"] == "MIS" and autotrader.squareoff_due(autotrader.now_ist())):
                     reason = "Auto square-off 15:15"            # an INTRADAY auto position does not stay open past the close
-                if not reason and pos["source"] == "auto" and pcr_exit_on:
-                    und = autotrader.underlying_from_contract(pos["symbol"])
-                    if und:
-                        reason = autotrader.pcr_exit_reason(autotrader.direction_of_contract(pos["symbol"]), await live_pcr(und))
                 if not reason:
                     await _position_alerts(pool, f"paper{pos['id']}", "PAPER" + (" AUTO" if pos["source"] == "auto" else ""), pos["symbol"],
                                            float(pos["entry_price"]), ltp, float(pos["sl"]), float(pos["tp"]), pos["type"] == "LONG")
@@ -727,6 +719,7 @@ async def require_login(request: Request, call_next):
 app.include_router(account.router)
 app.include_router(screener.router)
 app.include_router(premarket.router)
+app.include_router(trend.router)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
 
@@ -801,12 +794,6 @@ class AiChatMessage(BaseModel):
 class AiChatRequest(BaseModel):
     system: str = Field(..., min_length=1, max_length=4000)
     messages: list[AiChatMessage] = Field(..., min_length=1, max_length=40)
-
-class BacktestSaveRequest(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=50)
-    timeframe: str = Field(..., min_length=1, max_length=20)
-    params: dict[str, Any] = Field(default_factory=dict)
-    stats: dict[str, Any] = Field(...)
 
 # ─────────────────────────────────────────────
 # PAPER TRADING ROUTES
@@ -986,7 +973,6 @@ class SymbolSetting(BaseModel):
 class AutoTradeSettings(BaseModel):
     # these four used to sit on SymbolSetting by mistake, so the Settings form could never save them (the server kept its defaults)
     auto_stocks: Optional[bool] = None
-    pcr_exit: Optional[bool] = None
     premium_per_trade: Optional[int] = Field(default=None, ge=0, le=500000)
     sl_cooldown_min: Optional[int] = Field(default=None, ge=0, le=375)
     min_confidence: Optional[int] = Field(default=None, ge=50, le=100)
@@ -1026,7 +1012,7 @@ def _settings_view(cfg: dict) -> dict:
     return {"settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "universe",
                                                               "nifty_max_per_day", "stock_max_per_day", "product",
                                                               "max_same_direction", "max_stops_per_day", "nifty_agree",
-                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "pcr_exit", "entry_from_min", "entry_to_min")},
+                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min")},
             "symbols": rows}
 
 
@@ -1755,36 +1741,6 @@ async def get_paper_stats(request: Request):
 # ─────────────────────────────────────────────
 # BACKTEST RESULTS — save/list past backtest runs
 # ─────────────────────────────────────────────
-@app.post("/api/backtest/save")
-async def save_backtest(req: BacktestSaveRequest, request: Request):
-    pool = _get_pool(request)
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """INSERT INTO backtest_runs (symbol, timeframe, params, stats)
-               VALUES ($1, $2, $3::jsonb, $4::jsonb)
-               RETURNING id, created_at""",
-            req.symbol.upper(), req.timeframe, json.dumps(req.params), json.dumps(req.stats)
-        )
-    return {"status": "success", "id": row["id"], "created_at": row["created_at"]}
-
-
-@app.get("/api/backtest/history")
-async def get_backtest_history(request: Request, limit: int = 20):
-    pool = _get_pool(request)
-    limit = max(1, min(50, limit))
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            """SELECT id, symbol, timeframe, params, stats, created_at
-               FROM backtest_runs ORDER BY created_at DESC LIMIT $1""",
-            limit
-        )
-    runs = []
-    for r in rows:
-        d = dict(r)
-        d["params"] = json.loads(d["params"]) if isinstance(d["params"], str) else d["params"]
-        d["stats"] = json.loads(d["stats"]) if isinstance(d["stats"], str) else d["stats"]
-        runs.append(d)
-    return {"runs": runs}
 
 
 # ─────────────────────────────────────────────

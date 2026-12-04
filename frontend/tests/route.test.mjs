@@ -10,7 +10,8 @@ test('addresses are forgiving', () => {
   assert.equal(parseRoute('#/paper'), 'paper');
   assert.equal(parseRoute('#paper'), 'paper');
   assert.equal(parseRoute('#/Live'), 'live');
-  assert.equal(parseRoute('#/backtest/results'), 'backtest');
+  assert.equal(parseRoute('#/paper/results'), 'paper');
+  assert.equal(parseRoute('#/backtest'), 'dash');                 // removed pages fall back to the dashboard
   assert.equal(parseRoute('#/paper?x=1'), 'paper');
 });
 

@@ -1,15 +1,13 @@
 'use strict';
-/* Dashboard page: scanner table + candlestick chart + strategy check / news / option-chain side panel. */
+/* Dashboard page: scanner table + candlestick chart + news / option-chain side panel. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { ChartView, CHART_OVERLAYS } from './chart-view.js';
 import { CHART_TF } from './timeframes.js';
 import { Scanner, underlyingOf } from './scanner.js';
-import { evaluate, PCR_BULL, PCR_BEAR } from './strategies.js';
-import { getDisabled, getCallRule } from './strategy-prefs.js';
+import { PCR_BULL, PCR_BEAR } from './strategies.js';
 import { NewsFilter } from './news.js';
 import { computeChainStats } from './option-chain.js';
-import { executePaperTrade } from './paper-trading.js';
 import { isMarketOpen } from './candles.js';
 import { sessionChange } from './scan-utils.js';
 import { autoOrdersFor } from './autotrade.js';
@@ -21,17 +19,10 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
-let sel = { sym: 'NIFTY 50', tf: '15m', candles: [], news: null, pcr: null };   // pcr: from the option-chain pane, one of the votes
+let sel = { sym: 'NIFTY 50', tf: '15m', candles: [] };
 let chainExpiry = null;
 
 /* ───────────── helpers ───────────── */
-/** The current call for the shown symbol, next to the price: the scanner's 15m+5m call when there is one, else this chart's. */
-function showCall(call, confidence, source) {
-  const el = $('ch-call'); if (!el) return;
-  if (!call) { el.innerHTML = ''; return; }
-  el.innerHTML = `${callChip(call)} <span class="ch-call-conf">${confidence}%</span><span class="ch-call-src">${DOM.esc(source)}</span>`;
-}
-
 function showChange(candles) {
   const el = $('ch-chg'); if (!el) return;
   const pct = sessionChange(candles);
@@ -42,8 +33,6 @@ const callChip = (call, big = false) => {
   const cls = call === 'BUY CE' ? 'call-ce' : call === 'BUY PE' ? 'call-pe' : 'call-wait';
   return `<span class="call-chip ${cls}${big ? ' big' : ''}">${DOM.esc(call)}</span>`;
 };
-const voteIcon = v => (v > 0 ? '<span class="v-up">▲</span>' : v < 0 ? '<span class="v-dn">▼</span>' : '<span class="v-nt">●</span>');
-
 /* ───────────── scanner table ───────────── */
 function renderScanTable() {
   const body = $('scan-body'); if (!body) return;
@@ -84,55 +73,8 @@ function setScanStatus(e) {
   if (bar) bar.style.width = Scanner.running && e?.total ? `${(e.done / e.total) * 100}%` : '0%';
 }
 
-/* ───────────── strategy check pane ───────────── */
-function renderStrategyPane() {
-  const el = $('side-sc'); if (!el) return;
-  const tf = CHART_TF.find(x => x.key === sel.tf) || CHART_TF[2];
-  const scan = Scanner.results.get(sel.sym.toUpperCase());
-  const vis = ChartView.visible();                         // in replay mode: only the candles shown so far
-  const chart = vis.length >= 60 ? evaluate(vis, { intraday: tf.intraday, news: sel.news?.headlines?.length ? sel.news.sentiment : null, disable: getDisabled(), callRule: getCallRule(),
-    pcr: ChartView.replaying ? null : sel.pcr }) : null;         // replay shows the past: today's PCR does not apply to it
-  ChartView.setLevels(chart?.ok && chart.call !== 'WAIT' ? chart.levels : null);
-  if (scan?.ok && !ChartView.replaying) showCall(scan.call, scan.confidence, '15m + 5m');
-  else if (chart?.ok) showCall(chart.call, chart.confidence, tf.label + (ChartView.replaying ? ' · replay' : ''));
-  else showCall(null);
-  ChartView.setAutoMarks(autoOrdersFor(sel.sym));
-
-  let html = `<div class="sc-head"><div class="sc-sym">${DOM.esc(sel.sym)}</div></div>`;
-  if (scan?.ok && !ChartView.replaying) {       // the scanner call is about NOW; hide it while replaying the past
-    html += `<div class="sc-block"><div class="sc-label">Scanner call · 15m confirmed by 5m</div>
-      <div class="sc-callrow">${callChip(scan.call, true)}<span class="sc-conf">${scan.confidence}% confidence</span></div>
-      <div class="sc-note">${DOM.esc(scan.note || '')}</div>`;
-    if (scan.option) html += scan.option.error
-      ? `<div class="sc-opt warn">Option: ${DOM.esc(scan.option.error)}</div>`
-      : `<div class="sc-opt"><b>${DOM.esc(scan.option.symbol)}</b><span>ATM ${scan.option.type} · strike ${fmt(scan.option.strike, 0)} · LTP ${fmt(scan.option.ltp)}</span></div>`;
-    html += '</div>';
-  }
-  if (chart?.ok) {
-    html += `<div class="sc-block"><div class="sc-label">This chart · ${tf.label}</div>
-      <div class="sc-callrow">${callChip(chart.call, true)}<span class="sc-conf">${chart.confidence}% · score ${chart.score > 0 ? '+' : ''}${chart.score} of ±${chart.maxScore} · ADX ${chart.adx.toFixed(0)}</span></div>
-      ${chart.reason ? `<div class="sc-note">${DOM.esc(chart.reason)}</div>` : ''}
-      <table class="vote-table"><thead><tr><th></th><th>Strategy</th><th>Why</th></tr></thead><tbody>
-      ${chart.votes.map(v => `<tr><td>${voteIcon(v.vote)}</td><td class="nm">${DOM.esc(v.name)}<small>×${v.weight}</small></td><td class="why">${DOM.esc(v.reason)}</td></tr>`).join('')}
-      </tbody></table>
-      <div class="lvl-strip">
-        <div><span>Entry</span><b>${fmt(chart.levels.entry)}</b></div>
-        <div><span>Stop</span><b class="down">${fmt(chart.levels.sl)}</b></div>
-        <div><span>Target 1</span><b class="up">${fmt(chart.levels.t1)}</b></div>
-        <div><span>Target 2</span><b class="up">${fmt(chart.levels.t2)}</b></div>
-      </div>
-      ${chart.call !== 'WAIT' ? `<button class="btn btn-primary btn-sm full" id="sc-paper">Paper trade the underlying (${chart.call === 'BUY CE' ? 'LONG' : 'SHORT'})</button>` : ''}
-      </div>`;
-  } else if (!scan?.ok) {
-    html += `<div class="empty-state">${chart === null ? 'Loading candles…' : DOM.esc(chart.reason || 'Not enough data')}</div>`;
-  }
-  if (ChartView.replaying) html = `<div class="rp-note">Replay mode: this check uses only the candles up to the replay bar.</div>` + html;
-  html += '<div class="unproven">Calls come from standard indicator rules. Backtest of these exact rules on 15 symbols over 2 years of 15-minute data (about 14,000 trades, costs and slippage included): average -5.6 bps per trade, profit factor 0.79, i.e. they lost money, in every quarter. Use them as a checklist, not as buy/sell advice, and test in Paper Trading first.</div>';
-  el.innerHTML = html;
-  $('sc-paper')?.addEventListener('click', () => {
-    executePaperTrade(sel.sym, chart.call === 'BUY CE' ? 'LONG' : 'SHORT', chart.levels.entry.toFixed(2), chart.levels.sl.toFixed(2), chart.levels.t1.toFixed(2));
-  });
-}
+/** The auto-trader's orders for the shown symbol, marked on the chart. */
+const showAutoMarks = () => ChartView.setAutoMarks(autoOrdersFor(sel.sym));
 
 /* ───────────── news pane ───────────── */
 async function loadNews() {
@@ -141,10 +83,8 @@ async function loadNews() {
   const key = underlyingOf(sel.sym).news;
   const entry = await NewsFilter.fetch(key);
   if (underlyingOf(sel.sym).news !== key) return;      // user moved on
-  sel.news = entry;
   el.innerHTML = `<div class="news-panel-head">${NewsFilter.sentimentBadgeHtml(entry.sentiment)}<span class="muted">${entry.sentiment.bull} bullish · ${entry.sentiment.bear} bearish of ${entry.sentiment.total} headlines</span></div><div id="dash-news-feed" class="news-feed-block"></div>`;
   NewsFilter.renderFeed(entry.headlines, entry.sentiment, 'dash-news-feed');
-  renderStrategyPane();                                  // news is one of the votes
 }
 
 /* ───────────── option chain pane ───────────── */
@@ -169,8 +109,6 @@ function renderChain(el, d) {
   const rows = d.rows || [];
   if (!rows.length) { el.innerHTML = '<div class="empty-state">No strikes returned.</div>'; return; }
   const st = computeChainStats(rows);
-  const pcrNow = st ? st.pcr : null;
-  if (pcrNow !== sel.pcr && !chainExpiry) { sel.pcr = pcrNow; renderStrategyPane(); }   // the vote uses the nearest expiry's PCR
   const maxOi = Math.max(1, ...rows.flatMap(r => [r.ce?.oi || 0, r.pe?.oi || 0]));
   const step = rows.length > 1 ? Math.abs(rows[1].strike - rows[0].strike) : 50;
   const sug = Scanner.results.get(sel.sym.toUpperCase())?.option;
@@ -201,14 +139,13 @@ function renderChain(el, d) {
 /* ───────────── selection / wiring ───────────── */
 export async function selectSymbol(sym, tf) {
   sel.sym = (sym || 'NIFTY 50').trim();
-  sel.pcr = null;                                   // the new symbol's chain sets it when it loads
   if (tf) sel.tf = tf;
-  sel.candles = []; sel.news = null; chainExpiry = null;
+  sel.candles = []; chainExpiry = null;
   ChartView.reset(sel.sym);                      // clear the old symbol's chart, levels and gap lines straight away
   DOM.setText('ch-price', '--'); DOM.setText('ch-chg', ''); DOM.setText('ch-sub', 'Loading…');
   DOM.setText('ch-title', sel.sym.toUpperCase());
   document.querySelectorAll('#ch-tf button').forEach(b => b.classList.toggle('active', b.dataset.tf === sel.tf));
-  renderScanTable(); renderStrategyPane();
+  renderScanTable(); showAutoMarks();
   loadNews();
   loadChain();
   const n = await ChartView.load(sel.sym, sel.tf);
@@ -217,7 +154,6 @@ export async function selectSymbol(sym, tf) {
 
 export function initDash() {
   if (!$('tab-dash')) return;
-  document.addEventListener('strategies-changed', () => { Scanner.run('strategies'); ChartView.refresh(); renderStrategyPane(); });   // Profile > Strategies changed
   // timeframe buttons
   $('ch-tf').innerHTML = CHART_TF.map(t => `<button data-tf="${t.key}" class="${t.key === sel.tf ? 'active' : ''}">${t.label}</button>`).join('');
   $('ch-tf').addEventListener('click', e => { const b = e.target.closest('button'); if (b) selectSymbol(sel.sym, b.dataset.tf); });
@@ -227,13 +163,13 @@ export function initDash() {
     const on = saved[o.id] ?? o.on;
     return `<label class="chip-toggle"><input type="checkbox" data-ov="${o.id}"${on ? ' checked' : ''}><span>${o.label}</span></label>`;
   }).join('');
-  const ok = ChartView.init($('ch-main'), $('ch-rsi'), (candles, tf, sym) => {
+  const ok = ChartView.init($('ch-main'), (candles, tf) => {
     sel.candles = candles;
     const last = candles[candles.length - 1];
     DOM.setText('ch-sub', last ? `${candles.length} candles · ${tf.label}` : '');
     if (last) DOM.setText('ch-price', fmt(last.c));
     showChange(candles);
-    renderStrategyPane();
+    showAutoMarks();
   });
   // replay controls
   const rp = id => $(id);
@@ -251,7 +187,6 @@ export function initDash() {
       const last = sel.candles[sel.candles.length - 1];
       if (last) DOM.setText('ch-price', fmt(last.c));
     }
-    renderStrategyPane();
   });
   const toggleReplay = () => {
     if (ChartView.replaying) ChartView.stopReplay();
@@ -305,7 +240,7 @@ export function initDash() {
     if (e.type === 'tick') setScanStatus(e);
     else if (e.type === 'start' || e.type === 'progress') { setScanStatus(e); if (e.type === 'progress') renderScanTable(); }
     else if (e.type === 'done') {
-      setScanStatus(); renderScanTable(); renderStrategyPane();
+      setScanStatus(); renderScanTable();
       loadChain();
     } else if (e.type === 'universe') renderScanTable();
     else if (e.type === 'signal') {
@@ -313,7 +248,7 @@ export function initDash() {
       if (el) { el.innerHTML = `${callChip(r.call)} <b>${DOM.esc(r.sym)}</b> · ${r.confidence}% confidence`; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 6000); }
     }
   });
-  window.addEventListener('autotrade:update', () => ChartView.setAutoMarks(autoOrdersFor(sel.sym)));
+  window.addEventListener('autotrade:update', showAutoMarks);
   renderScanTable();
   selectSymbol(sel.sym);
   Scanner.start();

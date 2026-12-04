@@ -655,20 +655,9 @@ def test_the_scan_passes_the_live_pcr_to_the_vote(monkeypatch):
     asyncio.run(at.scan_symbol("NIFTY 50", deps))
     assert asked == [] and seen == [None, None]
 
-
-def test_pcr_exit_rule_and_setting():
-    assert at.pcr_exit_reason(1, 0.45) == "PCR exit (0.45: bearish)"              # open CE, PCR under 0.5: out
-    assert at.pcr_exit_reason(1, 0.5) is None and at.pcr_exit_reason(1, 0.65) is None and at.pcr_exit_reason(1, 1.5) is None
-    assert at.pcr_exit_reason(-1, 0.7) == "PCR exit (0.70: bullish)"              # open PE, PCR 0.7 or more: out
-    assert at.pcr_exit_reason(-1, 0.69) is None and at.pcr_exit_reason(-1, 0.3) is None
-    assert at.pcr_exit_reason(1, None) is None and at.pcr_exit_reason(1, float("nan")) is None and at.pcr_exit_reason(0, 0.5) is None
-    assert at.DEFAULTS["pcr_exit"] is True and "pcr_exit" in at.USER_KEYS
-    assert at.merge_settings('{"pcr_exit": false}')["pcr_exit"] is False
-
-
 def test_the_settings_form_can_save_the_global_switches():
     import main
     fields = main.AutoTradeSettings.model_fields
-    for k in ("auto_stocks", "pcr_exit", "premium_per_trade", "sl_cooldown_min"):
+    for k in ("auto_stocks", "premium_per_trade", "sl_cooldown_min"):
         assert k in fields, k                                                   # they were on the per-symbol model and silently dropped
     assert "auto_stocks" not in main.SymbolSetting.model_fields

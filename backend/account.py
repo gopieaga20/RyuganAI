@@ -21,12 +21,11 @@ import strategy_vote
 router = APIRouter()
 hooks: dict = {"live_off": None}                       # type: dict[str, Optional[Callable]]
 _cache: dict = {"live": None, "enabled": None, "rule": None}   # loaded on first use, refreshed whenever the owner saves
-# The strategy set (Dec 2026, the owner's choice): the six-part setup, all switched on, combined by the checklist rule (EMA 9 + VWAP and RSI agree,
-# at least 2 of S/R, previous-day OHLC, trend line and chart pattern agree, none against). See reports/setup6_backtest_1500d.md.
+# No strategy is installed at the moment (see strategy_vote.py); the settings plumbing stays for the next one.
 DEFAULT_ENABLED = list(strategy_vote.STRATEGIES)
 CALL_RULES = strategy_vote.CALL_RULES
 DEFAULT_RULE = "checklist"
-SET_KEY, SET_VERSION = "profile.strategy_set", "six-2026-12"     # settings saved before the six-part setup are ignored once
+SET_KEY, SET_VERSION = "profile.strategy_set", "none-2026-12"    # settings saved for an earlier strategy set are ignored once
 
 
 def _pool(request: Request):
@@ -76,6 +75,8 @@ async def call_rule(pool) -> str:
 
 def rule_problem(ids: list, rule: str):
     """Why this set of strategies could never produce a call under `rule`, or None."""
+    if not strategy_vote.STRATEGIES:
+        return None
     if not ids:
         return "Keep at least one strategy switched on."
     if rule == "score" and sum(strategy_vote.STRATEGIES[i] for i in ids) < strategy_vote.CALL_SCORE:

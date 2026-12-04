@@ -183,24 +183,6 @@ export async function executeVirtualTrade(symbol, type, qty, entry, sl, tp) {
   } catch { alert('API connection failed — is the backend running?'); }
 }
 
-export async function executeCurrentSignal() {
-  await loadLotSizes();
-  const sym = document.getElementById('sh-sym-label')?.textContent || 'NIFTY 50';
-  const badge = document.getElementById('nifty-signal-badge');  // other tabs reuse .badge-buy, so don't search the whole page
-  const isBuy = !!badge?.querySelector('.badge-buy');
-  const isSell = !!badge?.querySelector('.badge-sell');
-  if (!isBuy && !isSell) { alert('No active BUY or SELL signal'); return; }
-  const sig = isBuy ? 'LONG' : 'SHORT';
-  const entry = document.getElementById('nl-entry')?.textContent;
-  const sl = document.getElementById('nl-sl')?.textContent;
-  const t1 = document.getElementById('nl-t1')?.textContent;
-  if (!entry || entry === '--') { alert('Signal is not ready'); return; }
-  const lot = tradedInLots(sym) ? lotSizeFor(sym) : null;
-  const qty = parseInt(prompt(lot ? `Quantity for ${sym} (1 lot = ${lot}):` : `Quantity for ${sym}:`, String(lot || 1)));
-  if (!qty || qty <= 0) return;
-  executeVirtualTrade(sym, sig, qty, entry, sl, t1);
-}
-
 export async function executePaperTrade(symbol, signal, entry, sl, tp) {
   if (signal === 'HOLD') { alert('Signal is HOLD — cannot execute.'); return; }
   if (!entry || isNaN(entry)) { alert('Invalid entry price.'); return; }
@@ -369,25 +351,6 @@ export async function ptFetchLTP() {
   const label = document.getElementById('pt-ltp-label');
   if (label) label.textContent = `LTP: \u20b9${ltp}`;
   if (status) { status.textContent = `\u2713 LTP: \u20b9${ltp}`; status.style.color = 'var(--clr-green)'; }
-}
-
-export function ptAutoFillSignal() {
-  // Fill order form from the current Nifty Live signal
-  const sym = document.getElementById('sh-sym-label')?.textContent?.replace(' — INTRADAY SIGNAL', '').trim() || 'NIFTY 50';
-  const entry = document.getElementById('nl-entry')?.textContent?.replace(/,/g, '');
-  const sl = document.getElementById('nl-sl')?.textContent?.replace(/,/g, '');
-  const t1 = document.getElementById('nl-t1')?.textContent?.replace(/,/g, '');
-  const badge = document.getElementById('nifty-signal-badge');  // other tabs reuse .badge-buy, so don't search the whole page
-  const isBuy = !!badge?.querySelector('.badge-buy');
-  const isSell = !!badge?.querySelector('.badge-sell');
-  if (document.getElementById('pt-sym')) document.getElementById('pt-sym').value = sym;
-  if (entry && entry !== '--' && document.getElementById('pt-price')) document.getElementById('pt-price').value = entry;
-  if (sl && sl !== '--' && document.getElementById('pt-sl-input')) document.getElementById('pt-sl-input').value = sl;
-  if (t1 && t1 !== '--' && document.getElementById('pt-target-input')) document.getElementById('pt-target-input').value = t1;
-  if (isBuy || isSell) ptSetDir(isBuy ? 'LONG' : 'SHORT');
-  const status = document.getElementById('pt-order-status');
-  if (status && (isBuy || isSell)) { status.textContent = '\u2713 Signal loaded'; status.style.color = 'var(--clr-green)'; }
-  else if (status) { status.textContent = '\u26a0 No active BUY/SELL signal \u2014 levels loaded, pick the direction yourself'; status.style.color = 'var(--clr-red)'; }
 }
 
 export async function ptPlaceOrder() {

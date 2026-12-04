@@ -43,7 +43,7 @@ export const WL = (() => {
     }
     // Show placeholder rows immediately then fill with prices
     container.innerHTML = syms.map((s, i) =>
-      `<div class="witem" id="wl-row-${i}" onclick="qs('${DOM.esc(s)}');generateSignal()">
+      `<div class="witem" id="wl-row-${i}" onclick="window.switchTab('dash');import('./js/dash.js').then(m => m.selectSymbol('${DOM.esc(s)}'))">
         <div><div class="wi-sym">${DOM.esc(s)}</div></div>
         <div class="wi-price" id="wl-price-${i}">...</div>
         <div class="wi-chg" id="wl-chg-${i}" style="font-size:10px;min-width:52px;text-align:right">--</div>

@@ -281,37 +281,13 @@ def test_profile_name_and_email_change(client):
 
 
 # ───────────── strategy toggles and live permission ─────────────
-def test_strategy_toggles_are_saved_and_validated(client):
+def test_no_strategy_is_installed(client):
     register(client)
     s = client.get("/api/profile/settings").json()
-    six = {"emavwap", "rsi", "sr", "pohlc", "trendline", "pattern", "pcr"}
-    assert {x["id"] for x in s["strategies"] if x["enabled"]} == six and s["call_rule"] == "checklist"      # the defaults: the six-part setup
-    assert {x["id"] for x in s["strategies"]} == six                                                     # the old strategies are gone from the list
-    r = client.patch("/api/profile/settings", json={"strategies_enabled": ["emavwap", "rsi", "pohlc", "trend"]}, headers=H)   # unknown ids are dropped
-    assert {x["id"] for x in r.json()["strategies"] if x["enabled"]} == {"emavwap", "rsi", "pohlc"}
-    assert client.patch("/api/profile/settings", json={"strategies_enabled": []}, headers=H).status_code == 422
-    # the score rule needs at least 3 parts on, and switching the rule is checked against the list already saved
-    assert client.patch("/api/profile/settings", json={"strategies_enabled": ["rsi", "sr"]}, headers=H).status_code == 200
-    assert client.patch("/api/profile/settings", json={"call_rule": "score"}, headers=H).status_code == 422
-    assert client.patch("/api/profile/settings", json={"strategies_enabled": ["rsi", "sr", "pattern"], "call_rule": "score"}, headers=H).json()["call_rule"] == "score"
+    assert s["strategies"] == [] and s["call_rule"] == "checklist"
+    r = client.patch("/api/profile/settings", json={"strategies_enabled": ["rsi", "anything"]}, headers=H)     # unknown ids are dropped
+    assert r.status_code == 200 and r.json()["strategies"] == []
     assert client.patch("/api/profile/settings", json={"call_rule": "bogus"}, headers=H).status_code == 422
-    assert client.get("/api/profile/settings").json()["call_rule"] == "score"
-    assert client.patch("/api/profile/settings", json={"call_rule": "all"}, headers=H).json()["call_rule"] == "all"
-    assert client.patch("/api/profile/settings", json={"call_rule": "checklist"}, headers=H).json()["call_rule"] == "checklist"
-
-
-def test_settings_saved_for_the_old_strategy_set_are_ignored_once(client, pool):
-    import account
-    register(client)
-    pool.db.settings["profile.strategies_enabled"] = '["vwap"]'           # what VWAP-alone users have stored
-    pool.db.settings["profile.call_rule"] = "all"
-    account.reset_cache()
-    s = client.get("/api/profile/settings").json()
-    assert all(x["enabled"] for x in s["strategies"]) and s["call_rule"] == "checklist"
-    client.patch("/api/profile/settings", json={"strategies_enabled": ["emavwap", "rsi"]}, headers=H)
-    account.reset_cache()
-    s = client.get("/api/profile/settings").json()
-    assert {x["id"] for x in s["strategies"] if x["enabled"]} == {"emavwap", "rsi"} and s["call_rule"] == "checklist"   # the new choice sticks
 
 
 def test_the_scan_gets_the_default_strategies_and_rule(client, pool):
