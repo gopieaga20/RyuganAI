@@ -267,7 +267,7 @@ def test_luxalgo_rules_on_a_hand_made_series():
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
-@pytest.mark.parametrize("pcr", [1.35, 0.7, 1.0])
+@pytest.mark.parametrize("pcr", [0.75, 0.45, 0.6, 0.7, 0.5])
 def test_pcr_part_matches_javascript(pcr):
     candles = make_candles(**SCENARIOS["uptrend"])
     ends = list(range(60, len(candles), 5))
@@ -283,6 +283,8 @@ def test_pcr_is_left_out_without_a_chain_and_read_from_open_interest():
     c = make_candles(**SCENARIOS["uptrend"])
     assert "pcr" not in [v["id"] for v in sv.evaluate(c)["votes"]]
     assert "pcr" not in [v["id"] for v in sv.evaluate(c, pcr=float("nan"))["votes"]]
-    assert next(v for v in sv.evaluate(c, pcr=0.6)["votes"] if v["id"] == "pcr")["vote"] == -1
+    assert next(v for v in sv.evaluate(c, pcr=0.45)["votes"] if v["id"] == "pcr")["vote"] == -1
+    assert next(v for v in sv.evaluate(c, pcr=0.7)["votes"] if v["id"] == "pcr")["vote"] == 1
+    assert next(v for v in sv.evaluate(c, pcr=0.6)["votes"] if v["id"] == "pcr")["vote"] == 0
     rows = [{"strike": 100, "ce": {"oi": 1000}, "pe": {"oi": 1500}}, {"strike": 110, "ce": {"oi": 1000}, "pe": None}]
     assert sv.chain_pcr(rows) == 0.75 and sv.chain_pcr([]) is None and sv.chain_pcr([{"strike": 1, "ce": None, "pe": {"oi": 5}}]) is None

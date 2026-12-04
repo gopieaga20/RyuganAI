@@ -5,7 +5,7 @@ import { DOM } from './dom-utils.js';
 import { ChartView, CHART_OVERLAYS } from './chart-view.js';
 import { CHART_TF } from './timeframes.js';
 import { Scanner, underlyingOf } from './scanner.js';
-import { evaluate } from './strategies.js';
+import { evaluate, PCR_BULL, PCR_BEAR } from './strategies.js';
 import { getDisabled, getCallRule } from './strategy-prefs.js';
 import { NewsFilter } from './news.js';
 import { computeChainStats } from './option-chain.js';
@@ -174,7 +174,7 @@ function renderChain(el, d) {
   const maxOi = Math.max(1, ...rows.flatMap(r => [r.ce?.oi || 0, r.pe?.oi || 0]));
   const step = rows.length > 1 ? Math.abs(rows[1].strike - rows[0].strike) : 50;
   const sug = Scanner.results.get(sel.sym.toUpperCase())?.option;
-  const pcrView = !st ? '' : st.pcr > 1.2 ? 'puts heavy: bullish lean' : st.pcr < 0.8 ? 'calls heavy: bearish lean' : 'balanced';
+  const pcrView = !st ? '' : st.pcr >= PCR_BULL ? 'bullish' : st.pcr < PCR_BEAR ? 'bearish' : 'neutral';
   const oi = (leg, cls) => `<td class="oi ${cls}"><i style="width:${Math.round(((leg?.oi || 0) / maxOi) * 100)}%"></i><span>${leg?.oi ? Math.round(leg.oi / 1000).toLocaleString('en-IN') + 'k' : '--'}</span></td>`;
   el.innerHTML = `
     <div class="oc-head">

@@ -54,7 +54,7 @@ DEFAULTS = {
     "max_same_direction": 2,         # open auto positions allowed to bet the same way (all CE or all PE)
     "max_stops_per_day": 2,          # stop-losses today after which no new auto trade is opened (0 = no limit)
     "nifty_agree": True,             # a stock call must agree with the Nifty's own signal
-    "pcr_exit": True,                # close an open auto CE when the underlying's PCR turns bearish (< 0.8), an open PE when it turns bullish (> 1.2); live only, untested
+    "pcr_exit": True,                # close an open auto CE when the underlying's PCR turns bearish (under 0.5), an open PE when it turns bullish (0.7 or more); live only, untested
     "entry_from_min": 11 * 60 + 30,   # IST minutes since midnight (11:30: entries before it backtested far weaker, see reports/vwap_stress_test_slots99_1500d.md)
     "auto_stocks": False,            # False: only Nifty 50 and Bank Nifty are traded automatically, stocks give calls and alerts only (their option spreads can eat the edge)
     "entry_to_min": 14 * 60 + 30,
@@ -208,9 +208,9 @@ def pcr_exit_reason(direction: int, pcr) -> Optional[str]:
     if pcr is None or pcr != pcr or not direction:
         return None
     if direction > 0 and pcr < sv.PCR_BEAR:
-        return f"PCR exit ({pcr:.2f}: calls heavy)"
-    if direction < 0 and pcr > sv.PCR_BULL:
-        return f"PCR exit ({pcr:.2f}: puts heavy)"
+        return f"PCR exit ({pcr:.2f}: bearish)"
+    if direction < 0 and pcr >= sv.PCR_BULL:
+        return f"PCR exit ({pcr:.2f}: bullish)"
     return None
 
 

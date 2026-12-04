@@ -4,6 +4,7 @@ import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { analyzeFO } from './signals.js';
 import { parseOptionSymbol } from './symbols.js';
+import { PCR_BULL, PCR_BEAR } from './strategies.js';
 
 /* ═══════════════════════════════════════════
    MODULE: LIVE OPTION CHAIN
@@ -42,8 +43,8 @@ export function computeChainStats(rows) {
 function _applyChainStats(data) {
   const st = computeChainStats(data.rows || []);
   if (!st) return;
-  const view = st.pcr > 1.2 ? { txt: 'Puts heavy — bullish', c: 'var(--clr-green)' }
-             : st.pcr < 0.8 ? { txt: 'Calls heavy — bearish', c: 'var(--clr-red)' }
+  const view = st.pcr >= PCR_BULL ? { txt: 'Bullish (PCR ' + PCR_BULL + '+)', c: 'var(--clr-green)' }
+             : st.pcr < PCR_BEAR ? { txt: 'Bearish (PCR under ' + PCR_BEAR + ')', c: 'var(--clr-red)' }
              : { txt: 'Balanced — neutral', c: 'var(--clr-amber)' };
   const range = `${st.from.toLocaleString('en-IN')}–${st.to.toLocaleString('en-IN')}`;
   DOM.setText('pcr-val', st.pcr.toFixed(2));

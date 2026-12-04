@@ -25,12 +25,12 @@ export const CORE_IDS = STRATEGIES.filter(s => s.core).map(s => s.id);
 export const MIN_ADX = 20;       // below this the market is treated as range-bound: no call
 export const CALL_SCORE = 3;     // "score" rule: sum of votes needed for a BUY CE / BUY PE
 export const CHECKLIST_MIN = 2;  // "checklist" rule: how many of the non-core parts must agree
-export const PCR_BULL = 1.2, PCR_BEAR = 0.8;   // open-interest PCR: puts heavy = bullish lean, calls heavy = bearish lean (same reading as the option-chain pane)
+export const PCR_BULL = 0.7, PCR_BEAR = 0.5;   // open-interest PCR (owner's levels, Dec 2026): 0.7 or more bullish, under 0.5 bearish, between neutral
 
-/** PCR vote: +1 above PCR_BULL, -1 below PCR_BEAR, else 0. */
+/** PCR vote: +1 at or above PCR_BULL, -1 below PCR_BEAR, else 0. */
 export function pcrVote(pcr) {
-  if (pcr > PCR_BULL) return { vote: 1, reason: `PCR ${pcr.toFixed(2)}: puts heavy, bullish lean` };
-  if (pcr < PCR_BEAR) return { vote: -1, reason: `PCR ${pcr.toFixed(2)}: calls heavy, bearish lean` };
+  if (pcr >= PCR_BULL) return { vote: 1, reason: `PCR ${pcr.toFixed(2)}: bullish (${PCR_BULL} or more)` };
+  if (pcr < PCR_BEAR) return { vote: -1, reason: `PCR ${pcr.toFixed(2)}: bearish (under ${PCR_BEAR})` };
   return { vote: 0, reason: `PCR ${pcr.toFixed(2)}: balanced` };
 }
 

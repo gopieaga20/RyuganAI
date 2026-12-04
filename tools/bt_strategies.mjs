@@ -708,6 +708,83 @@ if (process.argv[2] === 'setup6') {
   process.exit(0);
 }
 
+// ───────────── VWAP + RSI: DATA=1500d MAXPOS=99 node tools/bt_strategies.mjs vwaprsi ─────────────
+if (process.argv[2] === 'vwaprsi') {
+  const NLv = String.fromCharCode(10), f0 = x => String(Math.round(x));
+  const vols = U.map(u => {
+    const byDay = new Map(); u.candles.forEach((c, i) => byDay.set(u.meta[i].day, c.c));
+    const cl = [...byDay.values()], r = []; for (let k = 1; k < cl.length; k++) r.push(Math.log(cl[k] / cl[k - 1]));
+    const m = r.reduce((a, b) => a + b, 0) / r.length; return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1));
+  });
+  const sv = U.map((u, i) => (u.isIndex ? null : vols[i])).filter(x => x).sort((a, b) => a - b), med = sv[Math.floor(sv.length / 2)];
+  U.forEach((u, i) => { u.volRatio = Math.min(2.5, Math.max(0.5, vols[i] / med)); });
+  for (const u of U) {                               // EMA 9 + VWAP from the setup6 cache (run the setup6 mode first)
+    const f = path.join(dir, `setup6_${u.sym}${TAG}.json`);
+    if (fs.existsSync(f)) { const rows = JSON.parse(fs.readFileSync(f, 'utf8')).rows; u.extra = { emavwap: Int8Array.from(rows.map(r => (r ? r[0] : 0))) }; }
+  }
+  const SCEN = [['sd_vol', 'No spread'], ['sd_vol_sp1', '1% spread'], ['sd_vol_sp2', '2% spread']];
+  const A = ids => ({ mode: 'all', ids }), LATE = 11 * 60 + 30, EARLY = 9 * 60 + 30;
+  const defs = [
+    { id: 'vr', name: 'VWAP + RSI agree (entries 10:15-14:30)', def: A(['vwap', 'rsi']) },
+    { id: 'vr-930', name: 'VWAP + RSI, entries from 09:30', def: { ...A(['vwap', 'rsi']), from: EARLY } },
+    { id: 'vr-late', name: 'VWAP + RSI, entries from 11:30', def: { ...A(['vwap', 'rsi']), from: LATE } },
+    { id: 'vr-noadx', name: 'VWAP + RSI, no ADX filter', def: { ...A(['vwap', 'rsi']), noAdx: true } },
+    { id: 'vr-idx', name: 'VWAP + RSI, Nifty + Bank Nifty only', def: { ...A(['vwap', 'rsi']), indexOnly: true } },
+    { id: 'vr-idx-late', name: 'VWAP + RSI, Nifty + Bank Nifty only, from 11:30', def: { ...A(['vwap', 'rsi']), indexOnly: true, from: LATE } },
+    { id: 'core', name: 'EMA 9 + VWAP + RSI agree (the core of the new setup)', def: A(['emavwap', 'rsi']) },
+    { id: 'core-late', name: 'EMA 9 + VWAP + RSI, from 11:30', def: { ...A(['emavwap', 'rsi']), from: LATE } },
+    { id: 'vwap-late', name: 'Reference: VWAP alone from 11:30', def: { ...A(['vwap']), from: LATE } },
+    { id: 'rsi', name: 'Reference: RSI alone', def: A(['rsi']) },
+    { id: 'random', name: 'Reference: random direction', def: A(['random']) },
+  ];
+  let sdv = 911; const rr = () => { sdv = (Math.imul(sdv, 1664525) + 1013904223) >>> 0; return sdv / 4294967296; };
+  const erf = z => { const t = 1 / (1 + 0.3275911 * Math.abs(z)), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z); return z >= 0 ? y : -y; };
+  const control = (base, P, actual, n) => {
+    if (n < 100) return { ctrl: NaN, p: NaN };
+    const nets = [];
+    for (let k = 0; k < 6; k++) for (const t of simulate(base.map(c => ({ ...c, dir: rr() < 0.5 ? -c.dir : c.dir })), P)) nets.push(t.net);
+    const m = nets.reduce((a, b) => a + b, 0) / nets.length, sd = Math.sqrt(nets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, nets.length - 1));
+    return { ctrl: m, p: 0.5 * (1 - erf((actual - m) / (sd / Math.sqrt(n)) / Math.SQRT2)) };
+  };
+  const quarter = ts => { const d = new Date(ts + 19800000); return d.getUTCFullYear() + 'Q' + (Math.floor(d.getUTCMonth() / 3) + 1); };
+  const yr = ts => String(new Date(ts + 19800000).getUTCFullYear());
+  const rows = defs.map(d => {
+    const base = candidates(d.def), out = { ...d, signals: base.length, raw: rawEdge(base), res: {} };
+    for (const [m] of SCEN) {
+      const tr = simulate(base, MODELS[m]), st = stats(tr, CUT), c = control(base, MODELS[m], st.avg, st.n);
+      const byQ = new Map(); tr.forEach(t => byQ.set(quarter(t.ts), (byQ.get(quarter(t.ts)) || 0) + t.net));
+      out.res[m] = { tr, st, ...c, qPos: [...byQ.values()].filter(v => v > 0).length, qN: byQ.size };
+    }
+    console.error('done', d.id);
+    return out;
+  });
+  const T = [];
+  T.push('# VWAP + RSI backtest' + NLv);
+  T.push('Generated ' + new Date().toISOString().slice(0, 10) + ' by `DATA=' + SUF + ' MAXPOS=' + MAXPOS + ' node tools/bt_strategies.mjs vwaprsi` (engine with the same-candle re-entry fix). ' + U.length + ' symbols, 15-minute candles, ' + new Date(T0).toISOString().slice(0, 10) + ' to ' + new Date(T1).toISOString().slice(0, 10) + '.' + NLv);
+  T.push('**Rule.** BUY CE when price is above the day\'s VWAP AND RSI(14) is 55-75; BUY PE when below VWAP AND RSI 25-45. Signal on a candle close, filled at the next open, ADX >= 20 unless stated; ATM option, 10,000 Rs premium, stop -30% / target +30%, squared off at 15:15, one position per symbol; **modelled option prices** (volatility-scaled premium, spread 0/1/2%). p = against a coin flip on the same entry candles.' + NLv);
+  T.push('| Rule | Spread | Signals | Trades | Avg Rs/trade | PF | Win | First 60% / last 40% | Coin flip | p | Quarters + | Move 1h (bps) |' + NLv + '|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const x of rows) for (const [m, label] of SCEN) {
+    const r = x.res[m], st = r.st;
+    T.push('| ' + x.name + ' | ' + label + ' | ' + x.signals + ' | ' + st.n + ' | ' + (st.n ? '**' + f0(st.avg) + '**' : '-') + ' | ' + st.pf.toFixed(2) + ' | ' + st.win.toFixed(0) + '% | ' + (st.nFirst ? f0(st.first) : '-') + ' / ' + (st.nLast ? f0(st.last) : '-') + ' | ' + (Number.isFinite(r.ctrl) ? f0(r.ctrl) : '-') + ' | ' + (Number.isFinite(r.p) ? r.p.toFixed(3) : '-') + ' | ' + r.qPos + ' of ' + r.qN + ' | ' + x.raw.bps.toFixed(1) + ' |');
+  }
+  T.push('');
+  const main = rows.find(x => x.id === 'vr').res.sd_vol_sp1.tr;
+  const side = a => a.length ? a.length + ' trades, ' + f0(a.reduce((x, t) => x + t.net, 0) / a.length) + ' Rs' : '-';
+  const per = new Map(); main.forEach(t => { const o = per.get(t.sym) || { n: 0, net: 0 }; o.n++; o.net += t.net; per.set(t.sym, o); });
+  const syms = [...per.entries()].map(([k, o]) => ({ k: k.replace(/_NS$/, '').replace(/^_/, '^'), n: o.n, net: o.net })).sort((a, b) => b.net - a.net);
+  T.push('## Detail: VWAP + RSI, 1% spread' + NLv);
+  T.push('- Symbols profitable: ' + syms.filter(q => q.net > 0).length + ' of ' + syms.length + '. Best: ' + syms.slice(0, 5).map(q => q.k + ' ' + f0(q.net) + ' (' + q.n + ')').join(', ') + '. Worst: ' + syms.slice(-5).reverse().map(q => q.k + ' ' + f0(q.net) + ' (' + q.n + ')').join(', ') + '.');
+  T.push('- By year: ' + [...new Set(main.map(t => yr(t.ts)))].sort().map(y => y + ' ' + side(main.filter(t => yr(t.ts) === y))).join(' | '));
+  T.push('- BUY CE: ' + side(main.filter(t => t.dir > 0)) + ' | BUY PE: ' + side(main.filter(t => t.dir < 0)) + ' | indices: ' + side(main.filter(t => t.idx)) + ' | stocks: ' + side(main.filter(t => !t.idx)));
+  const ex = {}; main.forEach(t => { ex[t.why] = (ex[t.why] || 0) + 1; });
+  T.push('- Exits: ' + Object.entries(ex).map(([k, v]) => k + ' ' + v).join(', '));
+  T.push('');
+  fs.mkdirSync(path.join(root, 'reports'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'reports', 'vwap_rsi_backtest' + TAG + '.md'), T.join(NLv) + NLv);
+  console.log(T.join(NLv));
+  process.exit(0);
+}
+
 // ───────────── EMA 9 rejection: DATA=1500d MAXPOS=99 node tools/bt_strategies.mjs ema9 ─────────────
 // CE: price has been above the 9 EMA (a green candle closed fully above it), then a candle dips to the 9 EMA and is rejected (its low touches or
 // pierces the EMA, it closes back above it, green). PE is the mirror. The signal is read on the rejection candle's close, filled at the next open.

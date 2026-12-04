@@ -71,11 +71,11 @@ test('combine: faster timeframe disagreeing cancels the call; agreeing adds conf
 
 test('PCR votes only when the live option chain gives one', async () => {
   const { pcrVote } = await import('../js/strategies.js');
-  assert.equal(pcrVote(1.35).vote, 1); assert.equal(pcrVote(0.7).vote, -1); assert.equal(pcrVote(1.0).vote, 0);
+  assert.equal(pcrVote(0.7).vote, 1); assert.equal(pcrVote(1.35).vote, 1); assert.equal(pcrVote(0.49).vote, -1); assert.equal(pcrVote(0.5).vote, 0); assert.equal(pcrVote(0.69).vote, 0);
   seed = 7;
   const c = series(160, 0.25, 2.2, 0.6, 15);
   assert.ok(!evaluate(c).votes.some(v => v.id === 'pcr'));                         // no chain: left out, not a neutral vote
-  assert.equal(evaluate(c, { pcr: 1.4 }).votes.find(v => v.id === 'pcr').vote, 1);
+  assert.equal(evaluate(c, { pcr: 0.75 }).votes.find(v => v.id === 'pcr').vote, 1);
   assert.ok(!evaluate(c, { pcr: 1.4, disable: ['pcr'] }).votes.some(v => v.id === 'pcr'));
   assert.ok(!evaluate(c, { pcr: NaN }).votes.some(v => v.id === 'pcr'));
 });

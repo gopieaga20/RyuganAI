@@ -657,10 +657,10 @@ def test_the_scan_passes_the_live_pcr_to_the_vote(monkeypatch):
 
 
 def test_pcr_exit_rule_and_setting():
-    assert at.pcr_exit_reason(1, 0.75) == "PCR exit (0.75: calls heavy)"          # open CE, calls heavy: out
-    assert at.pcr_exit_reason(1, 0.95) is None and at.pcr_exit_reason(1, 1.5) is None
-    assert at.pcr_exit_reason(-1, 1.25) == "PCR exit (1.25: puts heavy)"          # open PE, puts heavy: out
-    assert at.pcr_exit_reason(-1, 1.1) is None and at.pcr_exit_reason(-1, 0.5) is None
+    assert at.pcr_exit_reason(1, 0.45) == "PCR exit (0.45: bearish)"              # open CE, PCR under 0.5: out
+    assert at.pcr_exit_reason(1, 0.5) is None and at.pcr_exit_reason(1, 0.65) is None and at.pcr_exit_reason(1, 1.5) is None
+    assert at.pcr_exit_reason(-1, 0.7) == "PCR exit (0.70: bullish)"              # open PE, PCR 0.7 or more: out
+    assert at.pcr_exit_reason(-1, 0.69) is None and at.pcr_exit_reason(-1, 0.3) is None
     assert at.pcr_exit_reason(1, None) is None and at.pcr_exit_reason(1, float("nan")) is None and at.pcr_exit_reason(0, 0.5) is None
     assert at.DEFAULTS["pcr_exit"] is True and "pcr_exit" in at.USER_KEYS
     assert at.merge_settings('{"pcr_exit": false}')["pcr_exit"] is False

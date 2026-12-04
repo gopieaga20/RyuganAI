@@ -17,14 +17,14 @@ STRATEGIES = {  # id -> weight
 }
 NAMES = {"emavwap": "EMA 9 + VWAP", "rsi": "RSI momentum", "sr": "Support / resistance", "pohlc": "Previous day OHLC", "trendline": "Trend line", "pattern": "Chart pattern",
          "pcr": "Put-call ratio (PCR)"}
-PCR_BULL, PCR_BEAR = 1.2, 0.8          # open-interest PCR: puts heavy = bullish lean, calls heavy = bearish lean
+PCR_BULL, PCR_BEAR = 0.7, 0.5          # open-interest PCR (owner's levels, Dec 2026): 0.7 or more bullish, under 0.5 bearish, between neutral
 
 
 def pcr_vote(pcr: float) -> dict:
-    if pcr > PCR_BULL:
-        return {"vote": 1, "reason": f"PCR {pcr:.2f}: puts heavy, bullish lean"}
+    if pcr >= PCR_BULL:
+        return {"vote": 1, "reason": f"PCR {pcr:.2f}: bullish ({PCR_BULL} or more)"}
     if pcr < PCR_BEAR:
-        return {"vote": -1, "reason": f"PCR {pcr:.2f}: calls heavy, bearish lean"}
+        return {"vote": -1, "reason": f"PCR {pcr:.2f}: bearish (under {PCR_BEAR})"}
     return {"vote": 0, "reason": f"PCR {pcr:.2f}: balanced"}
 
 

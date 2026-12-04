@@ -36,7 +36,7 @@ const WHAT = {
   pohlc: "Price above the previous day's pivot (H+L+C)/3 and its close (bullish), below both (bearish)",
   trendline: 'Lines through the last two swing lows / highs: a fresh break of the line, or riding it in a trending swing',
   pattern: 'Double top / bottom, ascending / descending triangle, bull / bear flag breakouts; engulfing or pin bar at a level',
-  pcr: 'Live option chain, nearest expiry, 8 strikes around the money: PCR above 1.2 bullish, below 0.8 bearish. Not in backtests (no history)',
+  pcr: 'Live option chain, nearest expiry, 8 strikes around the money: PCR 0.7 or more bullish, under 0.5 bearish. Not in backtests (no history)',
 };
 const RULE_TEXT = {
   checklist: (core, oth) => `A call needs ${core ? 'EMA 9 + VWAP and RSI (the switched-on core) to agree, plus ' : ''}${Math.min(2, oth)} of the ${oth} confirming parts, with none pointing the other way.`,
