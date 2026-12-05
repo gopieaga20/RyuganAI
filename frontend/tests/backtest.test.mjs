@@ -61,3 +61,8 @@ test('lots and trades a day are checked and described', () => {
   assert.match(sltpText({ ...OLD, max_trades: 3 }), /up to 3 trades a day$/);
   assert.equal(sltpText(OLD).includes('trades a day'), false);
 });
+
+test('the candle timeframe is checked', () => {
+  assert.equal(formProblem({ ...base, tf: 15 }), null);
+  assert.match(formProblem({ ...base, tf: 3 }), /timeframe/);
+});

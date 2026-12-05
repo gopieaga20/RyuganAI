@@ -214,3 +214,27 @@ def test_lots_scale_the_option_pnl():
     a = cb.simulate(c, "NIFTY", lot=65, cfg=S())["trades"][0]["pnl"]
     b = cb.simulate(c, "NIFTY", lot=130, cfg=S())["trades"][0]["pnl"]
     assert abs((b + 40) - 2 * (a + 40)) < 0.02                                    # Rs 40 brokerage a trade, the rest doubles (rounding aside)
+
+
+def test_resample_builds_candles_from_0915():
+    five = session(5)                                                          # 75 five-minute candles, 09:15 .. 15:25
+    q = cb.resample(five, 15)
+    assert len(q) == 25 and q[0]["t"] == five[0]["t"] and q[1]["t"] == five[3]["t"]
+    assert q[0]["o"] == five[0]["o"] and q[0]["c"] == five[2]["c"] and q[0]["h"] == max(x["h"] for x in five[:3])
+    assert q[3]["h"] == 101.0 and q[6]["l"] == 99.0                            # the session high (candle 10) and low (candle 20) land in the right bars
+    h = cb.resample(five, 60)
+    assert len(h) == 7 and [cs_min(x) for x in h] == [555, 615, 675, 735, 795, 855, 915]     # 09:15, 10:15 ... 15:15
+    assert cb.resample(five, 5) is five
+    assert cb.resample(five + session(6), 30)[13]["t"] == session(6)[0]["t"]   # each session starts again at 09:15
+
+
+def test_the_rules_run_on_a_longer_timeframe():
+    c = cb.resample(candles(lambda k: 100.6 + 0.01 * k), 15)
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S())["trades"]
+    assert len(t) == 1 and t[0]["why"] == "15:15" and t[0]["dir"] == 1
+
+
+def cs_min(c):
+    import cpr_sweep as cs
+    x = cs._ist(c)
+    return x.hour * 60 + x.minute

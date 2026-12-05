@@ -29,6 +29,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (!symbols.length) return 'Pick at least one symbol.';
   if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
+  if (p.tf !== undefined && ![5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 5, 10, 15, 30 or 60 minutes.';
   if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';

@@ -536,6 +536,8 @@
               <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
               <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
               <div class="fg"><label>Bid-ask spread (%)</label><input type="number" id="cbt-spread" value="0.5" min="0" max="10" step="0.5" style="width:80px"></div>
+              <div class="fg"><label title="Built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf">
+                <option value="5">5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>
               <div class="fg"><label>Lots a trade</label><input type="number" id="cbt-lots" value="1" min="1" max="100" step="1" style="width:70px"></div>
               <div class="fg"><label title="Units in one lot. 0 uses the exchange lot size of each symbol (Nifty 65)">Lot size (0 = exchange)</label><input type="number" id="cbt-lot-qty" value="0" min="0" max="100000" step="1" style="width:90px"></div>
               <div class="fg"><label title="The strategy takes one trade a day. Above 1, the next signal is taken only after the previous trade has closed">Max trades a day</label><input type="number" id="cbt-max-trades" value="1" min="1" max="10" step="1" style="width:70px"></div>

@@ -25,6 +25,8 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   planned from the breaking candle with the HL as the stop's extreme (stop beyond the HL + buffer). PE: the mirror (LH under the CPR top).
   max_trades > 1 (backtest only; the strategy takes one): after a trade closes, the next signal from the exit candle on may give another trade,
   up to max_trades a day; a signal skipped by the room check then skips only itself. Lots / lot size are request options (qty = lots x lot).
+  Timeframe (request option tf, backtest only): 5 (the strategy), 10, 15, 30 or 60-minute candles, built from the 5-minute candles from 09:15
+  (resample()); the same rules then run on those candles (signal candles starting 09:30-14:30, out from the candle starting 15:15).
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
@@ -60,6 +62,26 @@ def price_symbol(sym: str) -> str:
 def _minute(c: dict) -> int:
     t = cs._ist(c)
     return t.hour * 60 + t.minute
+
+
+TIMEFRAMES = (5, 10, 15, 30, 60)
+
+
+def resample(candles: list, minutes: int) -> list:
+    """5-minute candles -> `minutes`-minute candles, each session counted from 09:15 IST (t = the first 5-minute candle's start)."""
+    if minutes == 5:
+        return candles
+    out, key = [], None
+    for c in candles:
+        t = cs._ist(c)
+        k = (t.date(), (t.hour * 60 + t.minute - 555) // minutes)
+        if k == key:
+            b = out[-1]
+            b["h"], b["l"], b["c"], b["v"] = max(b["h"], c["h"]), min(b["l"], c["l"]), c["c"], (b.get("v") or 0) + (c.get("v") or 0)
+        else:
+            key = k
+            out.append({"t": c["t"] - ((t.hour * 60 + t.minute - 555) % minutes) * 60, "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c.get("v") or 0})
+    return out
 
 
 def option_pnl(points: float, entry: float, held_days: float, is_index: bool, lot: int, spread_pct: float) -> float:
@@ -354,6 +376,7 @@ class BacktestReq(BaseModel):
     max_trades: int = Field(default=1, ge=1, le=10)
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
+    tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
 
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})
@@ -377,7 +400,7 @@ async def _run(req: BacktestReq) -> None:
                 continue
             lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
             qty = lot * req.lots
-            r = await asyncio.to_thread(simulate, candles, und, qty, req.spread_pct, req.start, req.end, req.settings())
+            r = await asyncio.to_thread(simulate, resample(candles, req.tf), und, qty, req.spread_pct, req.start, req.end, req.settings())
             for t in r["trades"]:
                 t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
             per[sym] = summarise(r["trades"])
@@ -388,7 +411,7 @@ async def _run(req: BacktestReq) -> None:
         job["result"] = {"summary": summarise(all_trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
                          "by_exit": group(all_trades, lambda t: t["why"]), "trades": all_trades, "missing": missing,
-                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty,
+                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty, "tf": req.tf,
                                     "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, **vars(req.settings())}}
         job["progress"] = "done"
     except HTTPException as e:
