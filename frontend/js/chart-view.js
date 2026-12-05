@@ -1,14 +1,20 @@
 'use strict';
-/* Candlestick chart with timeframe buttons, volume and bar replay (lightweight-charts v4). No strategy is installed, so nothing else is drawn. */
+/* Candlestick chart with timeframe buttons, volume and bar replay (lightweight-charts v4), plus the CPR sweep strategy's levels and trades
+   (backend/cpr_sweep.py via GET /api/cpr/history: the same rules as the paper test, so the chart cannot disagree with it). */
 import { yahooFetch, _toYahooSym } from './market-data.js';
 import { subscribeLivePrices } from './ws-prices.js';
-import { toCandles } from './candles.js';
+import { toCandles, vwapIst, istParts } from './candles.js';
+import { CONFIG } from './config.js';
 import { CHART_TF } from './timeframes.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
 export const CHART_OVERLAYS = [
-  { id: 'vol', label: 'Volume', on: true },
+  { id: 'cpr',    label: 'CPR + pivot',       on: true },
+  { id: 'levels', label: 'R1/S1 + prev H/L',  on: true },
+  { id: 'vwap',   label: 'VWAP',              on: true },
+  { id: 'trades', label: 'CPR sweep trades',  on: true },
+  { id: 'vol',    label: 'Volume',            on: true },
 ];
 
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -16,7 +22,8 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 export const ChartView = (() => {
   let main = null, el = null;
   let candleS = null, volS = null;
-  let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])) };
+  let lv = {};                   // CPR level line series (step lines, one value per session)
+  let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
   let unsub = null, loadSeq = 0, onData = null;
   let legendEl = null, idxByTime = new Map();
   let autoMarks = [];            // [{ts, call}] where the auto-trader placed an order for this symbol
@@ -70,6 +77,56 @@ export const ChartView = (() => {
     candleS = main.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     volS = main.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
     main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    const step = (color, width = 1, style = 0) => main.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    lv = {
+      top: step('rgba(167,139,250,.95)', 2), bottom: step('rgba(167,139,250,.95)', 2), pivot: step('rgba(251,191,36,.9)', 1, 2),
+      r1: step('rgba(74,222,128,.55)', 1, 2), s1: step('rgba(248,113,113,.55)', 1, 2), pdh: step('rgba(74,222,128,.9)', 1), pdl: step('rgba(248,113,113,.9)', 1),
+      vwap: main.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      stop: main.addLineSeries({ color: 'rgba(239,83,80,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+    };
+  }
+
+  const dayOf = c => istParts(c.ts).day;
+  /** The CPR sweep levels and trades for the chart's symbol (5-minute rules, whatever timeframe is shown). */
+  async function loadCpr(sym, seq) {
+    state.cpr = null;
+    if (!state.tf.intraday) return;
+    const days = state.tf.interval === '1m' ? 5 : state.tf.interval === '5m' ? 10 : 30;
+    try {
+      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}`, { cache: 'no-store' });
+      if (!r.ok || seq !== loadSeq) return;
+      const d = await r.json();
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades };
+      if (main && seq === loadSeq) render();
+    } catch { /* no levels: the candles still show */ }
+  }
+
+  function drawCpr(cs) {
+    const o = state.overlays, map = state.cpr?.byDay;
+    const fill = (key, on) => lv[key].setData(on && map ? cs.map(c => { const L = map.get(dayOf(c))?.levels; return L && Number.isFinite(L[key]) ? { time: t(c), value: L[key] } : { time: t(c) }; }) : []);
+    fill('top', o.cpr); fill('bottom', o.cpr); fill('pivot', o.cpr);
+    fill('r1', o.levels); fill('s1', o.levels); fill('pdh', o.levels); fill('pdl', o.levels);
+    if (o.vwap && state.tf.intraday && cs.length) { const v = vwapIst(cs); lv.vwap.setData(cs.map((c, i) => (Number.isFinite(v[i]) ? { time: t(c), value: v[i] } : { time: t(c) }))); }
+    else lv.vwap.setData([]);
+    // each trade's stop, from entry to exit (gaps between trades)
+    const pts = [];
+    if (o.trades && state.cpr) {
+      for (const tr of state.cpr.trades) {
+        const a = at(cs, tr.entry_t * 1000), b = at(cs, tr.exit_t * 1000);
+        if (a < 0 || b < 0) continue;
+        for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr.stop });
+        if (b + 1 < cs.length) pts.push({ time: t(cs[b + 1]) });
+      }
+    }
+    const seen = new Set();
+    lv.stop.setData(pts.filter(p => (seen.has(p.time) ? false : seen.add(p.time))).sort((x, y) => x.time - y.time));
+  }
+
+  /** Index of the last candle starting at or before ts (ms), or -1. */
+  function at(cs, ts) {
+    let lo = 0, hi = cs.length - 1, r = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].ts <= ts) { r = mid; lo = mid + 1; } else hi = mid - 1; }
+    return r >= 0 && ts - cs[r].ts < 24 * 3600e3 ? r : -1;
   }
 
   const t = c => c.ts / 1000 + IST_SHIFT;
@@ -82,6 +139,7 @@ export const ChartView = (() => {
     volS.setData(o.vol ? cs.map(c => ({ time: t(c), value: c.v || 0, color: c.c >= c.o ? upC : dnC })) : []);
     idxByTime = new Map(cs.map((c, i) => [t(c), i]));
     main.applyOptions({ height: el.clientHeight });
+    drawCpr(cs);
     drawMarkers();
     updateLegend(cs.length - 1);
   }
@@ -89,6 +147,7 @@ export const ChartView = (() => {
   /** Remove everything drawn for the previous symbol, so nothing stale can stretch the price scale. */
   function clearAll() {
     candleS.setData([]); volS.setData([]);
+    for (const k of Object.keys(lv)) lv[k].setData([]);
     candleS.setMarkers([]);
     idxByTime = new Map();
     updateLegend(-1);
@@ -104,6 +163,9 @@ export const ChartView = (() => {
     const when = new Date(c.ts).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false, day: '2-digit', month: 'short', hour: state.tf.intraday ? '2-digit' : undefined, minute: state.tf.intraday ? '2-digit' : undefined, year: state.tf.intraday ? undefined : '2-digit' });
     let h = `<span class="lg-t">${when}</span><span>O <b>${n2(c.o)}</b></span><span>H <b>${n2(c.h)}</b></span><span>L <b>${n2(c.l)}</b></span>` +
       `<span>C <b class="${up ? 'lg-up' : 'lg-dn'}">${n2(c.c)}</b></span><span class="${chg >= 0 ? 'lg-up' : 'lg-dn'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>` + (v ? `<span>Vol <b>${v}</b></span>` : '');
+    const L = state.cpr?.byDay.get(dayOf(c))?.levels;
+    if (L && state.overlays.cpr) h += `<span class="lg-e50">CPR ${n2(L.bottom)}–${n2(L.top)}</span><span class="lg-e9">P ${n2(L.pivot)}</span>`;
+    if (state.overlays.vwap && state.tf.intraday) { const vw = vwapIst(cs.slice(0, i + 1))[i]; if (Number.isFinite(vw)) h += `<span class="lg-vw">VWAP ${n2(vw)}</span>`; }
     legendEl.innerHTML = h;
   }
 
@@ -125,9 +187,22 @@ export const ChartView = (() => {
     if (unsub) { unsub(); unsub = null; }
   }
 
-  /** The auto-trader's orders: each pinned to the last candle that started at or before its signal candle. */
+  /** The auto-trader's orders (each pinned to the last candle that started at or before its signal candle) and the CPR sweep trades. */
   function drawMarkers() {
     const cs = cur(), marks = [];
+    if (state.overlays.trades && state.cpr) {
+      const last = cs.length ? cs[cs.length - 1].ts : 0;
+      for (const tr of state.cpr.trades) {
+        const a = at(cs, tr.signal_t * 1000);
+        if (a < 0) continue;
+        const ce = tr.dir > 0;
+        marks.push({ time: t(cs[a]), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', text: `CPR ${ce ? 'CE' : 'PE'}`, size: 2 });
+        if (tr.exit_t * 1000 > last) continue;                           // in replay: the exit has not happened yet
+        const b = at(cs, tr.exit_t * 1000);
+        if (b >= 0) marks.push({ time: t(cs[b]), position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#3ddc97' : '#ff6b6b',
+          text: `${tr.why === '15:15' ? 'exit' : 'SL'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });
+      }
+    }
     for (const m of autoMarks) {
       let lo = 0, hi = cs.length - 1, at = -1;
       while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].ts <= m.ts) { at = mid; lo = mid + 1; } else hi = mid - 1; }
@@ -151,6 +226,7 @@ export const ChartView = (() => {
     state.candles = toCandles(j);
     render();
     fit();
+    loadCpr(sym, seq);
     if (onData) onData(state.candles, state.tf, state.sym);
     startLive();
     return state.candles.length;

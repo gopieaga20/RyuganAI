@@ -3,6 +3,7 @@
 import { requireLogin } from './auth.js';          // first: installs the fetch wrapper that carries the session before any other module fetches
 import { initProfile } from './profile.js';
 import { initScreener, refreshScreener } from './screener.js';
+import { initBacktest } from './backtest.js';
 import { isLiveAllowed, prefsLoaded } from './strategy-prefs.js';
 import { DOM } from './dom-utils.js';
 import { State } from './state.js';
@@ -89,6 +90,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (t === 'nifty') { loadCpr(); initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
+  if (t === 'backtest') initBacktest();
 }
 
 

@@ -148,6 +148,9 @@
         <button class="nav-btn nav-btn-live" onclick="switchTab('live')" data-tab="live" hidden style="display:none">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg></span><span class="nav-label">Live</span>
         </button>
+        <button class="nav-btn" onclick="switchTab('backtest')" data-tab="backtest">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg></span><span class="nav-label">Backtest</span>
+        </button>
         <button class="nav-btn" onclick="switchTab('screener')" data-tab="screener">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></span><span class="nav-label">Screener</span>
         </button>
@@ -513,6 +516,57 @@
       </section>
 
       <!-- ══════ TAB: SCREENER ══════ -->
+      <section class="tab-pane" id="tab-backtest">
+        <div class="card mb12">
+          <div class="card-title">CPR sweep backtest <span class="pill">5-minute candles · the installed strategy</span></div>
+          <div class="sc-s" style="line-height:1.5">The same rules as the live paper test (backend/cpr_sweep.py): CPR from the previous session, a liquidity sweep of the previous day's low / high or a swing,
+            a close beyond the CPR and the VWAP; the day's first signal whose stop fits, entered at the next candle's open; out when the underlying reaches the stop beyond the sweep, else at 15:15.
+            Results in underlying points and a <b>modelled</b> option P&amp;L for 1 lot (ATM, delta 0.5, time decay, ₹40 brokerage and the spread you set): no historical option prices exist.</div>
+        </div>
+        <div class="g2 mb12">
+          <div class="card">
+            <div class="card-title">Symbols</div>
+            <div id="cbt-syms" class="bt-chips"></div>
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><input id="cbt-add" class="inp" placeholder="Add a stock, e.g. TATAMOTORS" style="max-width:220px"><button type="button" class="btn btn-ghost btn-sm" id="cbt-add-btn">Add</button></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Period and costs</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+              <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
+              <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
+              <div class="fg"><label>Bid-ask spread (%)</label><input type="number" id="cbt-spread" value="0.5" min="0" max="10" step="0.5" style="width:80px"></div>
+            </div>
+            <div id="cbt-quick" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="btn btn-ghost btn-sm" data-days="30">1M</button><button type="button" class="btn btn-ghost btn-sm" data-days="90">3M</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-days="182">6M</button><button type="button" class="btn btn-ghost btn-sm" data-days="365">1Y</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-days="730">2Y</button><button type="button" class="btn btn-ghost btn-sm" data-days="1460">4Y</button>
+            </div>
+            <div class="sc-s" style="margin-top:6px">5-minute candles load in 90-day pieces: about 3 seconds a piece per symbol (a 4-year run on one symbol takes about a minute).</div>
+            <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" id="cbt-run">RUN BACKTEST ▶</button><span class="sc-s" id="cbt-msg"></span></div>
+          </div>
+        </div>
+        <div id="cbt-out" style="display:none">
+          <div class="card mb12">
+            <div class="card-title">Result <span class="sc-s" id="cbt-what" style="font-weight:400"></span></div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px" id="cbt-cards"></div>
+            <div style="margin-top:10px;font-weight:600" id="cbt-verdict"></div>
+            <div style="margin-top:10px"><button type="button" class="btn btn-ghost btn-sm" id="cbt-csv">Download trades (CSV)</button></div>
+          </div>
+          <div class="card mb12"><div class="card-title">Equity curve (option P&amp;L, 1 lot a trade)</div><canvas id="cbt-eq" style="width:100%;height:200px;display:block"></canvas></div>
+          <div class="g2 mb12">
+            <div class="card"><div class="card-title">By symbol</div><div class="tbl-wrap" id="cbt-sym"></div></div>
+            <div class="card"><div class="card-title">CE vs PE, and how trades ended</div><div class="tbl-wrap" id="cbt-side"></div></div>
+          </div>
+          <div class="card mb12"><div class="card-title">By month</div><div class="tbl-wrap" id="cbt-month" style="max-height:360px;overflow:auto"></div></div>
+          <div class="card mb12">
+            <div class="card-title">Trades <span class="sc-s" id="cbt-page" style="font-weight:400"></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="cbt-prev">◀</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-next">▶</button></div>
+            <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Price</th><th>Stop</th><th>Exit</th><th>Price</th><th>Why</th><th>Points</th><th>P&amp;L / lot</th></tr></thead>
+              <tbody id="cbt-trades"></tbody></table></div>
+          </div>
+        </div>
+      </section>
+
       <section class="tab-pane" id="tab-screener">
         <div class="card" style="margin-bottom:12px">
           <div class="card-title">Techno-Funda Screener <span class="pill">F&amp;O stocks · end of day</span></div>

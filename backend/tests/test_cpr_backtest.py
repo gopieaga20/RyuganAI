@@ -1,0 +1,84 @@
+import datetime as dt
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import cpr_backtest as cb
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def bar(day, hh, mm, o, h, l, c):
+    return {"t": int(dt.datetime(2026, 11, day, hh, mm, tzinfo=IST).timestamp()), "o": o, "h": h, "l": l, "c": c, "v": 1000}
+
+
+def session(day, price=100.0, rng=1.0):
+    """A quiet session: 75 five-minute candles around `price`, high price+rng, low price-rng, close = price."""
+    out = []
+    for k in range(75):
+        m = 9 * 60 + 15 + 5 * k
+        hi = price + rng if k == 10 else price + 0.2
+        lo = price - rng if k == 20 else price - 0.2
+        out.append(bar(day, m // 60, m % 60, price, hi, lo, price))
+    return out
+
+
+def sweep_day(day, after_moves):
+    """09:15-09:40 quiet near 100.2, then a 09:45 candle that dips under the previous low (99) and closes back at 100.6 (above the CPR top 100 and the
+    VWAP), then candles that follow `after_moves(k)` -> close, until 15:25."""
+    out = [bar(day, 9, 15 + 5 * k, 100.2, 100.4, 100.0, 100.2) for k in range(6)]
+    out.append(bar(day, 9, 45, 100.2, 100.7, 98.5, 100.6))
+    prev = 100.6
+    for k in range(1, 68):
+        m = 9 * 60 + 45 + 5 * k
+        c = after_moves(k)
+        out.append(bar(day, m // 60, m % 60, prev, max(prev, c) + 0.05, min(prev, c) - 0.05, c))
+        prev = c
+    return out
+
+
+def candles(after):
+    return session(2) + session(3) + session(4) + sweep_day(5, after)
+
+
+def test_a_sweep_day_trades_once_and_squares_off_at_1515():
+    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, spread_pct=0.5)
+    t = r["trades"]
+    assert len(t) == 1 and t[0]["day"] == "2026-11-05" and t[0]["dir"] == 1
+    assert t[0]["why"] == "15:15" and t[0]["points"] > 0
+    assert t[0]["entry_t"] > t[0]["signal_t"]                          # filled on the next candle, not the signal candle
+    assert t[0]["stop"] < 98.5                                          # below the sweep's low
+    assert [d["day"] for d in r["days"]][-1] == "2026-11-05" and r["days"][-1]["levels"]["pdl"] == 99.0
+
+
+def test_the_stop_on_the_underlying_ends_the_trade():
+    r = cb.simulate(candles(lambda k: 100.6 - 0.5 * k), "NIFTY", lot=10)        # Nifty rules: risk 15 points, stop 85.6
+    t = r["trades"][0]
+    assert t["why"].startswith("SL") and t["exit"] <= t["stop"] + 1e-9 and t["points"] < 0
+    assert t["pnl"] < 0
+
+
+def test_too_wide_a_stop_is_skipped_like_the_live_test():
+    big = candles(lambda k: 100.6)
+    for c in big:
+        if c["t"] == bar(5, 9, 45, 0, 0, 0, 0)["t"]:
+            c["l"] = 60.0                                                 # a sweep 40 points deep needs more than the 0.6% stop allowed for a stock
+    r2 = cb.simulate(big, "TEST", lot=10)                                 # a stock: the stop may be at most 0.6% of the price
+    assert r2["trades"] == [] and r2["days"][-1]["skipped"] >= 1
+
+
+def test_date_range_and_summary():
+    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, start=dt.date(2026, 11, 6))
+    assert r["trades"] == []
+    t = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10)["trades"]
+    s = cb.summarise(t)
+    assert s["n"] == 1 and s["win"] in (0.0, 100.0) and s["squareoffs"] == 1
+    assert cb.group(t, lambda x: x["day"][:7])[0]["key"] == "2026-11"
+    assert cb.summarise([])["n"] == 0
+
+
+def test_option_model_and_symbols():
+    assert cb.option_pnl(0, 25000, 0, True, 65, 0) == -40.0
+    assert cb.option_pnl(100, 25000, 0, True, 65, 0) == 65 * 50 - 40
+    assert cb.price_symbol("NIFTY 50") == "^NSEI" and cb.price_symbol("tcs") == "TCS.NS" and cb.price_symbol("^NSEBANK") == "^NSEBANK"

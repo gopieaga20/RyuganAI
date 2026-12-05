@@ -991,3 +991,9 @@ html, body, .app, .layout, .main { background: var(--page); }
 
 #w52-tabs .btn.active { background: var(--accent); color: #fff; }
 #trend-modes .btn.active { background: var(--accent); color: #fff; }
+
+/* ───── Backtest page ───── */
+.bt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bt-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; cursor: pointer; user-select: none; }
+.bt-chip:has(input:checked) { border-color: var(--accent); background: var(--clr-blue-lt); }
+#cbt-quick .btn.active { background: var(--accent); color: #fff; }
