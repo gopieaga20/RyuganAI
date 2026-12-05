@@ -214,7 +214,7 @@
               <div class="scan-progress"><div id="scan-bar"></div></div>
               <div class="scan-table-wrap">
                 <table class="scan-table">
-                  <thead><tr><th>Symbol</th><th>Price</th><th>Chg</th><th>Call</th><th>Conf</th></tr></thead>
+                  <thead><tr><th>Symbol</th><th>Price</th><th>Chg</th><th>Call</th><th>CPR sweep today</th></tr></thead>
                   <tbody id="scan-body"></tbody>
                 </table>
               </div>
@@ -225,7 +225,7 @@
               <label class="scan-opt"><input type="checkbox" id="scan-sound" /> Beep on a new BUY CE / BUY PE</label>
               <div class="scan-auto-row">
                 <label class="at-switch-wrap" title="Server-side auto paper-trading on/off"><input type="checkbox" class="at-toggle" /><span class="at-slider"></span></label>
-                <div><b>Auto paper-trade</b> <span class="at-state">…</span><div class="muted small">Buys the ATM option on 85%+ calls. <a href="#" onclick="switchTab('paper'); return false;">Rules &amp; log</a></div></div>
+                <div><b>Auto paper-trade</b> <span class="at-state">…</span><div class="muted small">Buys the ATM option on new CPR sweep calls (the Nifty has its own switch on the Nifty page). <a href="#" onclick="switchTab('paper'); return false;">Rules &amp; log</a></div></div>
               </div>
             </div>
           </div>
@@ -247,6 +247,15 @@
 
       <!-- ══════ TAB: NIFTY LIVE ══════ -->
       <section class="tab-pane" id="tab-nifty">
+        <div class="card mb12" id="cpr-card">
+          <div class="card-title">CPR sweep strategy <span class="pill">Nifty · paper only</span></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">CE when a 5-minute candle sweeps a low (previous day or swing), closes back above it, above the CPR and VWAP. PE is the mirror. One trade a day, 9:35 to 14:35.
+            Exit when the Nifty goes 5 points beyond the sweep, else at 15:15. <b>On trial:</b> the backtest was slightly positive but could easily be luck, and only 31% of trades won. Do not change the rules while testing.</div>
+          <label class="as-check" style="margin-bottom:8px"><span>Place the paper trades automatically (virtual money)</span><input id="cpr-paper" type="checkbox"></label>
+          <div id="cpr-levels" style="margin:8px 0"></div>
+          <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
+        </div>
         <div class="card mb12" id="trend-card">
           <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="trend-modes">

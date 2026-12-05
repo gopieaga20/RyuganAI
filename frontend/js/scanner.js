@@ -1,6 +1,6 @@
 'use strict';
-/* Auto-scanner: every 5 minutes (market hours) re-checks each symbol in the universe on the 15m chart
- * (confirmed by the 5m chart), adds news sentiment, and produces BUY CE / BUY PE / WAIT with an ATM option.
+/* Auto-scanner: every 5 minutes (market hours) asks the server what the CPR sweep rule says about each symbol in the universe
+ * (BUY CE / BUY PE only on the candle that gave the signal, otherwise WAIT with a note) and looks up the ATM option.
  * Runs in the browser, so it works while the page is open. */
 import { CONFIG } from './config.js';
 import { yahooFetch, _toYahooSym } from './market-data.js';
@@ -9,8 +9,6 @@ import { toCandles, isMarketOpen } from './candles.js';
 import { underlyingOf, sessionChange } from './scan-utils.js';
 
 export { underlyingOf, sessionChange };
-import { evaluate, combine } from './strategies.js';
-import { getDisabled, getCallRule } from './strategy-prefs.js';
 
 export const DEFAULT_UNIVERSE = ['NIFTY 50', 'BANK NIFTY', 'SENSEX', 'RELIANCE', 'HDFCBANK', 'ICICIBANK', 'INFY', 'TCS',
   'SBIN', 'TATASTEEL', 'AXISBANK', 'ITC', 'LT', 'BHARTIARTL', 'MARUTI'];
@@ -85,33 +83,25 @@ export const Scanner = (() => {
     } catch (e) { return { error: 'Option chain unavailable' }; }
   }
 
-  /** Live open-interest PCR for the symbol's option chain from the server (cached there for 3 minutes), or null. */
-  async function pcrFor(sym) {
-    const u = underlyingOf(sym).chain;
-    if (!u || getDisabled().includes('pcr')) return null;
-    try {
-      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/fo/pcr?underlying=${encodeURIComponent(u)}`);
-      return r.ok ? (await r.json()).pcr : null;
-    } catch { return null; }
+  /** The installed rule (CPR + liquidity sweep + VWAP) is answered by the server, so the dashboard and the auto-trader cannot disagree. */
+  async function signalFor(sym) {
+    const r = await fetch(`${apiBase()}/api/cpr/signal?symbol=${encodeURIComponent(sym)}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`signal error ${r.status}`);
+    return r.json();
   }
 
   async function scanOne(sym) {
     const key = sym.toUpperCase();
     try {
-      const [c15, c5, news, pcr] = await Promise.all([
-        fetchCandles(sym, '15m', '1mo'), fetchCandles(sym, '5m', '5d'), NewsFilter.fetch(underlyingOf(sym).news).catch(() => null), pcrFor(sym),
+      const [c15, news, fin] = await Promise.all([
+        fetchCandles(sym, '15m', '5d'), NewsFilter.fetch(underlyingOf(sym).news).catch(() => null), signalFor(key),
       ]);
-      if (c15.length < 60) throw new Error(`only ${c15.length} candles of 15m data`);
+      if (!c15.length) throw new Error('no price data');
       const nw = news && news.headlines?.length ? news.sentiment : null;
-      const off = getDisabled(), callRule = getCallRule();
-      const r15 = evaluate(c15, { intraday: true, news: nw, disable: off, callRule, pcr });
-      const r5 = c5.length >= 60 ? evaluate(c5, { intraday: true, disable: off, callRule, pcr }) : null;
-      const fin = combine(r15, r5);
       const out = {
         sym: key, ok: true, price: c15[c15.length - 1].c, changePct: sessionChange(c15),
-        call: fin.call, confidence: fin.confidence, score: fin.score, maxScore: fin.maxScore, adx: fin.adx,
-        votes: fin.votes, levels: fin.levels, note: fin.note, newsLabel: nw ? nw.label : 'NONE', pcr,
-        headlines: news?.headlines || [], at: Date.now(), candleTs: c15[c15.length - 1].ts, option: null,
+        call: fin.call, confidence: 0, levels: fin.levels, note: fin.note, newsLabel: nw ? nw.label : 'NONE',
+        headlines: news?.headlines || [], at: Date.now(), candleTs: fin.candle_ts, option: null,
       };
       if (out.call !== 'WAIT') out.option = await optionFor(sym, out.call, out.price);
       return out;

@@ -38,7 +38,7 @@ function renderScan(scan) {
   const rows = [...scan.rows].sort((a, b) => (a.call === 'WAIT') - (b.call === 'WAIT') || (b.confidence || 0) - (a.confidence || 0));
   tb.innerHTML = rows.map(r => `<tr>
     <td><b>${DOM.esc(r.symbol)}</b></td>
-    <td>${callChip(r.call)} <span class="muted">${r.confidence ?? 0}%</span></td>
+    <td>${callChip(r.call)} <span class="muted">${r.rule ? 'CPR sweep' : `${r.confidence ?? 0}%`}</span></td>
     <td class="mono muted">${r.score == null ? '' : `${r.score > 0 ? '+' : ''}${r.score}/${r.max_score}`}${r.adx == null ? '' : ` · ADX ${Math.round(r.adx)}`}</td>
     <td>${actionChip(r.action)}</td><td class="at-detail">${DOM.esc(r.detail || '')}</td></tr>`).join('');
 }
@@ -55,10 +55,9 @@ export async function refreshAutoTrade() {
   DOM.setText('at-closed', String(s.closed_auto_trades));
   const pnl = $('at-pnl'); if (pnl) { pnl.textContent = rupees(s.closed_auto_net_pnl); pnl.style.color = s.closed_auto_net_pnl >= 0 ? 'var(--green)' : 'var(--down)'; }
   const st = s.settings;
-  const custom = Object.keys(st.symbols || {}).length;
-  DOM.setText('at-rules', `Buys the ATM option when confidence ≥ ${st.min_confidence}% · max ${st.max_trades_per_day} new trades a day · max ${st.max_positions} open · one per stock · ` +
-    `default stop −${pct(st.sl_pct)}% / target +${pct(st.tp_pct)}% of the premium · Nifty ${st.nifty_qty} units · ${custom ? `${custom} stock${custom > 1 ? 's' : ''} with their own settings · ` : ''}` +
-    `${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}${st.nifty_agree ? 'stocks must agree with the Nifty · ' : ''}entries ${hm(st.entry_from_min ?? 690)}–${hm(st.entry_to_min ?? 870)} IST${st.auto_stocks ? '' : ' · stocks: alerts only'}`);
+  DOM.setText('at-rules', `CPR sweep rule: buys the ATM option on a new signal, one a day per underlying, 9:35–14:35. Exit when the underlying goes beyond the sweep, else 15:15 (the percent stop and target settings are not used). ` +
+    `Max ${st.max_trades_per_day} new trades a day · max ${st.max_positions} open · ${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}` +
+    `Nifty is traded from its own card on the Nifty page${st.auto_stocks ? '' : ' · stocks: alerts only unless ticked in Settings'}. The backtest found no edge outside the Nifty.`);
   DOM.setText('at-today', `${s.orders_today} / ${st.max_trades_per_day}`);
   lastOrders = s.orders || [];
   renderScan(s.last_scan);
@@ -88,7 +87,7 @@ async function preview() {
     const rows = d.decisions.filter(r => r.call !== 'WAIT');
     out.innerHTML = rows.length
       ? `<div class="muted small" style="margin-bottom:6px">Preview only, nothing was ordered. Shown as if it were 12:00 IST on a trading day.</div><table class="dtbl"><thead><tr><th>Symbol</th><th>Call</th><th>Conf</th><th>Result</th><th>Detail</th></tr></thead><tbody>` +
-        rows.map(r => `<tr><td><b>${DOM.esc(r.symbol)}</b></td><td>${DOM.esc(r.call)}</td><td>${r.confidence}%</td><td>${actionChip(r.action)}</td><td class="at-detail">${DOM.esc(r.detail || '')}</td></tr>`).join('') + '</tbody></table>'
+        rows.map(r => `<tr><td><b>${DOM.esc(r.symbol)}</b></td><td>${DOM.esc(r.call)}</td><td>${r.rule ? 'CPR sweep' : `${r.confidence}%`}</td><td>${actionChip(r.action)}</td><td class="at-detail">${DOM.esc(r.detail || '')}</td></tr>`).join('') + '</tbody></table>'
       : '<div class="muted">No BUY CE / BUY PE calls right now.</div>';
   } catch (e) { out.textContent = 'Preview failed: ' + e.message; }
   btn.disabled = false;

@@ -197,7 +197,8 @@ def live_exit(r: dict, action: str, qty: int, ltp: Optional[float], result: dict
 
 
 def paper_order(row: dict) -> str:
-    return f"PAPER ORDER ({row.get('call', '')} {row.get('confidence', '')}%)\n{row.get('detail', '')}"
+    conf = "" if row.get("rule") else f" {row.get('confidence', '')}%"
+    return f"PAPER ORDER ({row.get('call', '')}{conf})\n{row.get('detail', '')}"
 
 
 def paper_close(symbol: str, reason: str, exit_price: float, pnl: Optional[float]) -> str:
@@ -208,7 +209,8 @@ def paper_close(symbol: str, reason: str, exit_price: float, pnl: Optional[float
 
 
 def strong_call(row: dict) -> str:
-    return (f"CALL {row.get('confidence')}%: {row.get('call')} on {row.get('symbol')}\n"
+    head = "CPR sweep call" if row.get("rule") else f"CALL {row.get('confidence')}%"
+    return (f"{head}: {row.get('call')} on {row.get('symbol')}\n"
             f"Price {_inr(row.get('price'))}" + (f" · news {row['news']}" if row.get("news") else "") +
             "\nA signal only, not a recommendation. Nothing was ordered because of this message.")
 

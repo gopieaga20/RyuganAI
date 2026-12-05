@@ -61,6 +61,7 @@ import strategy_vote
 import delivery
 import premarket
 import trend
+import cpr_sweep
 import crypto
 import ai_providers
 
@@ -103,9 +104,10 @@ async def lifespan(app: FastAPI):
     screener_task = asyncio.create_task(screener.screener_loop(pool))
     premarket_task = asyncio.create_task(premarket.premarket_loop(pool))
     trend_task = asyncio.create_task(trend.trend_loop(pool))
+    cpr_task = asyncio.create_task(cpr_sweep.cpr_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task):
         task.cancel()
         try:
             await task
@@ -140,8 +142,52 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
 
     return autotrader.Deps(fetch_candles=candles, fetch_headlines=headlines, get_contracts=contracts,
                            get_lot_size=lot, fetch_ltp=_fetch_ltp, fetch_events=events, fetch_pcr=live_pcr,
+                           signal=_cpr_signal, record_signal_trade=(lambda *a: cpr_sweep.record_auto(pool, *a)) if pool is not None else None,
                            disabled_strategies=await account.disabled_strategies(pool) if pool is not None else None,
                            call_rule=await account.call_rule(pool) if pool is not None else "checklist")
+
+
+# ───── CPR + sweep + VWAP strategy: paper orders only ─────
+async def _cpr_candles():
+    return await asyncio.to_thread(get_angel_historical, "^NSEI", "5m", 10)
+
+
+_cpr_cache: dict = {}                    # price symbol -> (5-minute bucket, candles)
+_cpr_gate = asyncio.Semaphore(2)         # Angel limits candle requests; the scanner and the auto-trader ask for many symbols at once
+
+
+async def _cpr_signal(symbol: str) -> dict:
+    """The CPR sweep answer for any scanned symbol ("NIFTY 50", "BANK NIFTY", "SENSEX", a stock)."""
+    price_sym = _to_price_symbol(symbol)
+
+    async def fetch():
+        now = time.time()
+        bucket = int(now) // 300
+        hit = _cpr_cache.get(price_sym)
+        if hit and hit[0] == bucket and hit[1][-1]["t"] >= bucket * 300 - 300:     # already holds the candle that just closed
+            return hit[1]
+        async with _cpr_gate:
+            candles = await asyncio.to_thread(get_angel_historical, price_sym, "5m", 10)
+            await asyncio.sleep(0.35)
+        if candles:
+            _cpr_cache[price_sym] = (bucket, candles)
+        return candles
+
+    try:
+        return await cpr_sweep.signal(symbol, autotrader.underlying_of(symbol), fetch=fetch)
+    except Exception as e:
+        return {"sym": symbol, "ok": False, "rule": "cpr", "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}
+
+
+async def _cpr_open(pool, symbol, qty, premium, sl, tp, setup):
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            pid, _ = await _open_position(conn, symbol, "LONG", qty, premium, sl, tp, "MARKET", "MIS", symbol, cpr_sweep.SOURCE, setup=setup)
+    return pid
+
+
+cpr_sweep.hooks.update(signal=_cpr_signal, candles=_cpr_candles, contracts=lambda u: get_option_contracts(u), lot=lambda u: get_lot_sizes().get(u),
+                       ltp=lambda s: _fetch_ltp(s), open=_cpr_open, close=lambda pool, pid, price, why: _close_position(pool, pid, price, why))
 
 
 _autotrade_state = {"last_run": None, "next_run": None, "running": False}
@@ -183,7 +229,10 @@ async def _notify_scan(pool, rows: list):
         for row in rows:
             if row.get("action") == "ORDER":
                 await notify.notify(pool, "paper", notify.paper_order(row), key=f"paperorder:{row.get('position_id')}")
-            if row.get("call") in ("BUY CE", "BUY PE") and (row.get("confidence") or 0) >= min_conf:
+            rule = row.get("rule") == "cpr"
+            if rule and autotrader.underlying_of(row.get("symbol") or "") == "NIFTY":
+                continue                                           # the Nifty call alert is sent by cpr_sweep itself
+            if row.get("call") in ("BUY CE", "BUY PE") and (rule or (row.get("confidence") or 0) >= min_conf):
                 await notify.notify(pool, "calls", notify.strong_call(row), key=f"call:{row['symbol']}:{row.get('candle_ts')}:{row['call']}")
     except Exception as e:
         print(f"[WARN] scan alerts skipped: {e}")
@@ -200,7 +249,7 @@ async def _alert_only_scan(pool, cfg):
 
     results = await asyncio.gather(*(one(s) for s in cfg["universe"]), return_exceptions=True)
     rows = [{"symbol": r["sym"], "call": r.get("call"), "confidence": r.get("confidence", 0), "candle_ts": r.get("candle_ts"),
-             "price": r.get("price"), "news": r.get("news")} for r in results if isinstance(r, dict) and r.get("ok", True)]
+             "price": r.get("price"), "news": r.get("news"), "rule": r.get("rule")} for r in results if isinstance(r, dict) and r.get("ok", True)]
     for r in results:
         if isinstance(r, dict) and r.get("ok", True):
             rec = outcomes.signal_record(r, {"action": "ALERT"})
@@ -449,6 +498,11 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                         if pnl is not None:
                             await notify.notify(pool, "paper", notify.paper_close(pos["symbol"], act[1], ltp, pnl), key=f"paperclose:{pos['id']}")
                     continue                                   # delivery trades follow their own lifecycle: no intraday alerts or square-off
+                if pos["source"] == cpr_sweep.SOURCE or (pos["source"] == "auto" and await cpr_sweep.owns(pool, pos["id"])):
+                    if pos["source"] == "auto":
+                        await outcomes.track_premium(pool, pos["id"], ltp)
+                    await cpr_sweep.watch(pool, pos, ltp)       # its exit follows the underlying's level and 15:15, not the premium
+                    continue
                 if pos["source"] == "auto":
                     await outcomes.track_premium(pool, pos["id"], ltp)           # real premium path for the outcome log
                 reason = sl_tp_breached(pos["type"], ltp, float(pos["sl"]), float(pos["tp"]))
@@ -663,6 +717,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
         await auth.ensure_schema(conn)
         await screener.ensure_schema(conn)
         await delivery.ensure_schema(conn)
+        await cpr_sweep.ensure_schema(conn)
         await conn.execute("ALTER TABLE live_orders ADD COLUMN IF NOT EXISTS broker TEXT NOT NULL DEFAULT 'angel'")
         await conn.execute("ALTER TABLE live_exits ADD COLUMN IF NOT EXISTS broker TEXT NOT NULL DEFAULT 'angel'")
         # Safe migration: add new columns if they don't exist on old tables
@@ -720,6 +775,7 @@ app.include_router(account.router)
 app.include_router(screener.router)
 app.include_router(premarket.router)
 app.include_router(trend.router)
+app.include_router(cpr_sweep.router)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
 

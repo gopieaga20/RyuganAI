@@ -12,6 +12,7 @@ import { generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
 import { askA, sendChat } from './chat.js';
 import { PAGES, parseRoute, hashFor, titleFor } from './route.js';
 import { initTrend, loadTrend } from './trend.js';
+import { loadCpr } from './cpr.js';
 import { NewsFilter } from './news.js';
 import { initTiles } from './tiles.js';
 import { initTilt } from './tilt.js';
@@ -85,7 +86,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (nav && btn && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2, behavior: 'auto' });
   // Refresh paper trading data when switching to that tab
   if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); }
-  if (t === 'nifty') { initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
+  if (t === 'nifty') { loadCpr(); initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
 }

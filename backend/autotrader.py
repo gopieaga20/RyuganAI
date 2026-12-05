@@ -215,12 +215,15 @@ def decide(result: dict, cfg: dict, open_auto: list, now: dt.datetime, acted_on_
     `by_und` is {underlying: orders today}, for the per-underlying daily limit."""
     if not result.get("ok", False) or result.get("call") not in ("BUY CE", "BUY PE"):
         return False, result.get("note") or "no call"
-    if result["confidence"] < cfg["min_confidence"]:
+    rule = result.get("rule") == "cpr"          # a yes/no rule: no confidence score, its own entry window, one a day
+    if not rule and result["confidence"] < cfg["min_confidence"]:
         return False, f"confidence {result['confidence']}% is below {cfg['min_confidence']}%"
     m = minutes(now)
-    if not (cfg["entry_from_min"] <= m <= cfg["entry_to_min"]):
+    if not rule and not (cfg["entry_from_min"] <= m <= cfg["entry_to_min"]):
         return False, "outside the entry window"
     und = underlying_of(result["sym"])
+    if rule and und == "NIFTY":
+        return False, "Nifty is traded by the CPR sweep card on the Nifty page (its own switch)"
     if und is None:
         return False, "no NSE option chain for this symbol"
     if und != "NIFTY" and orders_today >= cfg["max_trades_per_day"]:
@@ -234,6 +237,8 @@ def decide(result: dict, cfg: dict, open_auto: list, now: dt.datetime, acted_on_
         return False, (f"Nifty already has an open position: waiting for it to hit its target or stop" if und == "NIFTY"
                        else f"{und} already has an open auto position")
     done = (by_und or {}).get(und, 0)
+    if rule:
+        sp = {**sp, "max_per_day": 1}
     if done >= sp["max_per_day"]:
         return False, f"{und} already had {done} auto order{'s' if done != 1 else ''} today (limit {sp['max_per_day']} a day, see Settings)"
     if acted_on_candle:
@@ -273,6 +278,8 @@ class Deps:
     disabled_strategies: Optional[list] = None                            # strategy ids the owner switched off in Profile > Strategies
     call_rule: str = "checklist"                                          # 'checklist' (default), 'all' = every switched-on part agrees, 'score' = sum of votes +-3
     fetch_pcr: Optional[Callable[[str], Awaitable[Optional[float]]]] = None   # underlying -> live open-interest PCR (None: the PCR part is left out)
+    signal: Optional[Callable[[str], Awaitable[dict]]] = None                 # symbol -> the installed rule's answer (cpr_sweep); None: the vote slot
+    record_signal_trade: Optional[Callable[..., Awaitable[None]]] = None       # (und, result, contract, position id, qty, premium) after an order on it
 
 
 class Store:
@@ -295,6 +302,8 @@ class Store:
 async def scan_symbol(sym: str, deps: Deps) -> dict:
     key = underlying_of(sym) or re.sub(r"\s+", "", sym.upper())
     try:
+        if deps.signal:
+            return await deps.signal(sym)
         off = deps.disabled_strategies or []
 
         async def no_news():
@@ -355,7 +364,7 @@ async def run_cycle(store: Store, cfg: dict, deps: Deps, now: Optional[dt.dateti
         row = {"symbol": r["sym"], "call": r.get("call", "WAIT"), "confidence": r.get("confidence", 0),
                "candle_ts": r.get("candle_ts"), "action": "SKIP", "detail": r.get("note") or "", "position_id": None,
                "price": r.get("price"), "score": r.get("score"), "max_score": r.get("maxScore"), "adx": r.get("adx"),
-               "news": r.get("news")}
+               "news": r.get("news"), "rule": r.get("rule")}
         if r.get("call") in ("BUY CE", "BUY PE"):
             open_auto = await store.open_auto_positions() + previewed
             acted = bool(r.get("candle_ts")) and await store.acted_on(r["sym"], r["candle_ts"])
@@ -458,14 +467,22 @@ async def _order(store: Store, cfg: dict, deps: Deps, r: dict, now: dt.datetime,
         return {"action": "SKIP", "detail": f"no live price for {contract['symbol']}"}
     qty = order_qty(und, lot, cfg, ltp)
     sp = symbol_params(cfg, und)
-    sl, tp = round(ltp * (1 - sp["sl_pct"]), 2), round(ltp * (1 + sp["tp_pct"]), 2)
+    rule = r.get("rule") == "cpr"
+    if rule:            # exits follow the underlying (cpr_sweep.watch): the premium stop and target are placed where they cannot fire; same day only
+        sl, tp, product, extra = 0.05, round(ltp * 50, 2), "MIS", {"setup": f"{und} stop {r['stop']:,.2f}"}
+        terms = f"{und} stop {r['stop']:,.2f}, else exit 15:15"
+    else:
+        sl, tp = round(ltp * (1 - sp["sl_pct"]), 2), round(ltp * (1 + sp["tp_pct"]), 2)
+        product, extra, terms = ("MIS" if sp["product"] == "INTRADAY" else "NRML"), {}, f"SL {sl}, TP {tp}"
     if dry:
-        return {"action": "WOULD ORDER", "detail": f"{contract['symbol']} x{qty} @ {ltp:.2f} (SL {sl}, TP {tp})"}
+        return {"action": "WOULD ORDER", "detail": f"{contract['symbol']} x{qty} @ {ltp:.2f} ({terms})"}
     try:
-        pid, margin = await store.place(contract["symbol"], qty, ltp, sl, tp, "MIS" if sp["product"] == "INTRADAY" else "NRML")
+        pid, margin = await store.place(contract["symbol"], qty, ltp, sl, tp, product, **extra)
     except Exception as e:
         return {"action": "SKIP", "detail": f"order refused: {getattr(e, 'detail', e)}"}
-    return {"action": "ORDER", "detail": f"{contract['symbol']} x{qty} @ {ltp:.2f} (SL {sl}, TP {tp}, margin {margin:,.0f})",
+    if rule and deps.record_signal_trade:
+        await deps.record_signal_trade(und, r, contract["symbol"], pid, qty, ltp)
+    return {"action": "ORDER", "detail": f"{contract['symbol']} x{qty} @ {ltp:.2f} ({terms}, margin {margin:,.0f})",
             "position_id": pid}
 
 
@@ -529,10 +546,10 @@ class PgStore(Store):
                 "SELECT 1 FROM autotrade_log WHERE symbol = $1 AND candle_ts = $2 AND action = 'ORDER' LIMIT 1",
                 symbol, candle_ts))
 
-    async def place(self, symbol: str, qty: int, price: float, sl: float, tp: float, product: str = "NRML") -> tuple:
+    async def place(self, symbol: str, qty: int, price: float, sl: float, tp: float, product: str = "NRML", setup: Optional[str] = None) -> tuple:
         async with self.pool.acquire() as conn:
             async with conn.transaction():
-                return await self._open_position(conn, symbol, "LONG", qty, price, sl, tp, "MARKET", product, symbol, source="auto")
+                return await self._open_position(conn, symbol, "LONG", qty, price, sl, tp, "MARKET", product, symbol, source="auto", setup=setup)
 
     async def save_last_scan(self, scan: dict) -> None:
         slim = [{k: v for k, v in r.items() if k != "candle_ts"} for r in scan["rows"]]

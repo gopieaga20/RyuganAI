@@ -1,0 +1,196 @@
+import asyncio
+import datetime as dt
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import autotrader as at
+import cpr_sweep as cs
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+D1, D2 = dt.date(2026, 12, 7), dt.date(2026, 12, 8)
+
+
+def bar(day, k, o, h, l, c):
+    return {"t": int(dt.datetime(day.year, day.month, day.day, 9, 15, tzinfo=IST).timestamp()) + 300 * k, "o": o, "h": h, "l": l, "c": c}
+
+
+def market(sweep_close=101.5):
+    """Day 1: range 90..110 closing 100 (CPR = 100..100, previous low 90). Day 2 drifts above it, then a candle at 09:55 dips under that swing low and closes back."""
+    d1 = [bar(D1, k, 100, 100.5, 99.5, 100) for k in range(20)]
+    d1[3] = bar(D1, 3, 100, 110, 99.5, 100)
+    d1[6] = bar(D1, 6, 100, 100.5, 90, 100)
+    d2 = [bar(D2, k, 101, 101.2, 100.8, 101) for k in range(8)]
+    d2[4] = bar(D2, 4, 101, 101.2, 100.4, 101)                     # swing low 100.4, confirmed 3 candles later
+    d2.append(bar(D2, 8, 101, 101.8, 100.1, sweep_close))          # 09:55
+    return d1 + d2
+
+
+def test_levels():
+    r = cs.cpr_levels([bar(D1, 0, 100, 110, 90, 105)])
+    assert round(r["pivot"], 3) == 101.667 and r["top"] > r["bottom"] and round(r["r1"], 2) == 113.33 and round(r["s1"], 2) == 93.33
+
+
+def test_a_sweep_above_cpr_and_vwap_is_a_ce_signal():
+    r = cs.evaluate(market(), D2)
+    assert [(s["dir"], s["extreme"]) for s in r["signals"]] == [(1, 100.1)]
+    assert r["last"]["c"] == 101.5 and r["vwap"] is not None
+    assert cs.evaluate(market(sweep_close=100.2), D2)["signals"] == []          # closed under the swing low it swept: no reclaim
+    assert cs.evaluate(market()[:20], D2)["signals"] == []                      # no candles today
+    assert cs.evaluate(market()[20:], D2)["levels"] is None                     # no previous session
+
+
+def test_signals_stop_after_1430():
+    m = market()
+    m[-1] = bar(D2, 63, 101, 101.8, 100.1, 101.5)                               # the 14:30 candle is the last one that counts
+    assert len(cs.evaluate(m, D2)["signals"]) == 1
+    m[-1] = bar(D2, 64, 101, 101.8, 100.1, 101.5)
+    assert cs.evaluate(m, D2)["signals"] == []
+
+
+def test_plan_stop_beyond_the_sweep_with_limits():
+    sig = {"dir": 1, "extreme": 100.0}
+    assert cs.plan(sig, 130.0) == {"stop": 95.0, "risk": 35.0}
+    assert cs.plan(sig, 102.0) == {"stop": 87.0, "risk": 15.0}                  # never tighter than 15
+    assert cs.plan(sig, 250.0) is None                                          # wider than 150: skipped
+    assert cs.plan({"dir": -1, "extreme": 200.0}, 170.0) == {"stop": 205.0, "risk": 35.0}
+
+
+def test_exit_rules():
+    at = lambda h, m, day=D2: dt.datetime(day.year, day.month, day.day, h, m, tzinfo=IST)
+    assert cs.exit_reason(1, 95, D2, at(11, 0), 96) is None
+    assert cs.exit_reason(1, 95, D2, at(11, 0), 95).startswith("SL")
+    assert cs.exit_reason(-1, 205, D2, at(11, 0), 206).startswith("SL")
+    assert cs.exit_reason(1, 95, D2, at(11, 0), None) is None                   # no index price: do nothing yet
+    assert cs.exit_reason(1, 95, D2, at(15, 15), 120) == "Square-off 15:15"
+    assert cs.exit_reason(1, 95, D1, at(9, 20), 120) == "Square-off 15:15"      # left over from an earlier day
+
+
+def test_only_completed_candles_count():
+    m = market()
+    assert cs.completed(m, m[-1]["t"] + 299) == m[:-1] and cs.completed(m, m[-1]["t"] + 300) == m
+
+
+def fake_store(monkeypatch, rows, paper=True):
+    async def row(pool, day):
+        return rows.get(day)
+
+    async def claim(pool, day, sig, status, note="", spot=None, p=None):
+        if day in rows:
+            return False
+        rows[day] = {"status": status, "dir": sig["dir"], "stop": p["stop"], "note": note}
+        return True
+
+    async def set_(pool, day, **f):
+        rows[day].update(f)
+
+    async def settings(pool):
+        return {"paper_trade": paper}
+
+    async def note(*a, **k):
+        return True
+    for name, fn in (("_row", row), ("_claim", claim), ("_set", set_), ("settings", settings)):
+        monkeypatch.setattr(cs, name, fn)
+    monkeypatch.setattr(cs.notify, "notify", note)
+
+
+def hooks(monkeypatch, opened, candles):
+    async def get():
+        return candles
+
+    async def ltp(sym):
+        return 120.0
+
+    async def open_(pool, symbol, qty, premium, sl, tp, setup):
+        opened.append((symbol, qty, premium, sl, tp, setup))
+        return 7
+    contracts = [{"symbol": f"NIFTY15DEC26{k}CE", "strike": k, "type": "CE", "expiry": "15DEC2026"} for k in (50, 100, 150)]
+    monkeypatch.setattr(cs, "CANDLE_WAIT", 0)
+    monkeypatch.setattr(cs, "hooks", {"candles": get, "contracts": lambda u: contracts, "lot": lambda u: 65, "ltp": ltp, "open": open_, "close": None})
+
+
+def test_the_first_fresh_signal_opens_one_paper_trade(monkeypatch):
+    rows, opened, m = {}, [], market()
+    fake_store(monkeypatch, rows)
+    hooks(monkeypatch, opened, m)
+    now = dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST)
+    assert asyncio.run(cs.check(None, now)) == "opened"
+    assert opened[0][:3] == ("NIFTY15DEC26100CE", 65, 120.0) and opened[0][3] == 0.05 and opened[0][4] == 6000.0
+    assert rows[D2]["status"] == "OPEN" and rows[D2]["position_id"] == 7
+    assert asyncio.run(cs.check(None, now)) is None and len(opened) == 1          # one trade a day
+
+
+def test_a_signal_seen_late_is_logged_not_traded_and_the_switch_is_respected(monkeypatch):
+    m = market()
+    late = m + [bar(D2, 9, 101.5, 101.7, 101.4, 101.6)]
+    rows, opened = {}, []
+    fake_store(monkeypatch, rows)
+    hooks(monkeypatch, opened, late)
+    assert asyncio.run(cs.check(None, dt.datetime.fromtimestamp(late[-1]["t"] + 308, IST))) == "missed"
+    assert rows[D2]["status"] == "MISSED" and opened == []
+    rows.clear()
+    fake_store(monkeypatch, rows, paper=False)
+    hooks(monkeypatch, opened, m)
+    assert asyncio.run(cs.check(None, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))) == "signal" and opened == []
+
+
+def test_describe_calls_only_on_the_candle_that_just_closed():
+    m = market()
+    at = lambda secs: dt.datetime.fromtimestamp(m[-1]["t"] + secs, IST)
+    new = cs.describe("NIFTY 50", "NIFTY", m, at(308))
+    assert new["call"] == "BUY CE" and new["rule"] == "cpr" and new["stop"] < new["price"] and new["score"] is None
+    later = m + [bar(D2, 9, 101.5, 101.7, 101.4, 101.6)]
+    old = cs.describe("NIFTY 50", "NIFTY", later, dt.datetime.fromtimestamp(later[-1]["t"] + 308, IST))
+    assert old["call"] == "WAIT" and "CE at 10:00" in old["note"] and "open" in old["note"]
+    assert cs.describe("X", "X", [], at(308))["ok"] is False
+
+
+def test_limits_scale_with_price_outside_the_nifty():
+    assert cs.limits("NIFTY", 30000) == (5.0, 15.0, 150.0)
+    assert [round(x, 2) for x in cs.limits("SBIN", 1000)] == [0.2, 0.6, 6.0]
+
+
+class RuleStore(at.Store):
+    def __init__(self):
+        self.placed = []
+
+    async def open_auto_positions(self):
+        return []
+
+    async def acted_on(self, symbol, ts):
+        return False
+
+    async def orders_today(self, day):
+        return 0
+
+    async def place(self, symbol, qty, price, sl, tp, product="NRML", setup=None):
+        self.placed.append((symbol, qty, price, sl, tp, product, setup))
+        return len(self.placed), 1000.0
+
+    async def log(self, row):
+        pass
+
+
+def test_the_auto_trader_orders_on_the_rule_but_never_the_nifty():
+    recorded = []
+
+    async def sig(sym):
+        return {"sym": sym, "ok": True, "rule": "cpr", "call": "BUY CE", "confidence": 0, "score": None, "price": 1000.0, "stop": 995.0, "risk": 5.0, "candle_ts": 1}
+
+    async def ltp(sym):
+        return 20.0
+
+    async def record(*a):
+        recorded.append(a)
+    deps = at.Deps(fetch_candles=None, fetch_headlines=None, fetch_ltp=ltp, get_lot_size=lambda u: 500, signal=sig, record_signal_trade=record,
+                   get_contracts=lambda u: [{"symbol": f"{u}29DEC261000CE", "strike": 1000, "type": "CE", "expiry": "29DEC2026"}])
+    store = RuleStore()
+    cfg = {**at.merge_settings(None), "universe": ["NIFTY 50", "RELIANCE"], "auto_stocks": True}
+    now = dt.datetime(2026, 12, 8, 9, 40, tzinfo=IST)                       # before the old 11:30 window: the rule has its own
+    out = {r["symbol"]: r for r in asyncio.run(at.run_cycle(store, cfg, deps, now=now))}
+    assert out["NIFTY 50"]["action"] == "SKIP" and "its own switch" in out["NIFTY 50"]["detail"]
+    assert out["RELIANCE"]["action"] == "ORDER" and len(store.placed) == 1
+    _, qty, price, sl, tp, product, setup = store.placed[0]
+    assert (sl, tp, product, setup) == (0.05, 1000.0, "MIS", "RELIANCE stop 995.00")
+    assert recorded[0][0] == "RELIANCE" and recorded[0][3] == 1

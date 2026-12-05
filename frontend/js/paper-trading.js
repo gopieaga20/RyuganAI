@@ -86,7 +86,7 @@ export function renderPTPositions() {
   tb.innerHTML = State.ptPositions.map(p => {
     const color = p.type === 'LONG' ? 'var(--green)' : 'var(--down)';
     return `<tr id="pt-row-${p.id}">
-      <td style="font-weight:600">${DOM.esc(p.symbol)}${p.source === 'auto' ? ' <span class="auto-badge">AUTO</span>' : ''}${p.source === 'delivery' ? ` <span class="auto-badge" title="Multi-day delivery trade from the Screener">DELIVERY${p.stage === 'T1_DONE' ? ' · half sold' : p.stage === 'TRAIL' ? ' · trailing' : ''}</span>` : ''}</td>
+      <td style="font-weight:600">${DOM.esc(p.symbol)}${p.source === 'auto' ? ` <span class="auto-badge">AUTO${p.setup ? ` · ${DOM.esc(p.setup)}` : ''}</span>` : ''}${p.source === 'cpr' ? ` <span class="auto-badge" title="CPR sweep strategy: exits when the Nifty breaks its level, or at 15:15. The premium stop and target shown are placeholders.">CPR · ${DOM.esc(p.setup || '')}</span>` : ''}${p.source === 'delivery' ? ` <span class="auto-badge" title="Multi-day delivery trade from the Screener">DELIVERY${p.stage === 'T1_DONE' ? ' · half sold' : p.stage === 'TRAIL' ? ' · trailing' : ''}</span>` : ''}</td>
       <td style="color:${color};font-weight:600">${DOM.esc(p.type)}</td>
       <td>${p.qty}</td>
       <td style="font-family:var(--font-mono)">${p.entry_price.toFixed(2)}</td>
@@ -135,7 +135,7 @@ export function renderPTHistory(hist) {
     const pc = h.pnl > 0 ? 'var(--green)' : 'var(--down)';
     return `<tr>
       <td style="font-size:11px;color:var(--text3);white-space:nowrap">${DOM.esc(_istTime(h.exit_time))}</td>
-      <td style="font-weight:600">${DOM.esc(h.symbol)}${h.source === 'auto' ? ' <span class="auto-badge">AUTO</span>' : ''}</td>
+      <td style="font-weight:600">${DOM.esc(h.symbol)}${h.source === 'auto' ? ' <span class="auto-badge">AUTO</span>' : ''}${h.source === 'cpr' ? ' <span class="auto-badge">CPR</span>' : ''}</td>
       <td style="color:${dc}">${DOM.esc(h.type)}</td>
       <td>${h.qty}</td>
       <td style="font-family:var(--font-mono)">${h.entry_price.toFixed(2)}</td>

@@ -51,7 +51,7 @@ function renderScanTable() {
       <td class="num">${fmt(r.price)}</td>
       <td class="num ${chg >= 0 ? 'up' : 'down'}">${chg == null ? '--' : (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%'}</td>
       <td>${callChip(r.call)}${opt}</td>
-      <td class="conf"><div class="conf-track"><div class="conf-fill ${r.call === 'BUY CE' ? 'ce' : r.call === 'BUY PE' ? 'pe' : 'wt'}" style="width:${r.confidence || 0}%"></div></div><span>${r.confidence || 0}</span><button class="x" data-rm="${DOM.esc(r.sym)}" title="Remove">×</button></td>
+      <td class="conf"><span class="muted small">${DOM.esc(r.note || '')}</span><button class="x" data-rm="${DOM.esc(r.sym)}" title="Remove">×</button></td>
     </tr>`;
   }).join('');
 }
@@ -245,7 +245,7 @@ export function initDash() {
     } else if (e.type === 'universe') renderScanTable();
     else if (e.type === 'signal') {
       const r = e.result, el = $('toast');
-      if (el) { el.innerHTML = `${callChip(r.call)} <b>${DOM.esc(r.sym)}</b> · ${r.confidence}% confidence`; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 6000); }
+      if (el) { el.innerHTML = `${callChip(r.call)} <b>${DOM.esc(r.sym)}</b> · ${DOM.esc(r.note || '')}`; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 6000); }
     }
   });
   window.addEventListener('autotrade:update', showAutoMarks);
