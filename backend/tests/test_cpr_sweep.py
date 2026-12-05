@@ -5,11 +5,20 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 import autotrader as at
 import cpr_sweep as cs
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 D1, D2 = dt.date(2026, 12, 7), dt.date(2026, 12, 8)
+
+
+@pytest.fixture
+def first_rules(monkeypatch):
+    """The mechanics tests use small made-up prices, sized for the first rules: stop 5 beyond the sweep, 15..150, no room check."""
+    for k, v in (("BUFFER", 5.0), ("MIN_RISK", 15.0), ("MAX_RISK", 150.0), ("ROOM_MIN", 0.0)):
+        monkeypatch.setattr(cs, k, v)
 
 
 def bar(day, k, o, h, l, c):
@@ -49,12 +58,12 @@ def test_signals_stop_after_1430():
     assert cs.evaluate(m, D2)["signals"] == []
 
 
-def test_plan_stop_beyond_the_sweep_with_limits():
+def test_plan_stop_beyond_the_sweep_with_limits(first_rules):
     sig = {"dir": 1, "extreme": 100.0}
-    assert cs.plan(sig, 130.0) == {"stop": 95.0, "risk": 35.0}
-    assert cs.plan(sig, 102.0) == {"stop": 87.0, "risk": 15.0}                  # never tighter than 15
+    assert cs.plan(sig, 130.0) == {"stop": 95.0, "risk": 35.0, "target": 180.0}
+    assert cs.plan(sig, 102.0) == {"stop": 87.0, "risk": 15.0, "target": 152.0}                  # never tighter than 15
     assert cs.plan(sig, 250.0) is None                                          # wider than 150: skipped
-    assert cs.plan({"dir": -1, "extreme": 200.0}, 170.0) == {"stop": 205.0, "risk": 35.0}
+    assert cs.plan({"dir": -1, "extreme": 200.0}, 170.0) == {"stop": 205.0, "risk": 35.0, "target": 120.0}
 
 
 def test_exit_rules():
@@ -110,7 +119,7 @@ def hooks(monkeypatch, opened, candles):
     monkeypatch.setattr(cs, "hooks", {"candles": get, "contracts": lambda u: contracts, "lot": lambda u: 65, "ltp": ltp, "open": open_, "close": None})
 
 
-def test_the_first_fresh_signal_opens_one_paper_trade(monkeypatch):
+def test_the_first_fresh_signal_opens_one_paper_trade(monkeypatch, first_rules):
     rows, opened, m = {}, [], market()
     fake_store(monkeypatch, rows)
     hooks(monkeypatch, opened, m)
@@ -121,7 +130,7 @@ def test_the_first_fresh_signal_opens_one_paper_trade(monkeypatch):
     assert asyncio.run(cs.check(None, now)) is None and len(opened) == 1          # one trade a day
 
 
-def test_a_signal_seen_late_is_logged_not_traded_and_the_switch_is_respected(monkeypatch):
+def test_a_signal_seen_late_is_logged_not_traded_and_the_switch_is_respected(monkeypatch, first_rules):
     m = market()
     late = m + [bar(D2, 9, 101.5, 101.7, 101.4, 101.6)]
     rows, opened = {}, []
@@ -135,7 +144,7 @@ def test_a_signal_seen_late_is_logged_not_traded_and_the_switch_is_respected(mon
     assert asyncio.run(cs.check(None, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))) == "signal" and opened == []
 
 
-def test_describe_calls_only_on_the_candle_that_just_closed():
+def test_describe_calls_only_on_the_candle_that_just_closed(first_rules):
     m = market()
     at = lambda secs: dt.datetime.fromtimestamp(m[-1]["t"] + secs, IST)
     new = cs.describe("NIFTY 50", "NIFTY", m, at(308))
@@ -146,7 +155,7 @@ def test_describe_calls_only_on_the_candle_that_just_closed():
     assert cs.describe("X", "X", [], at(308))["ok"] is False
 
 
-def test_limits_scale_with_price_outside_the_nifty():
+def test_limits_scale_with_price_outside_the_nifty(first_rules):
     assert cs.limits("NIFTY", 30000) == (5.0, 15.0, 150.0)
     assert [round(x, 2) for x in cs.limits("SBIN", 1000)] == [0.2, 0.6, 6.0]
 
@@ -196,14 +205,47 @@ def test_the_auto_trader_orders_on_the_rule_but_never_the_nifty():
     assert recorded[0][0] == "RELIANCE" and recorded[0][3] == 1
 
 
-def test_shadow_room_check_measures_the_next_level_and_never_blocks():
+def test_room_measures_the_next_level():
     L = {"pivot": 100.0, "top": 101.0, "bottom": 99.0, "r1": 120.0, "s1": 80.0, "pdh": 130.0, "pdl": 70.0}
     assert cs.room(102.0, 1, L) == 18.0                     # CE above the CPR: next is R1 at 120
     assert cs.room(100.5, 1, L) == 0.5                      # CE inside the CPR: the CPR top is right above
     assert cs.room(200.0, 1, L) is None                     # nothing above: unlimited room
     assert cs.room(95.0, -1, L) == 15.0                     # PE below the CPR: next is S1 at 80
-    assert cs.room_fields(102.0, 1, L) == {"room_pts": 18.0, "room_ok": False}
-    assert cs.room_fields(85.0, 1, L) == {"room_pts": 14.0, "room_ok": False} and cs.room_fields(60.0, 1, L) == {"room_pts": 39.0, "room_ok": True}
-    assert cs.room_fields(135.0, 1, L) == {"room_pts": 25.0, "room_ok": False}             # R2 = 160 is next
+    assert cs.room_fields(102.0, 1, L) == {"room_pts": 18.0, "room_ok": True}
+    assert cs.room_fields(100.5, 1, L) == {"room_pts": 0.5, "room_ok": False} and cs.room_fields(60.0, 1, L) == {"room_pts": 39.0, "room_ok": True}
+    assert cs.room_fields(155.0, 1, L) == {"room_pts": 5.0, "room_ok": False}              # R2 = 160 is next
+    assert cs.room_ok(155.0, 1, L) is False and cs.room_ok(102.0, 1, L) is True and cs.room_ok(1.0, 1, None) is True
     assert cs.room_fields(170.0, 1, L) == {"room_pts": None, "room_ok": True} and cs.room_fields(1, 1, None) == {}
-    assert cs.ROOM_MIN == 30.0
+    assert cs.ROOM_MIN == 10.0
+
+
+def test_the_live_rules_since_5_dec_2026():
+    assert (cs.BUFFER, cs.MIN_RISK, cs.MAX_RISK, cs.TARGET_PTS, cs.ROOM_MIN) == (30.0, 30.0, 40.0, 50.0, 10.0)
+    sig = {"dir": 1, "extreme": 25995.0}
+    assert cs.plan(sig, 26000.0) == {"stop": 25965.0, "risk": 35.0, "target": 26050.0}        # 5 below the close + 30 buffer
+    assert cs.plan({"dir": 1, "extreme": 25999.0}, 26000.0)["risk"] == 31.0
+    assert cs.plan({"dir": 1, "extreme": 26010.0}, 26000.0)["risk"] == 30.0                  # never tighter than 30
+    assert cs.plan({"dir": 1, "extreme": 25985.0}, 26000.0) is None                          # needs 45 > 40: skipped
+    assert cs.plan({"dir": -1, "extreme": 26004.0}, 26000.0) == {"stop": 26034.0, "risk": 34.0, "target": 25950.0}
+    assert [round(x, 2) for x in cs.limits("SBIN", 1000)] == [1.2, 1.2, 1.6] and round(cs.plan({"dir": 1, "extreme": 999.9}, 1000.0, "SBIN")["target"], 2) == 1002.0
+    assert cs.RULES_SINCE == dt.date(2026, 12, 6)
+
+
+def test_the_target_closes_the_trade_and_the_stop_wins_a_tie():
+    assert cs.exit_reason(1, 25965, D2, dt.datetime(2026, 12, 8, 11, 0, tzinfo=IST), 26049, target=26050) is None
+    assert cs.exit_reason(1, 25965, D2, dt.datetime(2026, 12, 8, 11, 0, tzinfo=IST), 26050, target=26050).startswith("Target")
+    assert cs.exit_reason(-1, 26034, D2, dt.datetime(2026, 12, 8, 11, 0, tzinfo=IST), 25949, target=25950).startswith("Target")
+    assert cs.exit_reason(1, 25965, D2, dt.datetime(2026, 12, 8, 11, 0, tzinfo=IST), 26100, target=None) is None    # trades before the change: no target
+
+
+def test_room_check_skips_the_day_when_the_next_level_is_too_close(monkeypatch, first_rules):
+    monkeypatch.setattr(cs, "ROOM_MIN", 10.0)            # market(): the CE closes at 101.5 with R1 / the previous high at 110, 8.5 away
+    rows, opened, m = {}, [], market()
+    fake_store(monkeypatch, rows)
+    hooks(monkeypatch, opened, m)
+    assert asyncio.run(cs.check(None, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))) == "skipped"
+    assert rows[D2]["status"] == "SKIPPED" and "8.5" in rows[D2]["note"] and opened == []
+    d = cs.describe("NIFTY 50", "NIFTY", m, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))
+    assert d["call"] == "WAIT" and "skipped" in d["note"]
+    monkeypatch.setattr(cs, "ROOM_MIN", 8.0)
+    assert cs.describe("NIFTY 50", "NIFTY", m, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))["call"] == "BUY CE"

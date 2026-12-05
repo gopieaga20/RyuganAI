@@ -3,8 +3,9 @@
 The Nifty has its own paper test (this module's loop and switch). The Dashboard, scanner and auto-trader use the same rules for every symbol through
 signal(); other symbols have NO edge in the backtest (ten heavyweights, 4 years, 5,327 trades: +0.007% a trade before costs).
 
-Frozen on 5 Dec 2026 for a forward paper test; do not tune it on the results. Backtest (4 years, modelled option prices): about +112 Rs per lot a trade
-after a 0.5% spread, 31% of trades won, 95% range wide enough to include zero, picked from many versions. Not a proven edge.
+Exits changed on 5 Dec 2026 at the owner's choice (from the Backtest page): stop 30 beyond the sweep, 30..40 points, a 50-point target and a skip
+when the next level is under 10 points away. Backtest of these exits (Nifty, modelled option prices): last 3 months 9 trades, 6 won, +576 Rs a
+trade; the 4 years before 216 trades, 46% won, +15 Rs a trade (about break-even). Not a proven edge. The paper test counts from RULES_SINCE.
 
 Rules, on completed 5-minute candles:
   CPR from the previous session: P=(H+L+C)/3, BC=(H+L)/2, TC=2P-BC.
@@ -12,7 +13,10 @@ Rules, on completed 5-minute candles:
   A swing is the highest / lowest of 3 candles each side, known 3 candles later.
   CE: a bullish sweep, close above the top of the CPR and above the day's VWAP.  PE: the mirror.
   Signal candles 09:30-14:30, ONE trade a day (the first). Buy 1 lot of the at-the-money option.
-  Exit: the Nifty trades 5 points beyond the sweep candle's extreme (risk at least 15 points; setups needing more than 150 are skipped), else 15:15.
+  Stop: 30 points beyond the sweep candle's extreme, at least 30 points from the entry; setups needing more than 40 are skipped.
+  Room: skipped when the next level in the trade's direction (CPR, pivot, R1/R2 or S1/S2, previous high/low) is under 10 points away.
+  Exit: the Nifty reaches the stop, or 50 points in the trade's favour (target), else 15:15.
+  Other symbols: the points are scaled by price / 25,000.
 """
 from __future__ import annotations
 
@@ -33,10 +37,11 @@ router = APIRouter(prefix="/api/cpr")
 SOURCE, INDEX, UNDERLYING = "cpr", "^NSEI", "NIFTY"
 SETTINGS_KEY = "cpr_sweep_settings"
 FIRST_MIN, LAST_MIN, EXIT_MIN = 9 * 60 + 30, 14 * 60 + 30, 15 * 60 + 15      # signal candle start times; square-off
-BUFFER, MIN_RISK, MAX_RISK = 5.0, 15.0, 150.0
+BUFFER, MIN_RISK, MAX_RISK = 30.0, 30.0, 40.0                           # Nifty points (other symbols: scaled by price / 25,000)
+TARGET_PTS = 50.0                                                           # underlying points in the trade's favour
+ROOM_MIN = 10.0                                                             # skip when the next level is closer than this
+RULES_SINCE = dt.date(2026, 12, 6)                                          # trades before this day ran on the first rules (stop 5 / 15..150, no target)
 TARGET_TRADES = 50
-ROOM_MIN = 30.0      # SHADOW rule (not traded): a trade whose next resistance (CE) / support (PE) is closer than this would be skipped. Recorded on
-                     # every signal so the paper test can compare; backtest 4 years: +140 Rs a trade with it vs +74 without, gain nearly all in 2026.
 CANDLE_WAIT = 12                                                             # seconds between retries for a late candle
 hooks: dict = {"signal": None, "candles": None, "contracts": None, "lot": None, "ltp": None, "open": None, "close": None}     # set by main.py
 
@@ -114,6 +119,18 @@ def room(price: float, direction: int, levels: dict) -> Optional[float]:
     return price - max(ahead) if ahead else None
 
 
+def scale(und: str, price: float) -> float:
+    """Price units per Nifty point: 1 for the Nifty, price / 25,000 for anything else."""
+    return 1.0 if und == UNDERLYING else price / 25000
+
+
+def room_ok(price: float, direction: int, levels: Optional[dict], und: str = UNDERLYING) -> bool:
+    if not levels:
+        return True
+    pts = room(price, direction, levels)
+    return pts is None or pts >= ROOM_MIN * scale(und, price)
+
+
 def room_fields(price: float, direction: int, levels: Optional[dict]) -> dict:
     if not levels:
         return {}
@@ -123,26 +140,29 @@ def room_fields(price: float, direction: int, levels: Optional[dict]) -> dict:
 
 def limits(und: str, price: float) -> tuple:
     """(buffer, min risk, max risk) in price units. Nifty: the tested points. Anything else: the same as a share of a 25,000 Nifty."""
-    if und == UNDERLYING:
-        return BUFFER, MIN_RISK, MAX_RISK
-    return tuple(price * x / 25000 for x in (BUFFER, MIN_RISK, MAX_RISK))
+    k = scale(und, price)
+    return BUFFER * k, MIN_RISK * k, MAX_RISK * k
 
 
 def plan(signal: dict, price: float, und: str = UNDERLYING) -> Optional[dict]:
-    """Stop level and risk (in the underlying) if entered at `price`, or None when the setup needs too wide a stop."""
+    """Stop, risk and target (in the underlying) if entered at `price`, or None when the setup needs too wide a stop."""
     d = signal["dir"]
     buffer, least, most = limits(und, price)
     risk = max(least, d * (price - signal["extreme"]) + buffer)
     if risk > most:
         return None
-    return {"stop": price - d * risk, "risk": risk}
+    return {"stop": price - d * risk, "risk": risk, "target": price + d * TARGET_PTS * scale(und, price)}
 
 
-def exit_reason(direction: int, stop: float, trade_day: dt.date, now: dt.datetime, index_price: Optional[float], und: str = UNDERLYING) -> Optional[str]:
+def exit_reason(direction: int, stop: float, trade_day: dt.date, now: dt.datetime, index_price: Optional[float], und: str = UNDERLYING,
+                target: Optional[float] = None) -> Optional[str]:
     if now.date() > trade_day or now.hour * 60 + now.minute >= EXIT_MIN:
         return "Square-off 15:15"
+    name = "Nifty" if und == UNDERLYING else und
     if index_price is not None and direction * (index_price - stop) <= 0:
-        return f"SL: {'Nifty' if und == UNDERLYING else und} beyond the sweep"
+        return f"SL: {name} beyond the sweep"
+    if index_price is not None and target is not None and direction * (index_price - target) >= 0:
+        return f"Target: {name} reached {target:,.2f}"
     return None
 
 
@@ -159,6 +179,7 @@ async def ensure_schema(conn) -> None:
             exit_time TIMESTAMPTZ, exit_spot NUMERIC(12,2), exit_premium NUMERIC(12,2), pnl NUMERIC(12,2), PRIMARY KEY (day, und))""")
     await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_pts NUMERIC(8,2)")     # the shadow room check (ROOM_MIN), recorded, never traded on
     await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_ok BOOLEAN")
+    await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS target NUMERIC(12,2)")       # the underlying target (from 5 Dec 2026)
 
 
 async def settings(pool) -> dict:
@@ -203,11 +224,12 @@ async def record_auto(pool, und: str, result: dict, contract: str, position_id: 
     when = dt.datetime.fromtimestamp(result["candle_ts"] / 1000 + 300, dt.timezone.utc)
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO cpr_trades (day, und, dir, signal_time, spot, stop, risk, contract, position_id, qty, entry_premium, status, note) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'OPEN','') ON CONFLICT (day, und) DO UPDATE SET position_id = EXCLUDED.position_id, "
-            "contract = EXCLUDED.contract, qty = EXCLUDED.qty, entry_premium = EXCLUDED.entry_premium, stop = EXCLUDED.stop, status = 'OPEN', note = ''",
+            "INSERT INTO cpr_trades (day, und, dir, signal_time, spot, stop, risk, contract, position_id, qty, entry_premium, status, note, target) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'OPEN','',$12) ON CONFLICT (day, und) DO UPDATE SET position_id = EXCLUDED.position_id, "
+            "contract = EXCLUDED.contract, qty = EXCLUDED.qty, entry_premium = EXCLUDED.entry_premium, stop = EXCLUDED.stop, target = EXCLUDED.target, "
+            "status = 'OPEN', note = ''",
             when.astimezone(autotrader.IST).date(), und, 1 if result["call"] == "BUY CE" else -1, when, result["price"], result["stop"], result["risk"],
-            contract, position_id, qty, premium)
+            contract, position_id, qty, premium, result.get("target"))
 
 
 # ───────────── one answer per symbol: Dashboard, scanner, auto-trader ─────────────
@@ -229,14 +251,23 @@ def describe(sym: str, und: str, candles: list, now: dt.datetime) -> dict:
         if not p:
             continue
         side, at = ("CE" if s["dir"] > 0 else "PE"), _ist({"t": s["t"] + 300}).strftime("%H:%M")
-        levels = {"entry": s["close"], "sl": p["stop"]}
+        when = "Today" if day == today else day.strftime("%d %b")
+        if not room_ok(s["close"], s["dir"], r["levels"], und):            # too close to the next level: no trade today
+            pts = room(s["close"], s["dir"], r["levels"])
+            return {**out, "note": f"{when}: {side} at {at} skipped, next level only {pts:,.1f} away"}
+        levels = {"entry": s["close"], "sl": p["stop"], "tp": p["target"]}
         if s["t"] == last["t"] and day == today and now.timestamp() - (last["t"] + 300) < 300:
-            return {**out, "call": f"BUY {side}", "stop": p["stop"], "risk": p["risk"], "levels": levels,
-                    "note": f"New signal: stop {p['stop']:,.2f}, else exit 15:15"}
-        after = [c for c in candles if c["t"] > s["t"] and _ist(c).date() == day]
-        stopped = any(s["dir"] * ((c["l"] if s["dir"] > 0 else c["h"]) - p["stop"]) <= 0 for c in after)
-        state = "stopped out" if stopped else "closed at 15:15" if day < today or now.hour * 60 + now.minute >= EXIT_MIN else f"open, stop {p['stop']:,.2f}"
-        return {**out, "levels": levels, "note": f"{'Today' if day == today else day.strftime('%d %b')}: {side} at {at}, {state}"}
+            return {**out, "call": f"BUY {side}", "stop": p["stop"], "risk": p["risk"], "target": p["target"], "levels": levels,
+                    "note": f"New signal: stop {p['stop']:,.2f}, target {p['target']:,.2f}, else exit 15:15"}
+        state = None
+        for c in (c for c in candles if c["t"] > s["t"] and _ist(c).date() == day):    # the stop is checked first, as in the backtest
+            far, best = (c["l"], c["h"]) if s["dir"] > 0 else (c["h"], c["l"])
+            if s["dir"] * (far - p["stop"]) <= 0:
+                state = "stopped out"; break
+            if s["dir"] * (best - p["target"]) >= 0:
+                state = "target hit"; break
+        state = state or ("closed at 15:15" if day < today or now.hour * 60 + now.minute >= EXIT_MIN else f"open, stop {p['stop']:,.2f}, target {p['target']:,.2f}")
+        return {**out, "levels": levels, "note": f"{when}: {side} at {at}, {state}"}
     if day != today:
         out["note"] = f"No signal on {day.strftime('%d %b')}"
     return out
@@ -279,16 +310,20 @@ async def check(pool, now: Optional[dt.datetime] = None) -> Optional[str]:
         if not p:
             continue
         side = "CE" if sig["dir"] > 0 else "PE"
+        at = price if fresh else sig["close"]
+        if not room_ok(at, sig["dir"], r["levels"]):                          # next level too close: the day's trade is skipped
+            if await _claim(pool, today, sig, "SKIPPED", f"Next level only {room(at, sig['dir'], r['levels']):,.1f} points away (under {ROOM_MIN:.0f})", at, p):
+                await _set(pool, today, target=p["target"], **room_fields(at, sig["dir"], r["levels"]))
+            return "skipped"
         if not fresh:
             await _claim(pool, today, sig, "MISSED", "The app was not running when the day's first signal came", sig["close"], p)
-            if r["levels"]:
-                await _set(pool, today, **room_fields(sig["close"], sig["dir"], r["levels"]))
+            await _set(pool, today, target=p["target"], **room_fields(sig["close"], sig["dir"], r["levels"]))
             return "missed"
         if not await _claim(pool, today, sig, "SIGNAL", "", price, p):
             return None
-        if r["levels"]:
-            await _set(pool, today, **room_fields(price, sig["dir"], r["levels"]))
-        text = f"CPR sweep: BUY NIFTY {side} (paper) at Nifty {price:,.2f}, stop {p['stop']:,.2f} ({p['risk']:.0f} points), else exit 15:15."
+        await _set(pool, today, target=p["target"], **room_fields(price, sig["dir"], r["levels"]))
+        text = (f"CPR sweep: BUY NIFTY {side} (paper) at Nifty {price:,.2f}, stop {p['stop']:,.2f} ({p['risk']:.0f} points), "
+                f"target {p['target']:,.2f}, else exit 15:15.")
         await notify.notify(pool, "calls", text, key=f"cpr:{today.isoformat()}")
         if not (await settings(pool))["paper_trade"]:
             await _set(pool, today, note="Call only: paper trading is switched off")
@@ -317,7 +352,7 @@ async def _open(pool, today, direction, spot, p, now) -> None:
     if not premium or premium <= 0:
         raise RuntimeError(f"No live price for {contract['symbol']}")
     # The premium stop / target are set so far away that nothing closes on them: the exit follows the Nifty level (watch()).
-    pid = await hooks["open"](pool, contract["symbol"], lot, premium, 0.05, round(premium * 50, 2), f"Nifty stop {p['stop']:,.0f}")
+    pid = await hooks["open"](pool, contract["symbol"], lot, premium, 0.05, round(premium * 50, 2), f"Nifty stop {p['stop']:,.0f}, target {p['target']:,.0f}")
     await _set(pool, today, status="OPEN", contract=contract["symbol"], position_id=pid, qty=lot, entry_premium=premium)
 
 
@@ -331,7 +366,7 @@ async def watch(pool, position, premium: float, now: Optional[dt.datetime] = Non
     und = t["und"]
     if index_price is None:
         index_price = await hooks["ltp"](INDEX if und == UNDERLYING else und)
-    why = exit_reason(t["dir"], float(t["stop"]), t["day"], now, index_price, und)
+    why = exit_reason(t["dir"], float(t["stop"]), t["day"], now, index_price, und, float(t["target"]) if t.get("target") is not None else None)
     if not why:
         return
     pnl = await hooks["close"](pool, position["id"], premium, why)
@@ -375,7 +410,7 @@ class CprSettings(BaseModel):
 
 def _plain(r) -> dict:
     return {k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else float(v) if v is not None and k in
-                ("spot", "stop", "risk", "entry_premium", "exit_spot", "exit_premium", "pnl", "room_pts") else v) for k, v in dict(r).items()}
+                ("spot", "stop", "risk", "entry_premium", "exit_spot", "exit_premium", "pnl", "room_pts", "target") else v) for k, v in dict(r).items()}
 
 
 @router.get("")
@@ -393,14 +428,14 @@ async def status(request: Request):
             levels, vwap, last = r["levels"], r["vwap"], r["last"]
     except Exception as e:
         print(f"[WARN] CPR levels: {e}")
-    trades = [_plain(r) for r in rows]
-    closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
-    kept = [t for t in closed if t.get("room_ok") is not False]              # what the shadow room check would have kept
-    shadow = {"min_room": ROOM_MIN, "kept": len(kept), "kept_wins": sum(1 for t in kept if t["pnl"] > 0), "kept_pnl": round(sum(t["pnl"] for t in kept), 2),
-              "skipped": len(closed) - len(kept), "skipped_pnl": round(sum(t["pnl"] for t in closed if t.get("room_ok") is False), 2)}
+    trades = [{**_plain(r), "old_rules": r["day"] < RULES_SINCE} for r in rows]
+    closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None and not t["old_rules"]]     # the count restarts with the new rules
+    old = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None and t["old_rules"]]
     return {"settings": await settings(pool), "levels": levels, "vwap": vwap, "price": last and last["c"], "asof": last and _ist(last).isoformat(),
             "trades": trades[:30], "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0),
-                                            "pnl": round(sum(t["pnl"] for t in closed), 2), "target": TARGET_TRADES}, "shadow": shadow}
+                                            "pnl": round(sum(t["pnl"] for t in closed), 2), "target": TARGET_TRADES,
+                                            "old": len(old), "old_pnl": round(sum(t["pnl"] for t in old), 2)},
+            "rules": {"buffer": BUFFER, "min_risk": MIN_RISK, "max_risk": MAX_RISK, "target": TARGET_PTS, "room_min": ROOM_MIN, "since": RULES_SINCE.isoformat()}}
 
 
 @router.get("/signal")

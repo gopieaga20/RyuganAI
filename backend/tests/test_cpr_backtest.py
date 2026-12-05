@@ -8,6 +8,13 @@ import pytest
 
 import cpr_backtest as cb
 
+FIRST = dict(buffer=5.0, min_risk=15.0, max_risk=150.0, target_mode="none", room_min=0.0)     # the first rules: the made-up prices below are sized for them
+
+
+def S(**kw):
+    return cb.Settings(**{**FIRST, **kw})
+
+
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 
 
@@ -45,7 +52,7 @@ def candles(after):
 
 
 def test_a_sweep_day_trades_once_and_squares_off_at_1515():
-    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, spread_pct=0.5)
+    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, spread_pct=0.5, cfg=S())
     t = r["trades"]
     assert len(t) == 1 and t[0]["day"] == "2026-11-05" and t[0]["dir"] == 1
     assert t[0]["why"] == "15:15" and t[0]["points"] > 0
@@ -55,7 +62,7 @@ def test_a_sweep_day_trades_once_and_squares_off_at_1515():
 
 
 def test_the_stop_on_the_underlying_ends_the_trade():
-    r = cb.simulate(candles(lambda k: 100.6 - 0.5 * k), "NIFTY", lot=10)        # Nifty rules: risk 15 points, stop 85.6
+    r = cb.simulate(candles(lambda k: 100.6 - 0.5 * k), "NIFTY", lot=10, cfg=S())        # Nifty rules: risk 15 points, stop 85.6
     t = r["trades"][0]
     assert t["why"].startswith("SL") and t["exit"] <= t["stop"] + 1e-9 and t["points"] < 0
     assert t["pnl"] < 0
@@ -66,14 +73,14 @@ def test_too_wide_a_stop_is_skipped_like_the_live_test():
     for c in big:
         if c["t"] == bar(5, 9, 45, 0, 0, 0, 0)["t"]:
             c["l"] = 60.0                                                 # a sweep 40 points deep needs more than the 0.6% stop allowed for a stock
-    r2 = cb.simulate(big, "TEST", lot=10)                                 # a stock: the stop may be at most 0.6% of the price
+    r2 = cb.simulate(big, "TEST", lot=10, cfg=S())                                 # a stock: the stop may be at most 0.6% of the price
     assert r2["trades"] == [] and r2["days"][-1]["skipped"] >= 1
 
 
 def test_date_range_and_summary():
-    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, start=dt.date(2026, 11, 6))
+    r = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, start=dt.date(2026, 11, 6), cfg=S())
     assert r["trades"] == []
-    t = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10)["trades"]
+    t = cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, cfg=S())["trades"]
     s = cb.summarise(t)
     assert s["n"] == 1 and s["win"] in (0.0, 100.0) and s["squareoffs"] == 1
     assert cb.group(t, lambda x: x["day"][:7])[0]["key"] == "2026-11"
@@ -88,65 +95,67 @@ def test_option_model_and_symbols():
 
 def test_default_settings_are_the_live_rules():
     import cpr_sweep as cs
-    sig = {"dir": 1, "close": 25000.0, "extreme": 24950.0}
-    assert cb.plan(sig, "NIFTY", cb.Settings()) == cs.plan(sig, 25000.0, "NIFTY")
-    assert cb.plan({**sig, "extreme": 24800.0}, "NIFTY", cb.Settings()) is None            # wider than 150 points: skipped, as live
-    stock = {"dir": -1, "close": 2500.0, "extreme": 2504.0}
-    assert cb.plan(stock, "TCS", cb.Settings()) == cs.plan(stock, 2500.0, "TCS")
-    assert cb.plan({**sig, "extreme": 24800.0}, "NIFTY", cb.Settings(max_risk=300))["risk"] == 205.0
-
+    sig = {"dir": 1, "close": 25000.0, "extreme": 24995.0}
+    p = cb.plan(sig, "NIFTY", cb.Settings())
+    assert p == {k: v for k, v in cs.plan(sig, 25000.0, "NIFTY").items() if k != "target"}
+    assert cb.plan({**sig, "extreme": 24980.0}, "NIFTY", cb.Settings()) is None            # wider than 40 points: skipped, as live
+    stock = {"dir": -1, "close": 2500.0, "extreme": 2500.4}
+    assert cb.plan(stock, "TCS", cb.Settings()) == {k: v for k, v in cs.plan(stock, 2500.0, "TCS").items() if k != "target"}
+    d = cb.Settings()
+    assert (d.target_mode, d.target_pts, d.room_min) == ("points", cs.TARGET_PTS, cs.ROOM_MIN)
+    assert cb.plan({**sig, "extreme": 24800.0}, "NIFTY", cb.Settings(max_risk=300))["risk"] == 230.0
 
 def test_fixed_point_stop_and_point_target():
     up = candles(lambda k: 100.6 + 0.01 * k)
-    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="points", target_pts=0.3))["trades"][0]
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=S(target_mode="points", target_pts=0.3))["trades"][0]
     assert t["why"] == "Target" and abs(t["exit"] - t["target"]) < 1e-9 and abs(t["points"] - 0.3) < 1e-6
     down = candles(lambda k: 100.6 - 0.5 * k)
-    t = cb.simulate(down, "NIFTY", lot=10, cfg=cb.Settings(stop_mode="points", stop_pts=1.0))["trades"][0]
+    t = cb.simulate(down, "NIFTY", lot=10, cfg=S(stop_mode="points", stop_pts=1.0))["trades"][0]
     assert t["why"].startswith("SL") and abs(t["risk"] - 1.0) < 1e-9 and t["points"] <= -1.0 + 1e-9
 
 
 def test_risk_multiple_and_next_level_targets_and_room_filter():
     up = candles(lambda k: 100.6 + 0.01 * k)
-    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="rr", target_rr=0.01))["trades"][0]
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=S(target_mode="rr", target_rr=0.01))["trades"][0]
     assert t["why"] == "Target" and abs(t["target"] - (t["entry"] + 0.01 * t["risk"])) < 0.01
-    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="level"))["trades"][0]
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=S(target_mode="level"))["trades"][0]
     assert t["target"] == 101.0 and t["why"] == "Target"                  # the previous high / R1 is the next resistance
-    r = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(room_min=1.0))   # only 0.4 points to it: skipped
+    r = cb.simulate(up, "NIFTY", lot=10, cfg=S(room_min=1.0))   # only 0.4 points to it: skipped
     assert r["trades"] == [] and r["days"][-1]["skipped"] == 1
-    assert cb.summarise(cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="level"))["trades"])["targets"] == 1
+    assert cb.summarise(cb.simulate(up, "NIFTY", lot=10, cfg=S(target_mode="level"))["trades"])["targets"] == 1
 
 
 def test_percent_settings_scale_with_each_symbols_price():
     sig = {"dir": 1, "close": 2500.0, "extreme": 2499.0}
-    pct = cb.Settings(unit="pct", buffer=0.1, min_risk=0.4, max_risk=1.0)
+    pct = S(unit="pct", buffer=0.1, min_risk=0.4, max_risk=1.0)
     assert cb.plan(sig, "TCS", pct)["risk"] == 10.0                                  # least stop 0.4% of 2,500
     assert cb.plan({**sig, "extreme": 2470.0}, "TCS", pct) is None                   # 32.5 > 1% of 2,500: skipped
     assert cb.plan({"dir": 1, "close": 25000.0, "extreme": 24990.0}, "NIFTY", pct)["risk"] == 100.0   # Nifty in % too
-    assert cb.scale("NIFTY", 25000.0, cb.Settings()) == 1.0 and cb.scale("TCS", 2500.0, cb.Settings()) == 0.1
+    assert cb.scale("NIFTY", 25000.0, S()) == 1.0 and cb.scale("TCS", 2500.0, S()) == 0.1
     up = candles(lambda k: 100.6 + 0.01 * k)                                          # price about 100: 0.3% = 0.3 points
-    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(unit="pct", target_mode="points", target_pts=0.3))["trades"][0]
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=S(unit="pct", target_mode="points", target_pts=0.3))["trades"][0]
     assert t["why"] == "Target" and abs(t["points"] - t["entry"] * 0.003) < 0.01
 
 
 def test_trailing_stop_moves_only_forward_and_after_a_candle():
-    be = cb.Settings(trail_mode="breakeven", trail_trigger=10)
+    be = S(trail_mode="breakeven", trail_trigger=10)
     assert cb.trailed(90.0, 100.0, 1, 105.0, 1.0, be) == 90.0                 # not yet 10 in profit
     assert cb.trailed(90.0, 100.0, 1, 110.0, 1.0, be) == 100.0                # moved to the entry
-    tr = cb.Settings(trail_mode="trail", trail_trigger=10, trail_gap=4)
+    tr = S(trail_mode="trail", trail_trigger=10, trail_gap=4)
     assert cb.trailed(90.0, 100.0, 1, 112.0, 1.0, tr) == 108.0
     assert cb.trailed(108.0, 100.0, 1, 110.0, 1.0, tr) == 108.0               # never loosened
     assert cb.trailed(110.0, 100.0, -1, 85.0, 1.0, tr) == 89.0                # a PE trails above the low
-    assert cb.trailed(90.0, 100.0, 1, 200.0, 1.0, cb.Settings()) == 90.0      # off by default
+    assert cb.trailed(90.0, 100.0, 1, 200.0, 1.0, S()) == 90.0      # off by default
 
 
 def test_a_trade_that_runs_then_turns_exits_at_the_trailed_stop():
     path = lambda k: 100.6 + 0.05 * k if k <= 30 else 102.1 - 0.1 * (k - 30)     # up 1.5 points, then down
     c = candles(path)
-    base = cb.simulate(c, "NIFTY", lot=10)["trades"][0]
+    base = cb.simulate(c, "NIFTY", lot=10, cfg=S())["trades"][0]
     assert base["why"] == "15:15" and base["points"] < 0                         # the strategy gives it all back
-    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(trail_mode="trail", trail_trigger=1.0, trail_gap=0.5))["trades"][0]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S(trail_mode="trail", trail_trigger=1.0, trail_gap=0.5))["trades"][0]
     assert t["why"] == "Trail stop" and t["points"] > 0.5 and t["exit_stop"] > t["entry"]
-    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(trail_mode="breakeven", trail_trigger=1.0))["trades"][0]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S(trail_mode="breakeven", trail_trigger=1.0))["trades"][0]
     assert t["why"] == "Trail stop" and abs(t["points"]) < 0.06
     assert cb.summarise([t])["trails"] == 1
 
@@ -158,25 +167,25 @@ def test_rejection_entry_waits_for_a_wick_back_to_the_cpr():
     for x in c:
         if x["t"] == rej_t:
             x.update(o=100.45, h=100.55, l=100.02, c=100.5)
-    now = cb.simulate(c, "NIFTY", lot=10)["trades"][0]
-    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection"))["trades"][0]
+    now = cb.simulate(c, "NIFTY", lot=10, cfg=S())["trades"][0]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S(entry="rejection"))["trades"][0]
     assert t["signal_t"] == rej_t and t["breakout_t"] == now["signal_t"] and t["entry_t"] > rej_t
-    assert cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection", rej_wick=20))["trades"] == []     # wick not big enough
-    assert cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection", rej_wait=3))["trades"] == []      # came too late
-    assert cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, cfg=cb.Settings(entry="rejection"))["trades"] == []   # never came back
+    assert cb.simulate(c, "NIFTY", lot=10, cfg=S(entry="rejection", rej_wick=20))["trades"] == []     # wick not big enough
+    assert cb.simulate(c, "NIFTY", lot=10, cfg=S(entry="rejection", rej_wait=3))["trades"] == []      # came too late
+    assert cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, cfg=S(entry="rejection"))["trades"] == []   # never came back
 
 
 def test_higher_low_entry_waits_for_the_break_of_the_swing_high():
     # after the 09:45 sweep (low 98.5, close 100.6): up to 101.0, pull back to 100.3 (above the CPR, above the sweep), then close above 101.0
     path = {1: 100.8, 2: 101.0, 3: 100.7, 4: 100.4, 5: 100.6, 6: 101.2}
     c = candles(lambda k: path.get(k, 101.2 + 0.01 * k))
-    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="structure"))["trades"][0]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S(entry="structure"))["trades"][0]
     assert t["signal_t"] == bar(5, 10, 15, 0, 0, 0, 0)["t"]                       # the candle that closed above 101.0
     assert t["stop"] < 100.35 and t["breakout_t"] == bar(5, 9, 45, 0, 0, 0, 0)["t"]       # the stop sits below the higher low
     hl = 100.35                                                                    # the pullback low (100.4 close - 0.05 wick)
-    assert cb.structure(by_day(c), {"dir": 1, "t": bar(5, 9, 45, 0, 0, 0, 0)["t"], "extreme": 98.5}, {"top": 100.0, "bottom": 99.9}, cb.Settings())[1] == pytest.approx(hl)
+    assert cb.structure(by_day(c), {"dir": 1, "t": bar(5, 9, 45, 0, 0, 0, 0)["t"], "extreme": 98.5}, {"top": 100.0, "bottom": 99.9}, S())[1] == pytest.approx(hl)
     lower = {1: 100.8, 2: 101.0, 3: 100.2, 4: 99.0, 5: 99.5, 6: 101.2}            # pulled back through the CPR: cancelled
-    assert cb.simulate(candles(lambda k: lower.get(k, 101.2)), "NIFTY", lot=10, cfg=cb.Settings(entry="structure"))["trades"] == []
+    assert cb.simulate(candles(lambda k: lower.get(k, 101.2)), "NIFTY", lot=10, cfg=S(entry="structure"))["trades"] == []
 
 
 def by_day(c):

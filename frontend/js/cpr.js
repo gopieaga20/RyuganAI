@@ -16,18 +16,19 @@ function render(d) {
       (d.vwap ? ` · VWAP ${num(d.vwap)}` : '') + (d.price ? ` · Nifty ${num(d.price)}` : '') +
       (d.asof ? ` <span class="muted small">(session of ${DOM.esc(d.asof.slice(0, 10))})</span>` : '')
     : '<span class="muted">Levels need the broker data connection.</span>');
-  const s = d.stats;
-  DOM.setText('cpr-stats', `${s.closed} of ${s.target} paper trades done · ${s.wins} won · P&L ₹${num(s.pnl, 0)} (after ₹20 a leg only; real costs are higher)`);
+  const s = d.stats, R = d.rules;
+  if (R) DOM.setText('cpr-rules', `Stop ${R.buffer} points beyond the sweep (${R.min_risk} to ${R.max_risk} points, wider setups skipped), target ${R.target} points, ` +
+    `skipped when the next level is under ${R.room_min} points away; else exit at 15:15.`);
+  DOM.setText('cpr-stats', `${s.closed} of ${s.target} paper trades done since ${R ? R.since : 'the rule change'} · ${s.wins} won · P&L ₹${num(s.pnl, 0)} ` +
+    `(after ₹20 a leg only; real costs are higher)` + (s.old ? ` · earlier rules: ${s.old} trades, ₹${num(s.old_pnl, 0)}` : ''));
   DOM.setHtml('cpr-body', d.trades.map(t => `<tr>
       <td>${DOM.esc(t.day)}</td><td>${new Date(t.signal_time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
-      <td><span class="badge ${t.dir > 0 ? 'badge-buy' : 'badge-sell'}">${t.dir > 0 ? 'CE' : 'PE'}</span></td><td>${num(t.spot)}</td><td>${num(t.stop)}</td>
+      <td><span class="badge ${t.dir > 0 ? 'badge-buy' : 'badge-sell'}">${t.dir > 0 ? 'CE' : 'PE'}</span>${t.old_rules ? '<div class="sc-s" title="Recorded under the first rules: stop 5 beyond the sweep (15 to 150), no target">old rules</div>' : ''}</td>
+      <td>${num(t.spot)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td>
       <td>${DOM.esc(t.contract || '--')}</td><td title="${DOM.esc(t.note || '')}">${DOM.esc(t.status)}${t.note ? `<div class="sc-s">${DOM.esc(t.note)}</div>` : ''}</td>
       <td class="${t.pnl > 0 ? 'up' : t.pnl < 0 ? 'down' : ''}">${t.pnl == null ? '--' : '₹' + num(t.pnl, 0)}</td>
-      <td>${t.room_ok == null ? '--' : t.room_ok ? `${t.room_pts == null ? 'open' : num(t.room_pts, 0) + ' pts'}` : `<span class="down" title="The shadow room check would have skipped this trade">${num(t.room_pts, 0)} pts · skip</span>`}</td></tr>`).join('')
-    || '<tr><td colspan="9" class="empty-cell">No signals yet.</td></tr>');
-  const sh = d.shadow;
-  DOM.setText('cpr-shadow', sh ? `Shadow room check (not traded): next resistance / support at least ${sh.min_room} points away. ` +
-    `It would have kept ${sh.kept} of ${sh.kept + sh.skipped} closed trades (${sh.kept_wins} won, ₹${num(sh.kept_pnl, 0)}); the ${sh.skipped} it would skip made ₹${num(sh.skipped_pnl, 0)}.` : '');
+      <td>${t.room_pts == null ? (t.room_ok ? 'open' : '--') : num(t.room_pts, 0) + ' pts'}</td></tr>`).join('')
+    || '<tr><td colspan="10" class="empty-cell">No signals yet.</td></tr>');
 }
 
 export async function loadCpr() {

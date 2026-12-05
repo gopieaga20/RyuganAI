@@ -76,10 +76,10 @@ class Settings:
     min_risk: float = cs.MIN_RISK
     max_risk: float = cs.MAX_RISK
     stop_pts: float = 30.0
-    target_mode: str = "none"         # none | points | rr | level
-    target_pts: float = 40.0
+    target_mode: str = "points" if cs.TARGET_PTS else "none"     # none | points | rr | level (default: the live rule)
+    target_pts: float = cs.TARGET_PTS or 40.0
     target_rr: float = 2.0
-    room_min: float = 0.0
+    room_min: float = cs.ROOM_MIN
     trail_mode: str = "none"          # none | breakeven | trail
     trail_trigger: float = 40.0
     trail_gap: float = 30.0
@@ -325,10 +325,10 @@ class BacktestReq(BaseModel):
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level"] = "none"
-    target_pts: float = Field(default=40.0, gt=0, le=5000)
+    target_mode: Literal["none", "points", "rr", "level"] = "points" if cs.TARGET_PTS else "none"
+    target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
-    room_min: float = Field(default=0.0, ge=0, le=1000)
+    room_min: float = Field(default=cs.ROOM_MIN, ge=0, le=1000)
     trail_mode: Literal["none", "breakeven", "trail"] = "none"
     trail_trigger: float = Field(default=40.0, gt=0, le=5000)
     trail_gap: float = Field(default=30.0, gt=0, le=5000)

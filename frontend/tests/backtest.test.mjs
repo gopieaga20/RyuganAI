@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formProblem, sltpText, SLTP_DEFAULTS } from '../js/backtest-utils.js';
 
+const OLD = { ...SLTP_DEFAULTS, buffer: 5, min_risk: 15, max_risk: 150, target_mode: 'none', room_min: 0 };   // the first rules, for the wording tests
 const base = { symbols: ['NIFTY 50'], start: '2026-09-01', end: '2026-12-01', today: new Date('2026-12-05'), ...SLTP_DEFAULTS };
 
 test('stop and target settings are checked before a run', () => {
@@ -14,15 +15,15 @@ test('stop and target settings are checked before a run', () => {
 });
 
 test('the run header says which stop and target were used', () => {
-  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +5 pts (15–150 pts) · no target');
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, stop_mode: 'points', stop_pts: 25, target_mode: 'rr', target_rr: 2, room_min: 30 }),
+  assert.equal(sltpText(OLD), 'stop beyond the sweep +5 pts (15–150 pts) · no target');
+  assert.equal(sltpText({ ...OLD, stop_mode: 'points', stop_pts: 25, target_mode: 'rr', target_rr: 2, room_min: 30 }),
     'stop 25 pts · target 2R · skip if next level < 30 pts');
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, target_mode: 'level' }), 'stop beyond the sweep +5 pts (15–150 pts) · target next level');
+  assert.equal(sltpText({ ...OLD, target_mode: 'level' }), 'stop beyond the sweep +5 pts (15–150 pts) · target next level');
 });
 
 test('percent settings read as percent and convert from Nifty points at 25,000', async () => {
   const { convertDistance } = await import('../js/backtest-utils.js');
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, unit: 'pct', buffer: 0.02, min_risk: 0.06, max_risk: 0.6, target_mode: 'points', target_pts: 0.16, room_min: 0.12 }),
+  assert.equal(sltpText({ ...OLD, unit: 'pct', buffer: 0.02, min_risk: 0.06, max_risk: 0.6, target_mode: 'points', target_pts: 0.16, room_min: 0.12 }),
     'stop beyond the sweep +0.02% (0.06–0.6%) · target 0.16% · skip if next level < 0.12%');
   assert.equal(convertDistance(150, 'pct'), 0.6);
   assert.equal(convertDistance(2, 'pct'), 0.008);
@@ -30,19 +31,23 @@ test('percent settings read as percent and convert from Nifty points at 25,000',
 });
 
 test('trailing stop settings are described and checked', () => {
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, trail_mode: 'breakeven', trail_trigger: 40 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · stop to entry at +40 pts');
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, trail_mode: 'trail', trail_trigger: 40, trail_gap: 30 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · trail 30 pts behind from +40 pts');
+  assert.equal(sltpText({ ...OLD, trail_mode: 'breakeven', trail_trigger: 40 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · stop to entry at +40 pts');
+  assert.equal(sltpText({ ...OLD, trail_mode: 'trail', trail_trigger: 40, trail_gap: 30 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · trail 30 pts behind from +40 pts');
   assert.match(formProblem({ ...base, trail_mode: 'trail', trail_gap: 0 }), /trailing distance/);
   assert.match(formProblem({ ...base, trail_mode: 'breakeven', trail_trigger: 0 }), /must start/);
 });
 
 test('rejection entry is described and checked', () => {
-  assert.match(sltpText({ ...SLTP_DEFAULTS, entry: 'rejection', rej_wick: 2, rej_wait: 12 }), /enter on a CPR rejection \(wick ≥ 2× body, within 12 candles\)$/);
-  assert.equal(sltpText(SLTP_DEFAULTS).includes('rejection'), false);
+  assert.match(sltpText({ ...OLD, entry: 'rejection', rej_wick: 2, rej_wait: 12 }), /enter on a CPR rejection \(wick ≥ 2× body, within 12 candles\)$/);
+  assert.equal(sltpText(OLD).includes('rejection'), false);
   assert.match(formProblem({ ...base, entry: 'rejection', rej_wait: 0 }), /Wait 1 to 60/);
 });
 
 test('higher low / lower high entry is described', () => {
-  assert.match(sltpText({ ...SLTP_DEFAULTS, entry: 'structure', rej_wait: 24 }), /enter on a higher low \/ lower high \(within 24 candles\)$/);
+  assert.match(sltpText({ ...OLD, entry: 'structure', rej_wait: 24 }), /enter on a higher low \/ lower high \(within 24 candles\)$/);
   assert.match(formProblem({ ...base, entry: 'structure', rej_wait: 0 }), /Wait 1 to 60/);
+});
+
+test('the strategy defaults are the live rules (backend/cpr_sweep.py)', () => {
+  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +30 pts (30–40 pts) · target 50 pts · skip if next level < 10 pts');
 });

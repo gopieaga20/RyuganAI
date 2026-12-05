@@ -469,8 +469,9 @@ async def _order(store: Store, cfg: dict, deps: Deps, r: dict, now: dt.datetime,
     sp = symbol_params(cfg, und)
     rule = r.get("rule") == "cpr"
     if rule:            # exits follow the underlying (cpr_sweep.watch): the premium stop and target are placed where they cannot fire; same day only
-        sl, tp, product, extra = 0.05, round(ltp * 50, 2), "MIS", {"setup": f"{und} stop {r['stop']:,.2f}"}
-        terms = f"{und} stop {r['stop']:,.2f}, else exit 15:15"
+        tgt = f", target {r['target']:,.2f}" if r.get("target") is not None else ""
+        sl, tp, product, extra = 0.05, round(ltp * 50, 2), "MIS", {"setup": f"{und} stop {r['stop']:,.2f}{tgt}"}
+        terms = f"{und} stop {r['stop']:,.2f}{tgt}, else exit 15:15"
     else:
         sl, tp = round(ltp * (1 - sp["sl_pct"]), 2), round(ltp * (1 + sp["tp_pct"]), 2)
         product, extra, terms = ("MIS" if sp["product"] == "INTRADAY" else "NRML"), {}, f"SL {sl}, TP {tp}"

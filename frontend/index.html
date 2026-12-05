@@ -253,12 +253,12 @@
         <div class="card mb12" id="cpr-card">
           <div class="card-title">CPR sweep strategy <span class="pill">Nifty · paper only</span></div>
           <div class="sc-s" style="line-height:1.5;margin-bottom:8px">CE when a 5-minute candle sweeps a low (previous day or swing), closes back above it, above the CPR and VWAP. PE is the mirror. One trade a day, 9:35 to 14:35.
-            Exit when the Nifty goes 5 points beyond the sweep, else at 15:15. <b>On trial:</b> the backtest was slightly positive but could easily be luck, and only 31% of trades won. Do not change the rules while testing.</div>
+            <span id="cpr-rules">Stop 30 points beyond the sweep (30 to 40 points, wider setups skipped), target 50 points, skipped when the next level is under 10 points away; else exit at 15:15.</span>
+            <b>On trial:</b> these exits made +₹576 a trade in the last 3 months (9 trades) but about break-even (+₹15 a trade) over the 4 years before. Do not change the rules while testing.</div>
           <label class="as-check" style="margin-bottom:8px"><span>Place the paper trades automatically (virtual money)</span><input id="cpr-paper" type="checkbox"></label>
           <div id="cpr-levels" style="margin:8px 0"></div>
           <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
-          <div id="cpr-shadow" class="sc-s" style="margin:-4px 0 8px"></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Shadow rule, not traded: points to the next resistance (CE) / support (PE); under 30 it would be skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
         </div>
         <div class="card mb12" id="trend-card">
           <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
@@ -521,7 +521,7 @@
         <div class="card mb12">
           <div class="card-title">CPR sweep backtest <span class="pill">5-minute candles · the installed strategy</span></div>
           <div class="sc-s" style="line-height:1.5">The same rules as the live paper test (backend/cpr_sweep.py): CPR from the previous session, a liquidity sweep of the previous day's low / high or a swing,
-            a close beyond the CPR and the VWAP; the day's first signal whose stop fits, entered at the next candle's open; out when the underlying reaches the stop beyond the sweep, else at 15:15.
+            a close beyond the CPR and the VWAP; the day's first signal whose stop fits, entered at the next candle's open; out at the stop, the target or 15:15. The Strategy defaults below are the live rules.
             Results in underlying points and a <b>modelled</b> option P&amp;L for 1 lot (ATM, delta 0.5, time decay, ₹40 brokerage and the spread you set): no historical option prices exist.</div>
         </div>
         <div class="g2 mb12">
