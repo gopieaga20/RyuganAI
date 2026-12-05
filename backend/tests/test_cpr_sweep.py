@@ -220,14 +220,13 @@ def test_room_measures_the_next_level():
 
 
 def test_the_live_rules_since_5_dec_2026():
-    assert (cs.BUFFER, cs.MIN_RISK, cs.MAX_RISK, cs.TARGET_PTS, cs.ROOM_MIN) == (30.0, 30.0, 40.0, 50.0, 10.0)
+    assert (cs.BUFFER, cs.MIN_RISK, cs.MAX_RISK, cs.TARGET_PTS, cs.ROOM_MIN) == (30.0, 40.0, 40.0, 50.0, 10.0)
     sig = {"dir": 1, "extreme": 25995.0}
-    assert cs.plan(sig, 26000.0) == {"stop": 25965.0, "risk": 35.0, "target": 26050.0}        # 5 below the close + 30 buffer
-    assert cs.plan({"dir": 1, "extreme": 25999.0}, 26000.0)["risk"] == 31.0
-    assert cs.plan({"dir": 1, "extreme": 26010.0}, 26000.0)["risk"] == 30.0                  # never tighter than 30
-    assert cs.plan({"dir": 1, "extreme": 25985.0}, 26000.0) is None                          # needs 45 > 40: skipped
-    assert cs.plan({"dir": -1, "extreme": 26004.0}, 26000.0) == {"stop": 26034.0, "risk": 34.0, "target": 25950.0}
-    assert [round(x, 2) for x in cs.limits("SBIN", 1000)] == [1.2, 1.2, 1.6] and round(cs.plan({"dir": 1, "extreme": 999.9}, 1000.0, "SBIN")["target"], 2) == 1002.0
+    assert cs.plan(sig, 26000.0) == {"stop": 25960.0, "risk": 40.0, "target": 26050.0}        # 5 + 30 = 35, raised to the 40 minimum
+    assert cs.plan({"dir": 1, "extreme": 25990.0}, 26000.0)["risk"] == 40.0                  # exactly 10 + 30
+    assert cs.plan({"dir": 1, "extreme": 25989.0}, 26000.0) is None                          # needs 41 > 40: skipped
+    assert cs.plan({"dir": -1, "extreme": 26004.0}, 26000.0) == {"stop": 26040.0, "risk": 40.0, "target": 25950.0}
+    assert [round(x, 2) for x in cs.limits("SBIN", 1000)] == [1.2, 1.6, 1.6] and round(cs.plan({"dir": 1, "extreme": 999.9}, 1000.0, "SBIN")["target"], 2) == 1002.0
     assert cs.RULES_SINCE == dt.date(2026, 12, 6)
 
 
@@ -249,3 +248,12 @@ def test_room_check_skips_the_day_when_the_next_level_is_too_close(monkeypatch, 
     assert d["call"] == "WAIT" and "skipped" in d["note"]
     monkeypatch.setattr(cs, "ROOM_MIN", 8.0)
     assert cs.describe("NIFTY 50", "NIFTY", m, dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST))["call"] == "BUY CE"
+
+
+def test_nifty_only_other_symbols_get_no_call(first_rules):
+    m = market()
+    now = dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST)
+    assert cs.describe("NIFTY 50", "NIFTY", m, now)["call"] == "BUY CE"
+    for sym, und in (("RELIANCE", "RELIANCE"), ("BANK NIFTY", "BANKNIFTY")):
+        d = cs.describe(sym, und, m, now)                                    # the same candles that give the Nifty a call
+        assert d["call"] == "WAIT" and d["ok"] is True and "Nifty only" in d["note"] and d["price"] == m[-1]["c"]

@@ -1,10 +1,11 @@
 """CPR + liquidity sweep + VWAP: calls and PAPER option trades only (never a broker order).
 
-The Nifty has its own paper test (this module's loop and switch). The Dashboard, scanner and auto-trader use the same rules for every symbol through
-signal(); other symbols have NO edge in the backtest (ten heavyweights, 4 years, 5,327 trades: +0.007% a trade before costs).
+The Nifty has its own paper test (this module's loop and switch). NIFTY ONLY since 5 Dec 2026 (owner's choice): signal() / describe() answer WAIT
+for every other symbol, so the Dashboard, scanner and auto-trader give no stock calls. Other symbols showed NO edge in the backtests (the CPR sweep on
+ten heavyweights, and VWAP + support/resistance on 33 stocks and Bank Nifty: about -90 Rs a trade over 4 years).
 
 Exits changed on 5 Dec 2026 at the owner's choice (from the Backtest page): stop 30 beyond the sweep, 30..40 points, a 50-point target and a skip
-when the next level is under 10 points away. Backtest of these exits (Nifty, modelled option prices): last 3 months 9 trades, 6 won, +576 Rs a
+when the next level is under 10 points away (least stop raised from 30 to 40 the same day). Backtest of these exits (Nifty, modelled option prices): last 3 months 9 trades, 6 won, +576 Rs a
 trade; the 4 years before 216 trades, 46% won, +15 Rs a trade (about break-even). Not a proven edge. The paper test counts from RULES_SINCE.
 
 Rules, on completed 5-minute candles:
@@ -13,7 +14,7 @@ Rules, on completed 5-minute candles:
   A swing is the highest / lowest of 3 candles each side, known 3 candles later.
   CE: a bullish sweep, close above the top of the CPR and above the day's VWAP.  PE: the mirror.
   Signal candles 09:30-14:30, ONE trade a day (the first). Buy 1 lot of the at-the-money option.
-  Stop: 30 points beyond the sweep candle's extreme, at least 30 points from the entry; setups needing more than 40 are skipped.
+  Stop: 40 points from the entry (30 beyond the sweep candle's extreme, never closer than 40); setups needing more than 40 are skipped.
   Room: skipped when the next level in the trade's direction (CPR, pivot, R1/R2 or S1/S2, previous high/low) is under 10 points away.
   Exit: the Nifty reaches the stop, or 50 points in the trade's favour (target), else 15:15.
   Other symbols: the points are scaled by price / 25,000.
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/api/cpr")
 SOURCE, INDEX, UNDERLYING = "cpr", "^NSEI", "NIFTY"
 SETTINGS_KEY = "cpr_sweep_settings"
 FIRST_MIN, LAST_MIN, EXIT_MIN = 9 * 60 + 30, 14 * 60 + 30, 15 * 60 + 15      # signal candle start times; square-off
-BUFFER, MIN_RISK, MAX_RISK = 30.0, 30.0, 40.0                           # Nifty points (other symbols: scaled by price / 25,000)
+BUFFER, MIN_RISK, MAX_RISK = 30.0, 40.0, 40.0                           # Nifty points (other symbols: scaled by price / 25,000)
 TARGET_PTS = 50.0                                                           # underlying points in the trade's favour
 ROOM_MIN = 10.0                                                             # skip when the next level is closer than this
 RULES_SINCE = dt.date(2026, 12, 6)                                          # trades before this day ran on the first rules (stop 5 / 15..150, no target)
@@ -239,6 +240,8 @@ def describe(sym: str, und: str, candles: list, now: dt.datetime) -> dict:
     base = {"sym": sym, "ok": False, "rule": "cpr", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None, "note": "No candle data"}
     if not candles:
         return base
+    if und != UNDERLYING:                                              # Nifty only: no stock / other index calls
+        return {**base, "ok": True, "price": candles[-1]["c"], "candle_ts": candles[-1]["t"] * 1000, "note": "The CPR sweep runs on the Nifty only"}
     today = now.date()
     day = today if _ist(candles[-1]).date() == today else _ist(candles[-1]).date()
     r = evaluate(candles, day, weighted=und != UNDERLYING)

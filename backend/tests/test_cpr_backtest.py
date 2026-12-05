@@ -99,6 +99,7 @@ def test_default_settings_are_the_live_rules():
     p = cb.plan(sig, "NIFTY", cb.Settings())
     assert p == {k: v for k, v in cs.plan(sig, 25000.0, "NIFTY").items() if k != "target"}
     assert cb.plan({**sig, "extreme": 24980.0}, "NIFTY", cb.Settings()) is None            # wider than 40 points: skipped, as live
+    assert cb.plan(sig, "NIFTY", cb.Settings())["risk"] == 40.0                             # least stop 40
     stock = {"dir": -1, "close": 2500.0, "extreme": 2500.4}
     assert cb.plan(stock, "TCS", cb.Settings()) == {k: v for k, v in cs.plan(stock, 2500.0, "TCS").items() if k != "target"}
     d = cb.Settings()

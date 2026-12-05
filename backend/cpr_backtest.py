@@ -311,7 +311,10 @@ async def history(symbol: str, days: int = 10):
     if not candles:
         raise HTTPException(status_code=503, detail=f"No 5-minute candles for {symbol}")
     lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
-    return {"symbol": symbol, **simulate(candles, und, lot)}
+    r = simulate(candles, und, lot)
+    if und != cs.UNDERLYING:                                               # the strategy trades the Nifty only: levels yes, trades no
+        r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
+    return {"symbol": symbol, **r}
 
 
 class BacktestReq(BaseModel):

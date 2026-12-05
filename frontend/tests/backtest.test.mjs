@@ -49,5 +49,5 @@ test('higher low / lower high entry is described', () => {
 });
 
 test('the strategy defaults are the live rules (backend/cpr_sweep.py)', () => {
-  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +30 pts (30–40 pts) · target 50 pts · skip if next level < 10 pts');
+  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +30 pts (40–40 pts) · target 50 pts · skip if next level < 10 pts');
 });
