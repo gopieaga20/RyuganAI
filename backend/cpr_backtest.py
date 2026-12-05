@@ -12,6 +12,9 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low); room_min > 0 skips a trade whose next level is closer.
   unit "pts": Nifty points, other symbols scale them by price / 25,000, as the live rules do. unit "pct": every distance (buffer, least / widest
   stop, fixed stop, fixed target, room) is a percentage of the symbol's own price, Nifty included.
+  trail "breakeven": once the trade is trail_trigger in profit, the stop moves to the entry; "trail": from then on the stop follows the best
+  price at trail_gap behind it (never loosened). The stop moves only after a candle CLOSES (it uses that candle's high / low), so a candle never
+  both sets and hits its own new stop; an exit there is "Trail stop".
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
@@ -69,6 +72,17 @@ class Settings:
     target_pts: float = 40.0
     target_rr: float = 2.0
     room_min: float = 0.0
+    trail_mode: str = "none"          # none | breakeven | trail
+    trail_trigger: float = 40.0
+    trail_gap: float = 30.0
+
+
+def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
+    """The stop after a candle whose most favourable price was `best` (the stop never moves back)."""
+    if cfg.trail_mode == "none" or d * (best - entry) < cfg.trail_trigger * k:
+        return stop
+    new = entry if cfg.trail_mode == "breakeven" else best - d * cfg.trail_gap * k
+    return new if d * (new - stop) > 0 else stop
 
 
 def scale(und: str, price: float, cfg: Settings) -> float:
@@ -141,26 +155,29 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
                 exit_px, exit_c, why = None, None, None
+                cur = stop                                                        # the live stop, moved by the trailing rule
                 for c in nxt:
                     if _minute(c) >= cs.EXIT_MIN:
                         exit_px, exit_c, why = c["o"], c, "15:15"
                         break
                     far = c["l"] if d > 0 else c["h"]
-                    if d * (far - stop) <= 0:
-                        gapped = d * (c["o"] - stop) <= 0
-                        exit_px, exit_c, why = (c["o"] if gapped else stop), c, "SL"
+                    if d * (far - cur) <= 0:
+                        gapped = d * (c["o"] - cur) <= 0
+                        exit_px, exit_c, why = (c["o"] if gapped else cur), c, ("SL" if cur == stop else "Trail stop")
                         break
                     best = c["h"] if d > 0 else c["l"]
                     if tgt is not None and d * (best - tgt) >= 0:                   # the stop is checked first: a candle touching both counts as a loss
                         exit_px, exit_c, why = (c["o"] if d * (c["o"] - tgt) >= 0 else tgt), c, "Target"
                         break
+                    cur = trailed(cur, entry, d, best, k, cfg)
                 if exit_px is None:
                     exit_c = nxt[-1]
                     exit_px, why = exit_c["c"], "end of data"
             points = d * (exit_px - entry)
             held = (exit_c["t"] - entry_c["t"]) / 86400
             trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "entry_t": entry_c["t"], "entry": round(entry, 2), "stop": round(stop, 2),
-                     "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why, "points": round(points, 2),
+                     "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why,
+                     "exit_stop": round(cur, 2) if why != "SL (gap)" else round(stop, 2), "points": round(points, 2),
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
             row["trade"] = trade
             trades.append(trade)
@@ -183,7 +200,8 @@ def summarise(trades: list) -> dict:
     return {"n": n, "pnl": round(sum(pnl), 2), "avg": round(sum(pnl) / n, 2) if n else 0, "win": round(len(wins) / n * 100, 1) if n else 0,
             "pf": round(gw / gl, 2) if gl else None, "points": round(sum(pts), 2), "avg_points": round(sum(pts) / n, 2) if n else 0,
             "avg_pct": round(sum(t["pct"] for t in trades) / n, 3) if n else 0, "max_dd": round(dd, 2),
-            "stops": sum(1 for t in trades if t["why"].startswith("SL")), "squareoffs": sum(1 for t in trades if t["why"] == "15:15"), "targets": sum(1 for t in trades if t["why"] == "Target")}
+            "stops": sum(1 for t in trades if t["why"].startswith("SL")), "squareoffs": sum(1 for t in trades if t["why"] == "15:15"), "targets": sum(1 for t in trades if t["why"] == "Target"),
+            "trails": sum(1 for t in trades if t["why"] == "Trail stop")}
 
 
 def group(trades: list, key: Callable) -> list:
@@ -227,6 +245,9 @@ class BacktestReq(BaseModel):
     target_pts: float = Field(default=40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
     room_min: float = Field(default=0.0, ge=0, le=1000)
+    trail_mode: Literal["none", "breakeven", "trail"] = "none"
+    trail_trigger: float = Field(default=40.0, gt=0, le=5000)
+    trail_gap: float = Field(default=30.0, gt=0, le=5000)
 
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})

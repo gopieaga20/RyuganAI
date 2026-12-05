@@ -124,3 +124,26 @@ def test_percent_settings_scale_with_each_symbols_price():
     up = candles(lambda k: 100.6 + 0.01 * k)                                          # price about 100: 0.3% = 0.3 points
     t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(unit="pct", target_mode="points", target_pts=0.3))["trades"][0]
     assert t["why"] == "Target" and abs(t["points"] - t["entry"] * 0.003) < 0.01
+
+
+def test_trailing_stop_moves_only_forward_and_after_a_candle():
+    be = cb.Settings(trail_mode="breakeven", trail_trigger=10)
+    assert cb.trailed(90.0, 100.0, 1, 105.0, 1.0, be) == 90.0                 # not yet 10 in profit
+    assert cb.trailed(90.0, 100.0, 1, 110.0, 1.0, be) == 100.0                # moved to the entry
+    tr = cb.Settings(trail_mode="trail", trail_trigger=10, trail_gap=4)
+    assert cb.trailed(90.0, 100.0, 1, 112.0, 1.0, tr) == 108.0
+    assert cb.trailed(108.0, 100.0, 1, 110.0, 1.0, tr) == 108.0               # never loosened
+    assert cb.trailed(110.0, 100.0, -1, 85.0, 1.0, tr) == 89.0                # a PE trails above the low
+    assert cb.trailed(90.0, 100.0, 1, 200.0, 1.0, cb.Settings()) == 90.0      # off by default
+
+
+def test_a_trade_that_runs_then_turns_exits_at_the_trailed_stop():
+    path = lambda k: 100.6 + 0.05 * k if k <= 30 else 102.1 - 0.1 * (k - 30)     # up 1.5 points, then down
+    c = candles(path)
+    base = cb.simulate(c, "NIFTY", lot=10)["trades"][0]
+    assert base["why"] == "15:15" and base["points"] < 0                         # the strategy gives it all back
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(trail_mode="trail", trail_trigger=1.0, trail_gap=0.5))["trades"][0]
+    assert t["why"] == "Trail stop" and t["points"] > 0.5 and t["exit_stop"] > t["entry"]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(trail_mode="breakeven", trail_trigger=1.0))["trades"][0]
+    assert t["why"] == "Trail stop" and abs(t["points"]) < 0.06
+    assert cb.summarise([t])["trails"] == 1

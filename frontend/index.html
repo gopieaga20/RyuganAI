@@ -564,7 +564,13 @@
             <div class="fg cbt-t-rr" style="display:none"><label>Target (R)</label><input type="number" id="cbt-target-rr" value="2" min="0.1" max="20" step="0.1" style="width:90px"></div>
             <div class="fg"><label>Skip if next level closer than (<span class="cbt-u">pts</span>, 0 = off)</label><input type="number" id="cbt-room" value="0" min="0" max="1000" step="any" style="width:90px"></div>
           </div>
-          <div class="sc-s" style="margin-top:6px"><b>% of price</b> works the same on any symbol: 0.1% is about 25 points on Nifty at 25,000 and ₹2.5 on a ₹2,500 stock. <b>Nifty points</b> are scaled by price ÷ 25,000 for other symbols, as the live rules do. Switching converts the numbers (at Nifty 25,000). When one candle touches both the stop and the target, the backtest counts the stop.</div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+            <div class="fg"><label>Trailing stop</label><select id="cbt-trail-mode"><option value="none">Off (strategy)</option>
+              <option value="breakeven">Move stop to entry</option><option value="trail">Trail behind the best price</option></select></div>
+            <div class="fg cbt-trail" style="display:none"><label>Start when in profit by (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-trail-trigger" value="40" min="0" max="5000" step="any" style="width:90px"></div>
+            <div class="fg cbt-trail-gap" style="display:none"><label>Stay behind the best price by (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-trail-gap" value="30" min="0" max="5000" step="any" style="width:90px"></div>
+          </div>
+          <div class="sc-s" style="margin-top:6px"><b>% of price</b> works the same on any symbol: 0.1% is about 25 points on Nifty at 25,000 and ₹2.5 on a ₹2,500 stock. <b>Nifty points</b> are scaled by price ÷ 25,000 for other symbols, as the live rules do. Switching converts the numbers (at Nifty 25,000). When one candle touches both the stop and the target, the backtest counts the stop. The trailing stop moves only after a candle closes, using that candle's high / low.</div>
         </div>
         <div id="cbt-out" style="display:none">
           <div class="card mb12">
@@ -582,7 +588,7 @@
           <div class="card mb12">
             <div class="card-title">Trades <span class="sc-s" id="cbt-page" style="font-weight:400"></span>
               <button type="button" class="btn btn-ghost btn-sm" id="cbt-prev">◀</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-next">▶</button></div>
-            <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Price</th><th>Stop</th><th>Target</th><th>Exit</th><th>Price</th><th>Why</th><th>Points</th><th>P&amp;L / lot</th></tr></thead>
+            <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Symbol</th><th>Side</th><th>Entry</th><th>Price</th><th>Stop</th><th>Target</th><th title="Where the stop was when the trade ended (after trailing)">Last stop</th><th>Exit</th><th>Price</th><th>Why</th><th>Points</th><th>P&amp;L / lot</th></tr></thead>
               <tbody id="cbt-trades"></tbody></table></div>
           </div>
         </div>

@@ -28,3 +28,10 @@ test('percent settings read as percent and convert from Nifty points at 25,000',
   assert.equal(convertDistance(2, 'pct'), 0.008);
   assert.equal(convertDistance(0.12, 'pts'), 30);
 });
+
+test('trailing stop settings are described and checked', () => {
+  assert.equal(sltpText({ ...SLTP_DEFAULTS, trail_mode: 'breakeven', trail_trigger: 40 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · stop to entry at +40 pts');
+  assert.equal(sltpText({ ...SLTP_DEFAULTS, trail_mode: 'trail', trail_trigger: 40, trail_gap: 30 }), 'stop beyond the sweep +5 pts (15–150 pts) · no target · trail 30 pts behind from +40 pts');
+  assert.match(formProblem({ ...base, trail_mode: 'trail', trail_gap: 0 }), /trailing distance/);
+  assert.match(formProblem({ ...base, trail_mode: 'breakeven', trail_trigger: 0 }), /must start/);
+});
