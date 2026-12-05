@@ -192,3 +192,25 @@ def test_higher_low_entry_waits_for_the_break_of_the_swing_high():
 def by_day(c):
     import cpr_sweep as cs
     return cs.sessions(c)[dt.date(2026, 11, 5)]
+
+
+def test_more_trades_a_day_only_after_the_last_one_closed():
+    # two sweeps: 09:45 (as usual) and 11:45 after a quick target; with max_trades=2 both trade, never overlapping
+    c = candles(lambda k: 100.6 + 0.01 * k)
+    t2 = bar(5, 11, 45, 0, 0, 0, 0)["t"]
+    for x in c:
+        if x["t"] == t2:
+            x.update(l=98.4, c=x["c"] + 0.3)                               # sweeps the 99 low again and closes back up
+    one = cb.simulate(c, "NIFTY", lot=10, cfg=S(target_mode="points", target_pts=0.2))["trades"]
+    two = cb.simulate(c, "NIFTY", lot=10, cfg=S(target_mode="points", target_pts=0.2, max_trades=2))["trades"]
+    assert len(one) == 1 and len(two) == 2
+    assert two[1]["signal_t"] >= two[0]["exit_t"] and two[0] == one[0]
+    held = cb.simulate(c, "NIFTY", lot=10, cfg=S(max_trades=2))["trades"]        # no target: the first trade runs to 15:15, so no second one
+    assert len(held) == 1
+
+
+def test_lots_scale_the_option_pnl():
+    c = candles(lambda k: 100.6 + 0.01 * k)
+    a = cb.simulate(c, "NIFTY", lot=65, cfg=S())["trades"][0]["pnl"]
+    b = cb.simulate(c, "NIFTY", lot=130, cfg=S())["trades"][0]["pnl"]
+    assert abs((b + 40) - 2 * (a + 40)) < 0.02                                    # Rs 40 brokerage a trade, the rest doubles (rounding aside)

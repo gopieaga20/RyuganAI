@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
@@ -13,7 +13,8 @@ export function sltpText(p) {
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
   const entry = p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
-  return `${stop} · ${tgt}${trail}${entry}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
+  return `${stop} · ${tgt}${trail}${entry}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
@@ -26,6 +27,9 @@ export function convertDistance(v, to) {
 /** Pure checks on the form (exported for tests). */
 export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (!symbols.length) return 'Pick at least one symbol.';
+  if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
+  if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
+  if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
   if (p.stop_mode === 'points' && !(p.stop_pts > 0)) return 'The stop must be more than 0 points.';

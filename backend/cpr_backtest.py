@@ -23,6 +23,8 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   (a lower low), then a candle CLOSES above that swing high. The pullback's low is the HL; it must be above the sweep's low and not below the
   CPR bottom (it may sit in the CPR). A close below the CPR bottom cancels; an HL that fails the checks restarts the count. The trade is
   planned from the breaking candle with the HL as the stop's extreme (stop beyond the HL + buffer). PE: the mirror (LH under the CPR top).
+  max_trades > 1 (backtest only; the strategy takes one): after a trade closes, the next signal from the exit candle on may give another trade,
+  up to max_trades a day; a signal skipped by the room check then skips only itself. Lots / lot size are request options (qty = lots x lot).
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
@@ -86,6 +88,7 @@ class Settings:
     entry: str = "signal"             # signal (the strategy: next candle) | rejection (wait for a rejection of the CPR) | structure (HL / LH)
     rej_wait: int = 12
     rej_wick: float = 1.0
+    max_trades: int = 1               # trades a day (the strategy: 1)
 
 
 def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
@@ -204,8 +207,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         window = [c for d in days[max(0, k - 3): k + 1] for c in by[d]]       # three earlier sessions: the previous day's levels and recent swings
         r = cs.evaluate(window, day, weighted=und != cs.UNDERLYING)
         today = by[day]
-        row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "skipped": 0}
+        row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
+        free_from = 0                                                         # no new trade before the last one has closed
         for sig in r["signals"]:
+            if sig["t"] < free_from:
+                continue
             if cfg.entry == "rejection":
                 rc = rejection(today, sig, r["levels"], und != cs.UNDERLYING, cfg) if r["levels"] else None
                 if rc is None:
@@ -218,6 +224,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     row["skipped"] += 1
                     continue
                 sig = {**sig, "t": got[0]["t"], "close": got[0]["c"], "extreme": got[1], "breakout_t": sig["t"]}
+            if sig["t"] < free_from:
+                continue
             p = plan(sig, und, cfg)
             if not p:
                 row["skipped"] += 1
@@ -233,7 +241,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 room = cs.room(entry, d, r["levels"])
                 if room is not None and room < cfg.room_min * k:                     # too close to the next level: no trade today
                     row["skipped"] += 1
-                    break
+                    if cfg.max_trades <= 1:
+                        break
+                    continue
             tgt = target(entry, d, stop, und, r["levels"], cfg)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
@@ -263,9 +273,12 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                      "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why,
                      "exit_stop": round(cur, 2) if why != "SL (gap)" else round(stop, 2), "points": round(points, 2),
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
-            row["trade"] = trade
+            row["trade"] = row["trade"] or trade
+            row["trades"].append(trade)
             trades.append(trade)
-            break
+            free_from = exit_c["t"]
+            if len(row["trades"]) >= cfg.max_trades:
+                break
         out_days.append(row)
     return {"days": out_days, "trades": trades}
 
@@ -338,6 +351,9 @@ class BacktestReq(BaseModel):
     entry: Literal["signal", "rejection", "structure"] = "signal"
     rej_wait: int = Field(default=12, ge=1, le=60)
     rej_wick: float = Field(default=1.0, ge=0, le=10)
+    max_trades: int = Field(default=1, ge=1, le=10)
+    lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
+    lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
 
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})
@@ -351,7 +367,7 @@ async def _run(req: BacktestReq) -> None:
     try:
         today = autotrader.now_ist().date()
         days = min(1500, (today - req.start).days + 7)
-        per, all_trades, missing = {}, [], []
+        per, all_trades, missing, lots_used = {}, [], [], {}
         for k, sym in enumerate(req.symbols):
             job["progress"] = f"Loading 5-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
             und = autotrader.underlying_of(sym) or sym.strip().upper()
@@ -359,18 +375,21 @@ async def _run(req: BacktestReq) -> None:
             if not candles:
                 missing.append(sym)
                 continue
-            lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
-            r = await asyncio.to_thread(simulate, candles, und, lot, req.spread_pct, req.start, req.end, req.settings())
+            lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
+            qty = lot * req.lots
+            r = await asyncio.to_thread(simulate, candles, und, qty, req.spread_pct, req.start, req.end, req.settings())
             for t in r["trades"]:
-                t["sym"], t["lot"] = sym, lot
+                t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
             per[sym] = summarise(r["trades"])
+            lots_used[sym] = {"lot": lot}
             all_trades += r["trades"]
             await asyncio.sleep(1.0)
         all_trades.sort(key=lambda t: t["entry_t"])
         job["result"] = {"summary": summarise(all_trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
                          "by_exit": group(all_trades, lambda t: t["why"]), "trades": all_trades, "missing": missing,
-                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, **vars(req.settings())}}
+                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty,
+                                    "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, **vars(req.settings())}}
         job["progress"] = "done"
     except HTTPException as e:
         job["error"] = e.detail

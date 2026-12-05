@@ -9,7 +9,7 @@ export { formProblem };
 const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
-  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait' };
+  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades' };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -71,7 +71,8 @@ function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.styl
 
 async function run() {
   const symbols = [...document.querySelectorAll('#cbt-syms input:checked')].map(i => i.value);
-  const body = { symbols, start: $('cbt-from').value, end: $('cbt-to').value, spread_pct: +$('cbt-spread').value || 0, ...sltp() };
+  const body = { symbols, start: $('cbt-from').value, end: $('cbt-to').value, spread_pct: +$('cbt-spread').value || 0, ...sltp(),
+    lots: +$('cbt-lots').value, lot_qty: +$('cbt-lot-qty').value };
   const err = formProblem(body);
   if (err) { say(err, true); return; }
   try {
@@ -94,7 +95,7 @@ async function poll() {
 }
 
 function table(rows, head) {
-  return `<table class="dtbl"><thead><tr><th>${head}</th><th>Trades</th><th>Win</th><th>Avg points</th><th>Avg %</th><th>Option P&amp;L / lot</th><th>Avg / trade</th></tr></thead><tbody>${rows.map(x =>
+  return `<table class="dtbl"><thead><tr><th>${head}</th><th>Trades</th><th>Win</th><th>Avg points</th><th>Avg %</th><th>Option P&amp;L</th><th>Avg / trade</th></tr></thead><tbody>${rows.map(x =>
     `<tr><td>${DOM.esc(x.key)}</td><td>${x.n}</td><td>${num(x.win, 0)}%</td><td class="${cls(x.avg_points)}">${num(x.avg_points)}</td><td class="${cls(x.avg_pct)}">${num(x.avg_pct, 3)}%</td>
       <td class="${cls(x.pnl)}">${rupees(x.pnl)}</td><td class="${cls(x.avg)}">${rupees(x.avg)}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -102,12 +103,15 @@ function table(rows, head) {
 function render() {
   const r = last, s = r.summary, p = r.params;
   $('cbt-out').style.display = '';
-  DOM.setText('cbt-what', `${p.symbols.join(', ')} · ${p.start} to ${p.end} · spread ${p.spread_pct}% · ${p.stop_mode ? sltpText(p) : ''}`);
+  const lots = p.lots || 1, sizes = Object.entries(p.lot_sizes || {}).map(([s, l]) => `${s} ${l}`).join(', ');
+  const lotText = `${lots} lot${lots > 1 ? 's' : ''} a trade${sizes ? ` (lot size ${sizes}${p.lot_qty ? ', set by hand' : ''})` : ''}`;
+  DOM.setText('cbt-what', `${p.symbols.join(', ')} · ${p.start} to ${p.end} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
     card('Trades', s.n, '', `${s.stops} stopped · ${s.trails ? s.trails + ' trailed out · ' : ''}${s.targets || 0} at target · ${s.squareoffs} at 15:15`), card('Win rate', num(s.win, 1) + '%'),
     card('Avg move', num(s.avg_points) + ' pts', cls(s.avg_points), num(s.avg_pct, 3) + '% of price'),
-    card('Option P&L (1 lot each)', rupees(s.pnl), cls(s.pnl), 'modelled premium'), card('Avg per trade', rupees(s.avg), cls(s.avg)),
+    card(`Option P&L (${p.lots || 1} lot${(p.lots || 1) > 1 ? 's' : ''} each)`, rupees(s.pnl), cls(s.pnl), 'modelled premium'), card('Avg per trade', rupees(s.avg), cls(s.avg)),
     card('Profit factor', s.pf == null ? '∞' : num(s.pf)), card('Max drawdown', rupees(s.max_dd), 'down'),
   ].join('');
   DOM.setText('cbt-verdict', s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after the modelled costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.');
@@ -145,8 +149,8 @@ function trades() {
 
 function csv() {
   if (!last) return;
-  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'target', 'last_stop', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl_per_lot', 'lot']];
-  for (const t of last.trades) rows.push([t.day, t.sym, t.dir > 0 ? 'CE' : 'PE', new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, t.target ?? '', t.exit_stop ?? '', new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot]);
+  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'target', 'last_stop', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl', 'lot', 'lots', 'qty']];
+  for (const t of last.trades) rows.push([t.day, t.sym, t.dir > 0 ? 'CE' : 'PE', new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, t.target ?? '', t.exit_stop ?? '', new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot, t.lots ?? 1, t.qty ?? t.lot]);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }));
   a.download = `cpr_backtest_${last.params.start}_${last.params.end}.csv`; a.click(); URL.revokeObjectURL(a.href);
@@ -163,7 +167,7 @@ export function initBacktest() {
   $('cbt-csv').onclick = csv;
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;
-  unitNow = 'pts'; $('cbt-unit').value = 'pct'; changeUnit();          // % by default: the boxes start as the live rules in % of price
+  $('cbt-unit').value = 'pct'; unitNow = 'pct'; resetSltp();          // % by default: the boxes start as the live rules (SLTP_DEFAULTS) in % of price
   showSltp();
   $('cbt-prev').onclick = () => { page--; trades(); };
   $('cbt-next').onclick = () => { page++; trades(); };

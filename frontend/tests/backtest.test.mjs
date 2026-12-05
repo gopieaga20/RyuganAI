@@ -51,3 +51,13 @@ test('higher low / lower high entry is described', () => {
 test('the strategy defaults are the live rules (backend/cpr_sweep.py)', () => {
   assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +30 pts (40–40 pts) · target 50 pts · skip if next level < 10 pts');
 });
+
+test('lots and trades a day are checked and described', () => {
+  assert.equal(formProblem({ ...base, lots: 2, lot_qty: 0, max_trades: 3 }), null);
+  assert.match(formProblem({ ...base, lots: 0 }), /Lots a trade/);
+  assert.match(formProblem({ ...base, lots: 1.5 }), /Lots a trade/);
+  assert.match(formProblem({ ...base, lot_qty: -1 }), /Lot size/);
+  assert.match(formProblem({ ...base, max_trades: 11 }), /Max trades/);
+  assert.match(sltpText({ ...OLD, max_trades: 3 }), /up to 3 trades a day$/);
+  assert.equal(sltpText(OLD).includes('trades a day'), false);
+});
