@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any' };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
@@ -14,7 +14,8 @@ export function sltpText(p) {
   const entry = p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
   const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
-  return `${stop} · ${tgt}${trail}${entry}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  const colour = p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
+  return `${stop} · ${tgt}${trail}${entry}${colour}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */

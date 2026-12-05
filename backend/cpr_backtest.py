@@ -111,6 +111,7 @@ class Settings:
     rej_wait: int = 12
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
+    candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
 
 
 def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
@@ -234,6 +235,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         for sig in r["signals"]:
             if sig["t"] < free_from:
                 continue
+            if cfg.candle == "match":
+                sc = next((c for c in today if c["t"] == sig["t"]), None)
+                if sc is None or sig["dir"] * (sc["c"] - sc["o"]) <= 0:              # a PE needs a red candle, a CE a green one
+                    row["skipped"] += 1
+                    continue
             if cfg.entry == "rejection":
                 rc = rejection(today, sig, r["levels"], und != cs.UNDERLYING, cfg) if r["levels"] else None
                 if rc is None:
@@ -374,6 +380,7 @@ class BacktestReq(BaseModel):
     rej_wait: int = Field(default=12, ge=1, le=60)
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
+    candle: Literal["any", "match"] = "any"
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)

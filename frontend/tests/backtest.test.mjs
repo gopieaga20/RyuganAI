@@ -80,3 +80,9 @@ test('the trade chart draws the signal, entry, stop, target, last stop and exit'
   const rej = tradeDrawing([{ ...tr, signal_t: 1300, entry_t: 1600, breakout_t: 1000 }], candles);
   assert.deepEqual(rej.markers.map(m => m.text), ['Breakout', 'CE signal', 'Entry 100', 'Target +50 pts']);
 });
+
+test('the signal candle colour option is described', () => {
+  assert.equal(SLTP_DEFAULTS.candle, 'any');
+  assert.doesNotMatch(sltpText(SLTP_DEFAULTS), /candle red/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, candle: 'match' }), /signal candle red for PE \/ green for CE/);
+});

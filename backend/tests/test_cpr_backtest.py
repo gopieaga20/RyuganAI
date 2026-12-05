@@ -251,3 +251,15 @@ def test_day_chart_gives_the_previous_and_the_trade_day():
     first = session(6)[0]
     assert out["vwap"][0]["v"] == round((first["h"] + first["l"] + first["c"]) / 3, 2)
     assert cb.day_chart({"bars": bars, "levels": {}, "weighted": False, "tf": 5}, "2001-01-01") is None
+
+
+def test_the_candle_colour_option_needs_a_green_candle_for_a_ce():
+    green = candles(lambda k: 100.6 + 0.01 * k)                             # the 09:45 sweep candle opens 100.2, closes 100.6: green
+    assert len(cb.simulate(green, "NIFTY", lot=10, cfg=S(candle="match"))["trades"]) == 1
+    red = candles(lambda k: 100.6 + 0.01 * k)
+    for c in red:
+        if c["t"] == bar(5, 9, 45, 0, 0, 0, 0)["t"]:
+            c["o"] = 100.65                                                   # the same sweep, but a red candle
+    assert len(cb.simulate(red, "NIFTY", lot=10, cfg=S())["trades"]) == 1    # the strategy takes it
+    r = cb.simulate(red, "NIFTY", lot=10, cfg=S(candle="match"))
+    assert r["trades"] == [] and r["days"][-1]["skipped"] >= 1
