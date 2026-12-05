@@ -15,6 +15,14 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   trail "breakeven": once the trade is trail_trigger in profit, the stop moves to the entry; "trail": from then on the stop follows the best
   price at trail_gap behind it (never loosened). The stop moves only after a candle CLOSES (it uses that candle's high / low), so a candle never
   both sets and hits its own new stop; an exit there is "Trail stop".
+  entry "rejection": after the sweep signal, wait (up to rej_wait candles) for a candle that comes back to the CPR (low within 0.05% of the
+  top for a CE, or below it), closes back above the top AND the VWAP, with a lower wick at least rej_wick x its body and 40% of its range
+  (mirror for a PE at the CPR bottom). A close back inside the CPR first cancels it. The trade is then planned from that candle's close
+  (the stop still beyond the sweep's extreme) and entered at the next open; no rejection = no trade from that signal.
+  entry "structure": after the sweep, wait (up to rej_wait candles) for a higher low (CE) / lower high (PE): price makes a high, pulls back
+  (a lower low), then a candle CLOSES above that swing high. The pullback's low is the HL; it must be above the sweep's low and not below the
+  CPR bottom (it may sit in the CPR). A close below the CPR bottom cancels; an HL that fails the checks restarts the count. The trade is
+  planned from the breaking candle with the HL as the stop's extreme (stop beyond the HL + buffer). PE: the mirror (LH under the CPR top).
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
@@ -75,6 +83,9 @@ class Settings:
     trail_mode: str = "none"          # none | breakeven | trail
     trail_trigger: float = 40.0
     trail_gap: float = 30.0
+    entry: str = "signal"             # signal (the strategy: next candle) | rejection (wait for a rejection of the CPR) | structure (HL / LH)
+    rej_wait: int = 12
+    rej_wick: float = 1.0
 
 
 def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
@@ -117,6 +128,67 @@ def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], 
     return None
 
 
+REJ_TOL = 0.0005
+
+
+def rejection(today: list, sig: dict, levels: dict, weighted: bool, cfg: Settings) -> Optional[dict]:
+    """The first candle after the signal that rejects the CPR in the signal's direction (see the module notes), or None."""
+    d = sig["dir"]
+    lvl = levels["top"] if d > 0 else levels["bottom"]
+    total = weight = 0.0
+    waited = 0
+    for c in today:
+        w = (c.get("v") or 1) if weighted else 1
+        total += (c["h"] + c["l"] + c["c"]) / 3 * w
+        weight += w
+        if c["t"] <= sig["t"]:
+            continue
+        waited += 1
+        if waited > cfg.rej_wait or _minute(c) > cs.LAST_MIN:
+            return None
+        vwap = total / weight
+        if d * (c["c"] - lvl) <= 0:                                           # back inside the CPR: the breakout failed
+            return None
+        rng, body = c["h"] - c["l"], abs(c["c"] - c["o"])
+        wick = (min(c["o"], c["c"]) - c["l"]) if d > 0 else (c["h"] - max(c["o"], c["c"]))
+        touched = (c["l"] <= lvl * (1 + REJ_TOL)) if d > 0 else (c["h"] >= lvl * (1 - REJ_TOL))
+        if touched and d * (c["c"] - vwap) > 0 and rng > 0 and wick >= cfg.rej_wick * body and wick >= 0.4 * rng:
+            return c
+    return None
+
+
+def structure(today: list, sig: dict, levels: dict, cfg: Settings) -> Optional[tuple]:
+    """(breaking candle, HL / LH price) for a higher low (CE) / lower high (PE) after the signal, or None. Prices are mirrored for a PE so one
+    piece of logic serves both: for a PE 'high' means the low, 'above' means below."""
+    d = sig["dir"]
+    hi_of = (lambda c: c["h"]) if d > 0 else (lambda c: -c["l"])
+    lo_of = (lambda c: c["l"]) if d > 0 else (lambda c: -c["h"])
+    hold = d * (levels["bottom"] if d > 0 else levels["top"])                # the HL may not go through the far side of the CPR
+    sweep = d * sig["extreme"]
+    after = [c for c in today if c["t"] > sig["t"]]
+    sc = next(c for c in today if c["t"] == sig["t"])
+    swing, pull, prev = hi_of(sc), None, sc
+    for n, c in enumerate(after, 1):
+        if n > cfg.rej_wait or _minute(c) > cs.LAST_MIN:
+            return None
+        cl = d * c["c"]
+        if cl < hold:                                                         # closed through the CPR: the move failed
+            return None
+        if pull is None:
+            if lo_of(c) < lo_of(prev):
+                pull = lo_of(c)                                               # the pullback starts
+            else:
+                swing = max(swing, hi_of(c))
+        else:
+            pull = min(pull, lo_of(c))
+            if cl > swing:                                                    # broke the swing high: the pullback low is a higher low
+                if pull > sweep and pull >= hold:
+                    return c, d * pull
+                swing, pull = max(swing, hi_of(c)), None                     # not a valid HL: start again from here
+        prev = c
+    return None
+
+
 def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, start: Optional[dt.date] = None, end: Optional[dt.date] = None,
              cfg: Optional[Settings] = None) -> dict:
     """candles: 5-minute candles {t (s), o, h, l, c, v}, oldest first, covering the period plus a few sessions before it.
@@ -134,6 +206,18 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "skipped": 0}
         for sig in r["signals"]:
+            if cfg.entry == "rejection":
+                rc = rejection(today, sig, r["levels"], und != cs.UNDERLYING, cfg) if r["levels"] else None
+                if rc is None:
+                    row["skipped"] += 1
+                    continue
+                sig = {**sig, "t": rc["t"], "close": rc["c"], "breakout_t": sig["t"]}
+            elif cfg.entry == "structure":
+                got = structure(today, sig, r["levels"], cfg) if r["levels"] else None
+                if got is None:
+                    row["skipped"] += 1
+                    continue
+                sig = {**sig, "t": got[0]["t"], "close": got[0]["c"], "extreme": got[1], "breakout_t": sig["t"]}
             p = plan(sig, und, cfg)
             if not p:
                 row["skipped"] += 1
@@ -175,7 +259,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     exit_px, why = exit_c["c"], "end of data"
             points = d * (exit_px - entry)
             held = (exit_c["t"] - entry_c["t"]) / 86400
-            trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "entry_t": entry_c["t"], "entry": round(entry, 2), "stop": round(stop, 2),
+            trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "breakout_t": sig.get("breakout_t"), "entry_t": entry_c["t"], "entry": round(entry, 2), "stop": round(stop, 2),
                      "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why,
                      "exit_stop": round(cur, 2) if why != "SL (gap)" else round(stop, 2), "points": round(points, 2),
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
@@ -248,6 +332,9 @@ class BacktestReq(BaseModel):
     trail_mode: Literal["none", "breakeven", "trail"] = "none"
     trail_trigger: float = Field(default=40.0, gt=0, le=5000)
     trail_gap: float = Field(default=30.0, gt=0, le=5000)
+    entry: Literal["signal", "rejection", "structure"] = "signal"
+    rej_wait: int = Field(default=12, ge=1, le=60)
+    rej_wick: float = Field(default=1.0, ge=0, le=10)
 
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})

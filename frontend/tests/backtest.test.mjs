@@ -35,3 +35,14 @@ test('trailing stop settings are described and checked', () => {
   assert.match(formProblem({ ...base, trail_mode: 'trail', trail_gap: 0 }), /trailing distance/);
   assert.match(formProblem({ ...base, trail_mode: 'breakeven', trail_trigger: 0 }), /must start/);
 });
+
+test('rejection entry is described and checked', () => {
+  assert.match(sltpText({ ...SLTP_DEFAULTS, entry: 'rejection', rej_wick: 2, rej_wait: 12 }), /enter on a CPR rejection \(wick ≥ 2× body, within 12 candles\)$/);
+  assert.equal(sltpText(SLTP_DEFAULTS).includes('rejection'), false);
+  assert.match(formProblem({ ...base, entry: 'rejection', rej_wait: 0 }), /Wait 1 to 60/);
+});
+
+test('higher low / lower high entry is described', () => {
+  assert.match(sltpText({ ...SLTP_DEFAULTS, entry: 'structure', rej_wait: 24 }), /enter on a higher low \/ lower high \(within 24 candles\)$/);
+  assert.match(formProblem({ ...base, entry: 'structure', rej_wait: 0 }), /Wait 1 to 60/);
+});

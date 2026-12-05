@@ -2,7 +2,7 @@
 /* Pure helpers for the Backtest page (no DOM, so node tests can import them). */
 const iso = d => d.toISOString().slice(0, 10);
 
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 5, min_risk: 15, max_risk: 150, stop_pts: 30, target_mode: 'none', target_pts: 40, target_rr: 2, room_min: 0, trail_mode: 'none', trail_trigger: 40, trail_gap: 30 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 5, min_risk: 15, max_risk: 150, stop_pts: 30, target_mode: 'none', target_pts: 40, target_rr: 2, room_min: 0, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
@@ -10,7 +10,9 @@ export function sltpText(p) {
   const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level' }[p.target_mode] || 'no target';
   const trail = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}`
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
-  return `${stop} · ${tgt}${trail}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  const entry = p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
+    : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
+  return `${stop} · ${tgt}${trail}${entry}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
@@ -30,6 +32,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.target_mode === 'rr' && !(p.target_rr > 0)) return 'The target multiple must be more than 0.';
   if (p.trail_mode && p.trail_mode !== 'none' && !(p.trail_trigger > 0)) return 'The trailing stop must start at more than 0.';
   if (p.trail_mode === 'trail' && !(p.trail_gap > 0)) return 'The trailing distance must be more than 0.';
+  if ((p.entry === 'rejection' || p.entry === 'structure') && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles for the rejection.';
   if (!start || !end || start > end) return 'Pick a start date on or before the end date.';
   if ((Date.parse(iso(today)) - Date.parse(start)) / 86400000 > 1490) return 'Angel keeps about 4 years of 5-minute candles: pick a later start date.';
   return null;

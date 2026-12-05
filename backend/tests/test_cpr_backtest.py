@@ -4,6 +4,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 import cpr_backtest as cb
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -147,3 +149,36 @@ def test_a_trade_that_runs_then_turns_exits_at_the_trailed_stop():
     t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(trail_mode="breakeven", trail_trigger=1.0))["trades"][0]
     assert t["why"] == "Trail stop" and abs(t["points"]) < 0.06
     assert cb.summarise([t])["trails"] == 1
+
+
+def test_rejection_entry_waits_for_a_wick_back_to_the_cpr():
+    # after the 09:45 sweep (close 100.6, CPR top 100.0) price drifts up, then at k=5 a candle dips to 100.02 and closes 100.5 with a long lower wick
+    c = candles(lambda k: 100.6 + 0.01 * k)
+    rej_t = bar(5, 10, 10, 0, 0, 0, 0)["t"]
+    for x in c:
+        if x["t"] == rej_t:
+            x.update(o=100.45, h=100.55, l=100.02, c=100.5)
+    now = cb.simulate(c, "NIFTY", lot=10)["trades"][0]
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection"))["trades"][0]
+    assert t["signal_t"] == rej_t and t["breakout_t"] == now["signal_t"] and t["entry_t"] > rej_t
+    assert cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection", rej_wick=20))["trades"] == []     # wick not big enough
+    assert cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="rejection", rej_wait=3))["trades"] == []      # came too late
+    assert cb.simulate(candles(lambda k: 100.6 + 0.01 * k), "NIFTY", lot=10, cfg=cb.Settings(entry="rejection"))["trades"] == []   # never came back
+
+
+def test_higher_low_entry_waits_for_the_break_of_the_swing_high():
+    # after the 09:45 sweep (low 98.5, close 100.6): up to 101.0, pull back to 100.3 (above the CPR, above the sweep), then close above 101.0
+    path = {1: 100.8, 2: 101.0, 3: 100.7, 4: 100.4, 5: 100.6, 6: 101.2}
+    c = candles(lambda k: path.get(k, 101.2 + 0.01 * k))
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=cb.Settings(entry="structure"))["trades"][0]
+    assert t["signal_t"] == bar(5, 10, 15, 0, 0, 0, 0)["t"]                       # the candle that closed above 101.0
+    assert t["stop"] < 100.35 and t["breakout_t"] == bar(5, 9, 45, 0, 0, 0, 0)["t"]       # the stop sits below the higher low
+    hl = 100.35                                                                    # the pullback low (100.4 close - 0.05 wick)
+    assert cb.structure(by_day(c), {"dir": 1, "t": bar(5, 9, 45, 0, 0, 0, 0)["t"], "extreme": 98.5}, {"top": 100.0, "bottom": 99.9}, cb.Settings())[1] == pytest.approx(hl)
+    lower = {1: 100.8, 2: 101.0, 3: 100.2, 4: 99.0, 5: 99.5, 6: 101.2}            # pulled back through the CPR: cancelled
+    assert cb.simulate(candles(lambda k: lower.get(k, 101.2)), "NIFTY", lot=10, cfg=cb.Settings(entry="structure"))["trades"] == []
+
+
+def by_day(c):
+    import cpr_sweep as cs
+    return cs.sessions(c)[dt.date(2026, 11, 5)]
