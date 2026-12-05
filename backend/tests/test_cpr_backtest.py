@@ -82,3 +82,33 @@ def test_option_model_and_symbols():
     assert cb.option_pnl(0, 25000, 0, True, 65, 0) == -40.0
     assert cb.option_pnl(100, 25000, 0, True, 65, 0) == 65 * 50 - 40
     assert cb.price_symbol("NIFTY 50") == "^NSEI" and cb.price_symbol("tcs") == "TCS.NS" and cb.price_symbol("^NSEBANK") == "^NSEBANK"
+
+
+def test_default_settings_are_the_live_rules():
+    import cpr_sweep as cs
+    sig = {"dir": 1, "close": 25000.0, "extreme": 24950.0}
+    assert cb.plan(sig, "NIFTY", cb.Settings()) == cs.plan(sig, 25000.0, "NIFTY")
+    assert cb.plan({**sig, "extreme": 24800.0}, "NIFTY", cb.Settings()) is None            # wider than 150 points: skipped, as live
+    stock = {"dir": -1, "close": 2500.0, "extreme": 2504.0}
+    assert cb.plan(stock, "TCS", cb.Settings()) == cs.plan(stock, 2500.0, "TCS")
+    assert cb.plan({**sig, "extreme": 24800.0}, "NIFTY", cb.Settings(max_risk=300))["risk"] == 205.0
+
+
+def test_fixed_point_stop_and_point_target():
+    up = candles(lambda k: 100.6 + 0.01 * k)
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="points", target_pts=0.3))["trades"][0]
+    assert t["why"] == "Target" and abs(t["exit"] - t["target"]) < 1e-9 and abs(t["points"] - 0.3) < 1e-6
+    down = candles(lambda k: 100.6 - 0.5 * k)
+    t = cb.simulate(down, "NIFTY", lot=10, cfg=cb.Settings(stop_mode="points", stop_pts=1.0))["trades"][0]
+    assert t["why"].startswith("SL") and abs(t["risk"] - 1.0) < 1e-9 and t["points"] <= -1.0 + 1e-9
+
+
+def test_risk_multiple_and_next_level_targets_and_room_filter():
+    up = candles(lambda k: 100.6 + 0.01 * k)
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="rr", target_rr=0.01))["trades"][0]
+    assert t["why"] == "Target" and abs(t["target"] - (t["entry"] + 0.01 * t["risk"])) < 0.01
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="level"))["trades"][0]
+    assert t["target"] == 101.0 and t["why"] == "Target"                  # the previous high / R1 is the next resistance
+    r = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(room_min=1.0))   # only 0.4 points to it: skipped
+    assert r["trades"] == [] and r["days"][-1]["skipped"] == 1
+    assert cb.summarise(cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="level"))["trades"])["targets"] == 1

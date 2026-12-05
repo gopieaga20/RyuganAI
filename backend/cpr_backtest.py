@@ -6,6 +6,12 @@ cpr_sweep.evaluate() and every stop from cpr_sweep.plan(), so this simulates exa
   exit when the underlying trades at / beyond the stop (at the stop, or at the open if it gaps through), else at the first candle from 15:15;
   one trade a day per symbol.
 
+The stop and target can be changed for the backtest only (Settings; the defaults are the live rules, so a default run IS the paper test):
+  stop "sweep" (the strategy: the sweep's extreme + a buffer, at least min_risk, skip the signal when wider than max_risk) or "points" (fixed
+  points from the entry); target "none" (the strategy: hold to the stop or 15:15), "points", "rr" (a multiple of the risk) or "level" (the next
+  resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low); room_min > 0 skips a trade whose next level is closer.
+  Points are Nifty points; other symbols scale them by price / 25,000, as the live rules do.
+
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
 """
@@ -15,7 +21,8 @@ import asyncio
 import datetime as dt
 import math
 import time
-from typing import Callable, Optional
+from dataclasses import dataclass
+from typing import Callable, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -49,12 +56,52 @@ def option_pnl(points: float, entry: float, held_days: float, is_index: bool, lo
     return lot * (exit_p - p0) - 40.0 - lot * p0 * spread_pct / 100
 
 
-def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, start: Optional[dt.date] = None, end: Optional[dt.date] = None) -> dict:
+@dataclass
+class Settings:
+    stop_mode: str = "sweep"          # sweep | points
+    buffer: float = cs.BUFFER
+    min_risk: float = cs.MIN_RISK
+    max_risk: float = cs.MAX_RISK
+    stop_pts: float = 30.0
+    target_mode: str = "none"         # none | points | rr | level
+    target_pts: float = 40.0
+    target_rr: float = 2.0
+    room_min: float = 0.0
+
+
+def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
+    """The stop for a signal (from its close, as the live test does), or None when the sweep stop is wider than max_risk."""
+    price, d = sig["close"], sig["dir"]
+    k = 1.0 if und == cs.UNDERLYING else price / 25000
+    if cfg.stop_mode == "points":
+        risk = cfg.stop_pts * k
+    else:
+        risk = max(cfg.min_risk * k, d * (price - sig["extreme"]) + cfg.buffer * k)
+        if risk > cfg.max_risk * k:
+            return None
+    return {"stop": price - d * risk, "risk": risk}
+
+
+def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings) -> Optional[float]:
+    k = 1.0 if und == cs.UNDERLYING else entry / 25000
+    if cfg.target_mode == "points":
+        return entry + d * cfg.target_pts * k
+    if cfg.target_mode == "rr":
+        return entry + d * cfg.target_rr * abs(entry - stop)
+    if cfg.target_mode == "level" and levels:
+        room = cs.room(entry, d, levels)
+        return entry + d * room if room else None
+    return None
+
+
+def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, start: Optional[dt.date] = None, end: Optional[dt.date] = None,
+             cfg: Optional[Settings] = None) -> dict:
     """candles: 5-minute candles {t (s), o, h, l, c, v}, oldest first, covering the period plus a few sessions before it.
     Returns {days: [{day, levels, vwap_close, trade | None, skipped}], trades: [...]}."""
     by = cs.sessions(candles)
     days = sorted(by)
     is_index = und in ("NIFTY", "BANKNIFTY", "SENSEX")
+    cfg = cfg or Settings()
     out_days, trades = [], []
     for k, day in enumerate(days):
         if k < 2 or (start and day < start) or (end and day > end):
@@ -64,7 +111,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "skipped": 0}
         for sig in r["signals"]:
-            p = cs.plan(sig, sig["close"], und)
+            p = plan(sig, und, cfg)
             if not p:
                 row["skipped"] += 1
                 continue
@@ -73,7 +120,14 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 break
             d, entry_c = sig["dir"], nxt[0]
             entry = entry_c["o"]
-            stop = p["stop"]
+            stop = p["stop"] if cfg.stop_mode == "sweep" else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
+            k = 1.0 if und == cs.UNDERLYING else entry / 25000
+            if cfg.room_min > 0 and r["levels"]:
+                room = cs.room(entry, d, r["levels"])
+                if room is not None and room < cfg.room_min * k:                     # too close to the next level: no trade today
+                    row["skipped"] += 1
+                    break
+            tgt = target(entry, d, stop, und, r["levels"], cfg)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
@@ -87,13 +141,17 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                         gapped = d * (c["o"] - stop) <= 0
                         exit_px, exit_c, why = (c["o"] if gapped else stop), c, "SL"
                         break
+                    best = c["h"] if d > 0 else c["l"]
+                    if tgt is not None and d * (best - tgt) >= 0:                   # the stop is checked first: a candle touching both counts as a loss
+                        exit_px, exit_c, why = (c["o"] if d * (c["o"] - tgt) >= 0 else tgt), c, "Target"
+                        break
                 if exit_px is None:
                     exit_c = nxt[-1]
                     exit_px, why = exit_c["c"], "end of data"
             points = d * (exit_px - entry)
             held = (exit_c["t"] - entry_c["t"]) / 86400
             trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "entry_t": entry_c["t"], "entry": round(entry, 2), "stop": round(stop, 2),
-                     "risk": round(p["risk"], 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why, "points": round(points, 2),
+                     "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why, "points": round(points, 2),
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
             row["trade"] = trade
             trades.append(trade)
@@ -116,7 +174,7 @@ def summarise(trades: list) -> dict:
     return {"n": n, "pnl": round(sum(pnl), 2), "avg": round(sum(pnl) / n, 2) if n else 0, "win": round(len(wins) / n * 100, 1) if n else 0,
             "pf": round(gw / gl, 2) if gl else None, "points": round(sum(pts), 2), "avg_points": round(sum(pts) / n, 2) if n else 0,
             "avg_pct": round(sum(t["pct"] for t in trades) / n, 3) if n else 0, "max_dd": round(dd, 2),
-            "stops": sum(1 for t in trades if t["why"].startswith("SL")), "squareoffs": sum(1 for t in trades if t["why"] == "15:15")}
+            "stops": sum(1 for t in trades if t["why"].startswith("SL")), "squareoffs": sum(1 for t in trades if t["why"] == "15:15"), "targets": sum(1 for t in trades if t["why"] == "Target")}
 
 
 def group(trades: list, key: Callable) -> list:
@@ -150,6 +208,18 @@ class BacktestReq(BaseModel):
     start: dt.date
     end: dt.date
     spread_pct: float = Field(default=0.5, ge=0, le=10)
+    stop_mode: Literal["sweep", "points"] = "sweep"
+    buffer: float = Field(default=cs.BUFFER, ge=0, le=200)
+    min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
+    max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
+    stop_pts: float = Field(default=30.0, gt=0, le=2000)
+    target_mode: Literal["none", "points", "rr", "level"] = "none"
+    target_pts: float = Field(default=40.0, gt=0, le=5000)
+    target_rr: float = Field(default=2.0, gt=0, le=20)
+    room_min: float = Field(default=0.0, ge=0, le=1000)
+
+    def settings(self) -> Settings:
+        return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})
 
 
 job: dict = {"running": False, "progress": "", "result": None, "error": None, "started": None}
@@ -169,7 +239,7 @@ async def _run(req: BacktestReq) -> None:
                 missing.append(sym)
                 continue
             lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
-            r = await asyncio.to_thread(simulate, candles, und, lot, req.spread_pct, req.start, req.end)
+            r = await asyncio.to_thread(simulate, candles, und, lot, req.spread_pct, req.start, req.end, req.settings())
             for t in r["trades"]:
                 t["sym"], t["lot"] = sym, lot
             per[sym] = summarise(r["trades"])
@@ -179,7 +249,7 @@ async def _run(req: BacktestReq) -> None:
         job["result"] = {"summary": summarise(all_trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
                          "by_exit": group(all_trades, lambda t: t["why"]), "trades": all_trades, "missing": missing,
-                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct}}
+                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, **vars(req.settings())}}
         job["progress"] = "done"
     except HTTPException as e:
         job["error"] = e.detail
@@ -193,6 +263,8 @@ async def _run(req: BacktestReq) -> None:
 async def backtest(req: BacktestReq):
     if job["running"]:
         raise HTTPException(status_code=409, detail="A backtest is already running.")
+    if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
+        raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
     if req.start > req.end:
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
     asyncio.create_task(_run(req))

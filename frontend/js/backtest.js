@@ -3,6 +3,11 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem } from './backtest-utils.js';
+
+export { formProblem };
+const SLTP_IDS = { stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+  target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', room_min: 'cbt-room' };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -14,14 +19,6 @@ const rupees = v => (v < 0 ? '-₹' : '₹') + Math.abs(Math.round(v)).toLocaleS
 const num = (v, d = 2) => (Number.isFinite(+v) ? (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const cls = v => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 const iso = d => d.toISOString().slice(0, 10);
-
-/** Pure checks on the form (exported for tests). */
-export function formProblem({ symbols, start, end, today = new Date() }) {
-  if (!symbols.length) return 'Pick at least one symbol.';
-  if (!start || !end || start > end) return 'Pick a start date on or before the end date.';
-  if ((Date.parse(iso(today)) - Date.parse(start)) / 86400000 > 1490) return 'Angel keeps about 4 years of 5-minute candles: pick a later start date.';
-  return null;
-}
 
 function chips() {
   $('cbt-syms').innerHTML = PRESET.map(([v, l, on]) => `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}"${on ? ' checked' : ''}> ${DOM.esc(l)}</label>`).join('');
@@ -35,11 +32,24 @@ function range(days) {
   $('cbt-to').value = iso(new Date()); $('cbt-from').value = iso(new Date(Date.now() - days * 86400000));
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.classList.toggle('active', +b.dataset.days === days);
 }
+function sltp() {
+  const o = {};
+  for (const [k, id] of Object.entries(SLTP_IDS)) o[k] = typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
+  return o;
+}
+function showSltp() {
+  const s = $('cbt-stop-mode').value, t = $('cbt-target-mode').value;
+  for (const e of document.querySelectorAll('.cbt-sweep')) e.style.display = s === 'sweep' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-fixed')) e.style.display = s === 'points' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-t-points')) e.style.display = t === 'points' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-t-rr')) e.style.display = t === 'rr' ? '' : 'none';
+}
+function resetSltp() { for (const [k, id] of Object.entries(SLTP_IDS)) $(id).value = SLTP_DEFAULTS[k]; showSltp(); }
 function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
 
 async function run() {
   const symbols = [...document.querySelectorAll('#cbt-syms input:checked')].map(i => i.value);
-  const body = { symbols, start: $('cbt-from').value, end: $('cbt-to').value, spread_pct: +$('cbt-spread').value || 0 };
+  const body = { symbols, start: $('cbt-from').value, end: $('cbt-to').value, spread_pct: +$('cbt-spread').value || 0, ...sltp() };
   const err = formProblem(body);
   if (err) { say(err, true); return; }
   try {
@@ -70,10 +80,10 @@ function table(rows, head) {
 function render() {
   const r = last, s = r.summary, p = r.params;
   $('cbt-out').style.display = '';
-  DOM.setText('cbt-what', `${p.symbols.join(', ')} · ${p.start} to ${p.end} · spread ${p.spread_pct}%`);
+  DOM.setText('cbt-what', `${p.symbols.join(', ')} · ${p.start} to ${p.end} · spread ${p.spread_pct}% · ${p.stop_mode ? sltpText(p) : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
-    card('Trades', s.n, '', `${s.stops} stopped · ${s.squareoffs} at 15:15`), card('Win rate', num(s.win, 1) + '%'),
+    card('Trades', s.n, '', `${s.stops} stopped · ${s.targets || 0} at target · ${s.squareoffs} at 15:15`), card('Win rate', num(s.win, 1) + '%'),
     card('Avg move', num(s.avg_points) + ' pts', cls(s.avg_points), num(s.avg_pct, 3) + '% of price'),
     card('Option P&L (1 lot each)', rupees(s.pnl), cls(s.pnl), 'modelled premium'), card('Avg per trade', rupees(s.avg), cls(s.avg)),
     card('Profit factor', s.pf == null ? '∞' : num(s.pf)), card('Max drawdown', rupees(s.max_dd), 'down'),
@@ -105,16 +115,16 @@ function trades() {
   page = Math.min(Math.max(1, page), pages);
   const tm = s => new Date(s * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
   $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr><td>${t.day}</td><td>${DOM.esc(t.sym)}</td>
-    <td class="${t.dir > 0 ? 'up' : 'down'}">${t.dir > 0 ? 'BUY CE' : 'BUY PE'}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td>
+    <td class="${t.dir > 0 ? 'up' : 'down'}">${t.dir > 0 ? 'BUY CE' : 'BUY PE'}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td>
     <td>${tm(t.exit_t)}</td><td>${num(t.exit)}</td><td>${DOM.esc(t.why)}</td><td class="${cls(t.points)}">${num(t.points)}</td><td class="${cls(t.pnl)}">${rupees(t.pnl)}</td></tr>`).join('')
-    || '<tr><td colspan="11" class="empty-cell">No trades</td></tr>';
+    || '<tr><td colspan="12" class="empty-cell">No trades</td></tr>';
   DOM.setText('cbt-page', `Page ${page} of ${pages} (newest first)`);
 }
 
 function csv() {
   if (!last) return;
-  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl_per_lot', 'lot']];
-  for (const t of last.trades) rows.push([t.day, t.sym, t.dir > 0 ? 'CE' : 'PE', new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot]);
+  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'target', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl_per_lot', 'lot']];
+  for (const t of last.trades) rows.push([t.day, t.sym, t.dir > 0 ? 'CE' : 'PE', new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, t.target ?? '', new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot]);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }));
   a.download = `cpr_backtest_${last.params.start}_${last.params.end}.csv`; a.click(); URL.revokeObjectURL(a.href);
@@ -129,6 +139,8 @@ export function initBacktest() {
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.onclick = () => range(+b.dataset.days);
   $('cbt-run').onclick = run;
   $('cbt-csv').onclick = csv;
+  $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
+  showSltp();
   $('cbt-prev').onclick = () => { page--; trades(); };
   $('cbt-next').onclick = () => { page++; trades(); };
   window.addEventListener('resize', () => { if (last && $('tab-backtest')?.classList.contains('active')) equity(); });
