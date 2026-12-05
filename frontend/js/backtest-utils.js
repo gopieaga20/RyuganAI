@@ -2,12 +2,20 @@
 /* Pure helpers for the Backtest page (no DOM, so node tests can import them). */
 const iso = d => d.toISOString().slice(0, 10);
 
-export const SLTP_DEFAULTS = { stop_mode: 'sweep', buffer: 5, min_risk: 15, max_risk: 150, stop_pts: 30, target_mode: 'none', target_pts: 40, target_rr: 2, room_min: 0 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 5, min_risk: 15, max_risk: 150, stop_pts: 30, target_mode: 'none', target_pts: 40, target_rr: 2, room_min: 0 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
-  const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts} pts` : `stop beyond the sweep +${p.buffer} (${p.min_risk}–${p.max_risk} pts)`;
-  const tgt = { none: 'no target', points: `target ${p.target_pts} pts`, rr: `target ${p.target_rr}R`, level: 'target next level' }[p.target_mode] || 'no target';
-  return `${stop} · ${tgt}${p.room_min > 0 ? ` · skip if next level < ${p.room_min} pts` : ''}`;
+  const u = p.unit === 'pct' ? '%' : ' pts';
+  const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : `stop beyond the sweep +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
+  const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level' }[p.target_mode] || 'no target';
+  return `${stop} · ${tgt}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+}
+
+/** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
+export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'room_min'];
+export function convertDistance(v, to) {
+  const x = to === 'pct' ? v / 250 : v * 250;
+  return +x.toFixed(to === 'pct' ? 4 : 1);
 }
 
 /** Pure checks on the form (exported for tests). */

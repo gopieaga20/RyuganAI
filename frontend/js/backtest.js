@@ -3,10 +3,10 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance } from './backtest-utils.js';
 
 export { formProblem };
-const SLTP_IDS = { stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', room_min: 'cbt-room' };
 
 const $ = id => document.getElementById(id);
@@ -44,7 +44,21 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-t-points')) e.style.display = t === 'points' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-t-rr')) e.style.display = t === 'rr' ? '' : 'none';
 }
-function resetSltp() { for (const [k, id] of Object.entries(SLTP_IDS)) $(id).value = SLTP_DEFAULTS[k]; showSltp(); }
+function showUnit() {
+  const pct = $('cbt-unit').value === 'pct';
+  for (const e of document.querySelectorAll('.cbt-u')) e.textContent = pct ? '%' : 'pts';
+}
+let unitNow = null;
+function changeUnit() {                                  // keep the same distances: convert what is in the boxes
+  const to = $('cbt-unit').value;
+  if (unitNow && unitNow !== to) for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, to);
+  unitNow = to; showUnit();
+}
+function resetSltp() {                                   // the live rules, shown in the unit picked
+  const to = $('cbt-unit').value;
+  for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') $(id).value = to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k];
+  showSltp(); showUnit();
+}
 function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
 
 async function run() {
@@ -140,6 +154,8 @@ export function initBacktest() {
   $('cbt-run').onclick = run;
   $('cbt-csv').onclick = csv;
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
+  $('cbt-unit').onchange = changeUnit;
+  unitNow = 'pts'; $('cbt-unit').value = 'pct'; changeUnit();          // % by default: the boxes start as the live rules in % of price
   showSltp();
   $('cbt-prev').onclick = () => { page--; trades(); };
   $('cbt-next').onclick = () => { page++; trades(); };

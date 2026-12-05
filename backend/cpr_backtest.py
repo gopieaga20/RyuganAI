@@ -10,7 +10,8 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   stop "sweep" (the strategy: the sweep's extreme + a buffer, at least min_risk, skip the signal when wider than max_risk) or "points" (fixed
   points from the entry); target "none" (the strategy: hold to the stop or 15:15), "points", "rr" (a multiple of the risk) or "level" (the next
   resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low); room_min > 0 skips a trade whose next level is closer.
-  Points are Nifty points; other symbols scale them by price / 25,000, as the live rules do.
+  unit "pts": Nifty points, other symbols scale them by price / 25,000, as the live rules do. unit "pct": every distance (buffer, least / widest
+  stop, fixed stop, fixed target, room) is a percentage of the symbol's own price, Nifty included.
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
@@ -58,6 +59,7 @@ def option_pnl(points: float, entry: float, held_days: float, is_index: bool, lo
 
 @dataclass
 class Settings:
+    unit: str = "pts"                 # pts (Nifty points) | pct (% of the symbol's price)
     stop_mode: str = "sweep"          # sweep | points
     buffer: float = cs.BUFFER
     min_risk: float = cs.MIN_RISK
@@ -69,10 +71,17 @@ class Settings:
     room_min: float = 0.0
 
 
+def scale(und: str, price: float, cfg: Settings) -> float:
+    """Price units per settings unit: % of the price, or a Nifty point (other symbols: price / 25,000, as the live rules)."""
+    if cfg.unit == "pct":
+        return price / 100
+    return 1.0 if und == cs.UNDERLYING else price / 25000
+
+
 def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
     """The stop for a signal (from its close, as the live test does), or None when the sweep stop is wider than max_risk."""
     price, d = sig["close"], sig["dir"]
-    k = 1.0 if und == cs.UNDERLYING else price / 25000
+    k = scale(und, price, cfg)
     if cfg.stop_mode == "points":
         risk = cfg.stop_pts * k
     else:
@@ -83,7 +92,7 @@ def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
 
 
 def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings) -> Optional[float]:
-    k = 1.0 if und == cs.UNDERLYING else entry / 25000
+    k = scale(und, entry, cfg)
     if cfg.target_mode == "points":
         return entry + d * cfg.target_pts * k
     if cfg.target_mode == "rr":
@@ -121,7 +130,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             d, entry_c = sig["dir"], nxt[0]
             entry = entry_c["o"]
             stop = p["stop"] if cfg.stop_mode == "sweep" else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
-            k = 1.0 if und == cs.UNDERLYING else entry / 25000
+            k = scale(und, entry, cfg)
             if cfg.room_min > 0 and r["levels"]:
                 room = cs.room(entry, d, r["levels"])
                 if room is not None and room < cfg.room_min * k:                     # too close to the next level: no trade today
@@ -208,6 +217,7 @@ class BacktestReq(BaseModel):
     start: dt.date
     end: dt.date
     spread_pct: float = Field(default=0.5, ge=0, le=10)
+    unit: Literal["pts", "pct"] = "pts"
     stop_mode: Literal["sweep", "points"] = "sweep"
     buffer: float = Field(default=cs.BUFFER, ge=0, le=200)
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)

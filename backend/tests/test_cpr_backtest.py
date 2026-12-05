@@ -112,3 +112,15 @@ def test_risk_multiple_and_next_level_targets_and_room_filter():
     r = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(room_min=1.0))   # only 0.4 points to it: skipped
     assert r["trades"] == [] and r["days"][-1]["skipped"] == 1
     assert cb.summarise(cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(target_mode="level"))["trades"])["targets"] == 1
+
+
+def test_percent_settings_scale_with_each_symbols_price():
+    sig = {"dir": 1, "close": 2500.0, "extreme": 2499.0}
+    pct = cb.Settings(unit="pct", buffer=0.1, min_risk=0.4, max_risk=1.0)
+    assert cb.plan(sig, "TCS", pct)["risk"] == 10.0                                  # least stop 0.4% of 2,500
+    assert cb.plan({**sig, "extreme": 2470.0}, "TCS", pct) is None                   # 32.5 > 1% of 2,500: skipped
+    assert cb.plan({"dir": 1, "close": 25000.0, "extreme": 24990.0}, "NIFTY", pct)["risk"] == 100.0   # Nifty in % too
+    assert cb.scale("NIFTY", 25000.0, cb.Settings()) == 1.0 and cb.scale("TCS", 2500.0, cb.Settings()) == 0.1
+    up = candles(lambda k: 100.6 + 0.01 * k)                                          # price about 100: 0.3% = 0.3 points
+    t = cb.simulate(up, "NIFTY", lot=10, cfg=cb.Settings(unit="pct", target_mode="points", target_pts=0.3))["trades"][0]
+    assert t["why"] == "Target" and abs(t["points"] - t["entry"] * 0.003) < 0.01

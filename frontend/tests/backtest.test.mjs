@@ -14,8 +14,17 @@ test('stop and target settings are checked before a run', () => {
 });
 
 test('the run header says which stop and target were used', () => {
-  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +5 (15–150 pts) · no target');
+  assert.equal(sltpText(SLTP_DEFAULTS), 'stop beyond the sweep +5 pts (15–150 pts) · no target');
   assert.equal(sltpText({ ...SLTP_DEFAULTS, stop_mode: 'points', stop_pts: 25, target_mode: 'rr', target_rr: 2, room_min: 30 }),
     'stop 25 pts · target 2R · skip if next level < 30 pts');
-  assert.equal(sltpText({ ...SLTP_DEFAULTS, target_mode: 'level' }), 'stop beyond the sweep +5 (15–150 pts) · target next level');
+  assert.equal(sltpText({ ...SLTP_DEFAULTS, target_mode: 'level' }), 'stop beyond the sweep +5 pts (15–150 pts) · target next level');
+});
+
+test('percent settings read as percent and convert from Nifty points at 25,000', async () => {
+  const { convertDistance } = await import('../js/backtest-utils.js');
+  assert.equal(sltpText({ ...SLTP_DEFAULTS, unit: 'pct', buffer: 0.02, min_risk: 0.06, max_risk: 0.6, target_mode: 'points', target_pts: 0.16, room_min: 0.12 }),
+    'stop beyond the sweep +0.02% (0.06–0.6%) · target 0.16% · skip if next level < 0.12%');
+  assert.equal(convertDistance(150, 'pct'), 0.6);
+  assert.equal(convertDistance(2, 'pct'), 0.008);
+  assert.equal(convertDistance(0.12, 'pts'), 30);
 });

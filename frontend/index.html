@@ -550,20 +550,21 @@
           <div class="card-title">Stop-loss and target <span class="pill">backtest only · the live paper test keeps its rules</span>
             <button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" style="margin-left:auto">Strategy defaults</button></div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+            <div class="fg"><label>Distances in</label><select id="cbt-unit"><option value="pct">% of price (any symbol)</option><option value="pts">Nifty points</option></select></div>
             <div class="fg"><label>Stop-loss</label><select id="cbt-stop-mode"><option value="sweep">Beyond the sweep (strategy)</option><option value="points">Fixed points from entry</option></select></div>
-            <div class="fg cbt-sweep"><label>Buffer beyond the sweep (pts)</label><input type="number" id="cbt-buffer" value="5" min="0" max="200" step="1" style="width:90px"></div>
-            <div class="fg cbt-sweep"><label>Least stop (pts)</label><input type="number" id="cbt-min-risk" value="15" min="0" max="1000" step="1" style="width:90px"></div>
-            <div class="fg cbt-sweep"><label>Widest stop, else skip (pts)</label><input type="number" id="cbt-max-risk" value="150" min="1" max="2000" step="5" style="width:90px"></div>
-            <div class="fg cbt-fixed" style="display:none"><label>Stop (pts)</label><input type="number" id="cbt-stop-pts" value="30" min="1" max="2000" step="1" style="width:90px"></div>
+            <div class="fg cbt-sweep"><label>Buffer beyond the sweep (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-buffer" value="5" min="0" max="200" step="any" style="width:90px"></div>
+            <div class="fg cbt-sweep"><label>Least stop (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-min-risk" value="15" min="0" max="1000" step="any" style="width:90px"></div>
+            <div class="fg cbt-sweep"><label>Widest stop, else skip (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-max-risk" value="150" min="0" max="2000" step="any" style="width:90px"></div>
+            <div class="fg cbt-fixed" style="display:none"><label>Stop (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-stop-pts" value="30" min="0" max="2000" step="any" style="width:90px"></div>
           </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
             <div class="fg"><label>Target</label><select id="cbt-target-mode"><option value="none">None: stop or 15:15 (strategy)</option><option value="points">Fixed points</option>
               <option value="rr">Multiple of the risk (R)</option><option value="level">Next resistance (CE) / support (PE)</option></select></div>
-            <div class="fg cbt-t-points" style="display:none"><label>Target (pts)</label><input type="number" id="cbt-target-pts" value="40" min="1" max="5000" step="1" style="width:90px"></div>
+            <div class="fg cbt-t-points" style="display:none"><label>Target (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-target-pts" value="40" min="0" max="5000" step="any" style="width:90px"></div>
             <div class="fg cbt-t-rr" style="display:none"><label>Target (R)</label><input type="number" id="cbt-target-rr" value="2" min="0.1" max="20" step="0.1" style="width:90px"></div>
-            <div class="fg"><label>Skip if next level closer than (pts, 0 = off)</label><input type="number" id="cbt-room" value="0" min="0" max="1000" step="5" style="width:90px"></div>
+            <div class="fg"><label>Skip if next level closer than (<span class="cbt-u">pts</span>, 0 = off)</label><input type="number" id="cbt-room" value="0" min="0" max="1000" step="any" style="width:90px"></div>
           </div>
-          <div class="sc-s" style="margin-top:6px">Points are Nifty points; other symbols scale them by price ÷ 25,000 (Bank Nifty about 2×), as the live rules do. When one candle touches both the stop and the target, the backtest counts the stop.</div>
+          <div class="sc-s" style="margin-top:6px"><b>% of price</b> works the same on any symbol: 0.1% is about 25 points on Nifty at 25,000 and ₹2.5 on a ₹2,500 stock. <b>Nifty points</b> are scaled by price ÷ 25,000 for other symbols, as the live rules do. Switching converts the numbers (at Nifty 25,000). When one candle touches both the stop and the target, the backtest counts the stop.</div>
         </div>
         <div id="cbt-out" style="display:none">
           <div class="card mb12">
