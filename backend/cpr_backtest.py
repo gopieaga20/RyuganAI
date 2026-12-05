@@ -383,6 +383,7 @@ class BacktestReq(BaseModel):
 
 
 job: dict = {"running": False, "progress": "", "result": None, "error": None, "started": None}
+charts: dict = {}           # the last run's candles per symbol (not part of the job: /backtest/status stays small), for /backtest/day
 
 
 async def _run(req: BacktestReq) -> None:
@@ -391,6 +392,7 @@ async def _run(req: BacktestReq) -> None:
         today = autotrader.now_ist().date()
         days = min(1500, (today - req.start).days + 7)
         per, all_trades, missing, lots_used = {}, [], [], {}
+        charts.clear()
         for k, sym in enumerate(req.symbols):
             job["progress"] = f"Loading 5-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
             und = autotrader.underlying_of(sym) or sym.strip().upper()
@@ -400,7 +402,9 @@ async def _run(req: BacktestReq) -> None:
                 continue
             lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
             qty = lot * req.lots
-            r = await asyncio.to_thread(simulate, resample(candles, req.tf), und, qty, req.spread_pct, req.start, req.end, req.settings())
+            bars = resample(candles, req.tf)
+            r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings())
+            charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf}
             for t in r["trades"]:
                 t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
             per[sym] = summarise(r["trades"])
@@ -432,6 +436,41 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
     asyncio.create_task(_run(req))
     return {"started": True}
+
+
+def day_chart(c: dict, day: str) -> Optional[dict]:
+    """One session of a backtest run for the chart: the previous session and this one, this day's levels and VWAP (as the rules computed it)."""
+    by = cs.sessions(c["bars"])
+    days = sorted(by)
+    want = dt.date.fromisoformat(day)
+    if want not in by:
+        return None
+    k = days.index(want)
+    total = weight = 0.0
+    vwap = []
+    for x in by[want]:
+        w = (x.get("v") or 1) if c["weighted"] else 1
+        total += (x["h"] + x["l"] + x["c"]) / 3 * w
+        weight += w
+        vwap.append({"t": x["t"], "v": round(total / weight, 2)})
+    keep = ("t", "o", "h", "l", "c")
+    return {"day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
+            "candles": [{f: x[f] for f in keep} for d in days[max(0, k - 1): k + 1] for x in by[d]], "vwap": vwap}
+
+
+@router.get("/backtest/day")
+async def backtest_day(symbol: str, day: str):
+    """The candles behind one day of the last backtest run (the same candles the rules saw), for the trade chart."""
+    c = charts.get(symbol)
+    if not c:
+        raise HTTPException(status_code=404, detail="Run the backtest again to see its charts (the server keeps only the last run).")
+    try:
+        out = day_chart(c, day)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="day must be YYYY-MM-DD")
+    if not out:
+        raise HTTPException(status_code=404, detail=f"No candles for {symbol} on {day}")
+    return {"symbol": symbol, **out}
 
 
 @router.get("/backtest/status")

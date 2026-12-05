@@ -4,6 +4,7 @@
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance } from './backtest-utils.js';
+import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
 const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
@@ -15,7 +16,7 @@ const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
 export const PRESET = [['NIFTY 50', 'Nifty 50', true], ['BANK NIFTY', 'Bank Nifty'], ['RELIANCE', 'Reliance'], ['HDFCBANK', 'HDFC Bank'], ['ICICIBANK', 'ICICI Bank'],
   ['INFY', 'Infosys'], ['TCS', 'TCS'], ['SBIN', 'SBI'], ['AXISBANK', 'Axis Bank'], ['ITC', 'ITC'], ['LT', 'L&T'], ['BHARTIARTL', 'Bharti Airtel']];
-let last = null, page = 1, timer = null, wired = false;
+let last = null, page = 1, timer = null, wired = false, shown = -1;   // shown: index in last.trades of the trade on the chart
 const PAGE = 100;
 const rupees = v => (v < 0 ? '-₹' : '₹') + Math.abs(Math.round(v)).toLocaleString('en-IN');
 const num = (v, d = 2) => (Number.isFinite(+v) ? (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
@@ -120,6 +121,7 @@ function render() {
   $('cbt-side').innerHTML = table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
   $('cbt-month').innerHTML = table([...r.by_month].reverse(), 'Month');
   equity(); trades();
+  shown = -1; chartTrade(r.trades.length - 1);                       // the newest trade
 }
 
 function equity() {
@@ -141,11 +143,26 @@ function trades() {
   const all = [...last.trades].reverse(), pages = Math.max(1, Math.ceil(all.length / PAGE));
   page = Math.min(Math.max(1, page), pages);
   const tm = s => new Date(s * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr><td>${t.day}</td><td>${DOM.esc(t.sym)}</td>
+  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(t.sym)}</td>
     <td class="${t.dir > 0 ? 'up' : 'down'}">${t.dir > 0 ? 'BUY CE' : 'BUY PE'}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
     <td>${tm(t.exit_t)}</td><td>${num(t.exit)}</td><td>${DOM.esc(t.why)}</td><td class="${cls(t.points)}">${num(t.points)}</td><td class="${cls(t.pnl)}">${rupees(t.pnl)}</td></tr>`).join('')
     || '<tr><td colspan="13" class="empty-cell">No trades</td></tr>';
   DOM.setText('cbt-page', `Page ${page} of ${pages} (newest first)`);
+}
+
+/** Show trade k of the run (with any other trades of that symbol and day) on the trade chart. */
+async function chartTrade(k, scroll = false) {
+  if (!last || !last.trades.length) { DOM.setText('cbt-ch-title', ''); DOM.setText('cbt-ch-msg', 'No trades to show.'); return; }
+  k = Math.min(Math.max(0, k), last.trades.length - 1);
+  shown = k;
+  const t = last.trades[k], same = last.trades.filter(x => x.sym === t.sym && x.day === t.day);
+  const p = last.params, tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) : '5-minute';
+  DOM.setText('cbt-ch-title', `${t.sym} · ${t.day} · ${t.dir > 0 ? 'BUY CE' : 'BUY PE'} · ${t.why} ${t.points >= 0 ? '+' : ''}${num(t.points)} pts (${rupees(t.pnl)}) · ${tf} candles · trade ${k + 1} of ${last.trades.length}`);
+  for (const r of document.querySelectorAll('#cbt-trades tr[data-k]')) r.classList.toggle('row-on', +r.dataset.k === k);
+  if (scroll) $('cbt-chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  DOM.setText('cbt-ch-msg', 'Loading…');
+  const err = await BacktestChart.show(t.sym, t.day, same).catch(e => String(e));
+  if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}`);
 }
 
 function csv() {
@@ -172,6 +189,9 @@ export function initBacktest() {
   showSltp();
   $('cbt-prev').onclick = () => { page--; trades(); };
   $('cbt-next').onclick = () => { page++; trades(); };
+  $('cbt-ch-prev').onclick = () => chartTrade(shown - 1);
+  $('cbt-ch-next').onclick = () => chartTrade(shown + 1);
+  $('cbt-trades').addEventListener('click', e => { const r = e.target.closest('tr[data-k]'); if (r) chartTrade(+r.dataset.k, true); });
   window.addEventListener('resize', () => { if (last && $('tab-backtest')?.classList.contains('active')) equity(); });
   poll();                                                // a run started earlier (or on another tab) shows its result
 }

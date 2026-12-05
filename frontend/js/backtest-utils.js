@@ -43,3 +43,25 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if ((Date.parse(iso(today)) - Date.parse(start)) / 86400000 > 1490) return 'Angel keeps about 4 years of 5-minute candles: pick a later start date.';
   return null;
 }
+
+/** Pure: the drawing for one day's trades. Returns { segments: [{key, title, color, style, from, to, value}], markers: [...] }.
+    Times are the backtest's seconds (not shifted). Used by the chart below and by the tests. */
+export function tradeDrawing(trades, candles) {
+  const segments = [], markers = [];
+  const startOf = ts => { let r = null; for (const c of candles) { if (c.t <= ts) r = c.t; else break; } return r; };
+  const fmt = v => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  trades.forEach((tr, i) => {
+    const ce = tr.dir > 0, n = trades.length > 1 ? ` ${i + 1}` : '', from = tr.entry_t, to = startOf(tr.exit_t) ?? tr.exit_t;
+    segments.push({ key: `entry${i}`, title: `Entry${n}`, color: '#60a5fa', style: 0, from, to, value: tr.entry });
+    segments.push({ key: `sl${i}`, title: `SL${n}`, color: '#ef5350', style: 0, from, to, value: tr.stop });
+    if (tr.target != null) segments.push({ key: `tp${i}`, title: `Target${n}`, color: '#22c55e', style: 0, from, to, value: tr.target });
+    if (tr.exit_stop != null && Math.abs(tr.exit_stop - tr.stop) > 1e-6) segments.push({ key: `ts${i}`, title: `Last stop${n}`, color: '#f59e0b', style: 2, from, to, value: tr.exit_stop });
+    if (tr.breakout_t != null && tr.breakout_t !== tr.signal_t)
+      markers.push({ time: startOf(tr.breakout_t), position: ce ? 'belowBar' : 'aboveBar', shape: 'circle', color: '#a78bfa', text: 'Breakout' });
+    markers.push({ time: startOf(tr.signal_t), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#22c55e' : '#ef5350', text: `${ce ? 'CE' : 'PE'} signal${n}` });
+    markers.push({ time: from, position: ce ? 'belowBar' : 'aboveBar', shape: 'square', color: '#60a5fa', text: `Entry ${fmt(tr.entry)}` });
+    const sign = tr.points >= 0 ? '+' : '';
+    markers.push({ time: to, position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#22c55e' : '#ef5350', text: `${tr.why} ${sign}${fmt(tr.points)} pts` });
+  });
+  return { segments, markers: markers.filter(m => m.time != null).sort((a, b) => a.time - b.time) };   // a time before the first candle: no marker
+}

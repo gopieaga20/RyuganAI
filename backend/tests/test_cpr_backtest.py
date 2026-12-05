@@ -238,3 +238,16 @@ def cs_min(c):
     import cpr_sweep as cs
     x = cs._ist(c)
     return x.hour * 60 + x.minute
+
+
+def test_day_chart_gives_the_previous_and_the_trade_day():
+    bars = session(5) + session(6)
+    lv = {"pivot": 100.0, "top": 100.2, "bottom": 99.8, "r1": 101.0, "s1": 99.0, "pdh": 101.0, "pdl": 99.0}
+    import cpr_sweep as cs
+    day6 = cs._ist(session(6)[0]).date().isoformat()
+    out = cb.day_chart({"bars": bars, "levels": {day6: lv}, "weighted": False, "tf": 5}, day6)
+    assert len(out["candles"]) == 150 and out["levels"] == lv and out["prev_day"] == cs._ist(session(5)[0]).date().isoformat()
+    assert len(out["vwap"]) == 75 and out["vwap"][0]["t"] == session(6)[0]["t"]
+    first = session(6)[0]
+    assert out["vwap"][0]["v"] == round((first["h"] + first["l"] + first["c"]) / 3, 2)
+    assert cb.day_chart({"bars": bars, "levels": {}, "weighted": False, "tf": 5}, "2001-01-01") is None

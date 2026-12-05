@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formProblem, sltpText, SLTP_DEFAULTS } from '../js/backtest-utils.js';
+import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing } from '../js/backtest-utils.js';
 
 const OLD = { ...SLTP_DEFAULTS, buffer: 5, min_risk: 15, max_risk: 150, target_mode: 'none', room_min: 0 };   // the first rules, for the wording tests
 const base = { symbols: ['NIFTY 50'], start: '2026-09-01', end: '2026-12-01', today: new Date('2026-12-05'), ...SLTP_DEFAULTS };
@@ -65,4 +65,18 @@ test('lots and trades a day are checked and described', () => {
 test('the candle timeframe is checked', () => {
   assert.equal(formProblem({ ...base, tf: 15 }), null);
   assert.match(formProblem({ ...base, tf: 3 }), /timeframe/);
+});
+
+test('the trade chart draws the signal, entry, stop, target, last stop and exit', () => {
+  const candles = [0, 300, 600, 900, 1200].map(t => ({ t: 1000 + t }));
+  const tr = { dir: 1, signal_t: 1000, entry_t: 1300, entry: 100, stop: 60, target: 150, exit_stop: 100, exit_t: 1950, points: 50, why: 'Target' };
+  const d = tradeDrawing([tr], candles);
+  assert.deepEqual(d.segments.map(s => [s.title, s.value, s.from, s.to]), [['Entry', 100, 1300, 1900], ['SL', 60, 1300, 1900], ['Target', 150, 1300, 1900], ['Last stop', 100, 1300, 1900]]);
+  assert.deepEqual(d.markers.map(m => m.text), ['CE signal', 'Entry 100', 'Target +50 pts']);
+  assert.equal(d.markers[0].shape, 'arrowUp');
+  const pe = tradeDrawing([{ ...tr, dir: -1, target: null, exit_stop: 60, points: -40, why: 'SL', breakout_t: 900 }], candles);
+  assert.deepEqual(pe.segments.map(s => s.title), ['Entry', 'SL']);
+  assert.deepEqual(pe.markers.map(m => m.text), ['PE signal', 'Entry 100', 'SL -40 pts']);   // the breakout before the first candle is left out
+  const rej = tradeDrawing([{ ...tr, signal_t: 1300, entry_t: 1600, breakout_t: 1000 }], candles);
+  assert.deepEqual(rej.markers.map(m => m.text), ['Breakout', 'CE signal', 'Entry 100', 'Target +50 pts']);
 });
