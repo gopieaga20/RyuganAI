@@ -35,6 +35,8 @@ SETTINGS_KEY = "cpr_sweep_settings"
 FIRST_MIN, LAST_MIN, EXIT_MIN = 9 * 60 + 30, 14 * 60 + 30, 15 * 60 + 15      # signal candle start times; square-off
 BUFFER, MIN_RISK, MAX_RISK = 5.0, 15.0, 150.0
 TARGET_TRADES = 50
+ROOM_MIN = 30.0      # SHADOW rule (not traded): a trade whose next resistance (CE) / support (PE) is closer than this would be skipped. Recorded on
+                     # every signal so the paper test can compare; backtest 4 years: +140 Rs a trade with it vs +74 without, gain nearly all in 2026.
 CANDLE_WAIT = 12                                                             # seconds between retries for a late candle
 hooks: dict = {"signal": None, "candles": None, "contracts": None, "lot": None, "ltp": None, "open": None, "close": None}     # set by main.py
 
@@ -101,6 +103,24 @@ def evaluate(candles: list, today: dt.date, weighted: bool = False) -> dict:
     return {"levels": levels, "vwap": vwap if todays else None, "last": todays[-1] if todays else None, "signals": signals}
 
 
+def room(price: float, direction: int, levels: dict) -> Optional[float]:
+    """SHADOW rule: points from `price` to the nearest level in the trade's direction (CE: CPR top/bottom, pivot, R1, R2, previous high above it;
+    PE: CPR top/bottom, pivot, S1, S2, previous low below it), or None when no level is that way (unlimited room). Never changes a trade."""
+    rng = levels["pdh"] - levels["pdl"]
+    if direction > 0:
+        ahead = [x for x in (levels["top"], levels["bottom"], levels["pivot"], levels["r1"], levels["pivot"] + rng, levels["pdh"]) if x >= price]
+        return min(ahead) - price if ahead else None
+    ahead = [x for x in (levels["top"], levels["bottom"], levels["pivot"], levels["s1"], levels["pivot"] - rng, levels["pdl"]) if x <= price]
+    return price - max(ahead) if ahead else None
+
+
+def room_fields(price: float, direction: int, levels: Optional[dict]) -> dict:
+    if not levels:
+        return {}
+    pts = room(price, direction, levels)
+    return {"room_pts": round(pts, 2) if pts is not None else None, "room_ok": pts is None or pts >= ROOM_MIN}
+
+
 def limits(und: str, price: float) -> tuple:
     """(buffer, min risk, max risk) in price units. Nifty: the tested points. Anything else: the same as a share of a 25,000 Nifty."""
     if und == UNDERLYING:
@@ -137,6 +157,8 @@ async def ensure_schema(conn) -> None:
             day DATE NOT NULL, und TEXT NOT NULL DEFAULT 'NIFTY', dir INT NOT NULL, signal_time TIMESTAMPTZ NOT NULL, spot NUMERIC(12,2), stop NUMERIC(12,2), risk NUMERIC(8,2),
             contract TEXT, position_id INT, qty INT, entry_premium NUMERIC(12,2), status TEXT NOT NULL, note TEXT,
             exit_time TIMESTAMPTZ, exit_spot NUMERIC(12,2), exit_premium NUMERIC(12,2), pnl NUMERIC(12,2), PRIMARY KEY (day, und))""")
+    await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_pts NUMERIC(8,2)")     # the shadow room check (ROOM_MIN), recorded, never traded on
+    await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_ok BOOLEAN")
 
 
 async def settings(pool) -> dict:
@@ -259,9 +281,13 @@ async def check(pool, now: Optional[dt.datetime] = None) -> Optional[str]:
         side = "CE" if sig["dir"] > 0 else "PE"
         if not fresh:
             await _claim(pool, today, sig, "MISSED", "The app was not running when the day's first signal came", sig["close"], p)
+            if r["levels"]:
+                await _set(pool, today, **room_fields(sig["close"], sig["dir"], r["levels"]))
             return "missed"
         if not await _claim(pool, today, sig, "SIGNAL", "", price, p):
             return None
+        if r["levels"]:
+            await _set(pool, today, **room_fields(price, sig["dir"], r["levels"]))
         text = f"CPR sweep: BUY NIFTY {side} (paper) at Nifty {price:,.2f}, stop {p['stop']:,.2f} ({p['risk']:.0f} points), else exit 15:15."
         await notify.notify(pool, "calls", text, key=f"cpr:{today.isoformat()}")
         if not (await settings(pool))["paper_trade"]:
@@ -349,7 +375,7 @@ class CprSettings(BaseModel):
 
 def _plain(r) -> dict:
     return {k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else float(v) if v is not None and k in
-                ("spot", "stop", "risk", "entry_premium", "exit_spot", "exit_premium", "pnl") else v) for k, v in dict(r).items()}
+                ("spot", "stop", "risk", "entry_premium", "exit_spot", "exit_premium", "pnl", "room_pts") else v) for k, v in dict(r).items()}
 
 
 @router.get("")
@@ -369,9 +395,12 @@ async def status(request: Request):
         print(f"[WARN] CPR levels: {e}")
     trades = [_plain(r) for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
+    kept = [t for t in closed if t.get("room_ok") is not False]              # what the shadow room check would have kept
+    shadow = {"min_room": ROOM_MIN, "kept": len(kept), "kept_wins": sum(1 for t in kept if t["pnl"] > 0), "kept_pnl": round(sum(t["pnl"] for t in kept), 2),
+              "skipped": len(closed) - len(kept), "skipped_pnl": round(sum(t["pnl"] for t in closed if t.get("room_ok") is False), 2)}
     return {"settings": await settings(pool), "levels": levels, "vwap": vwap, "price": last and last["c"], "asof": last and _ist(last).isoformat(),
             "trades": trades[:30], "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0),
-                                            "pnl": round(sum(t["pnl"] for t in closed), 2), "target": TARGET_TRADES}}
+                                            "pnl": round(sum(t["pnl"] for t in closed), 2), "target": TARGET_TRADES}, "shadow": shadow}
 
 
 @router.get("/signal")

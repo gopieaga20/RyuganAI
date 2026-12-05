@@ -22,8 +22,12 @@ function render(d) {
       <td>${DOM.esc(t.day)}</td><td>${new Date(t.signal_time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
       <td><span class="badge ${t.dir > 0 ? 'badge-buy' : 'badge-sell'}">${t.dir > 0 ? 'CE' : 'PE'}</span></td><td>${num(t.spot)}</td><td>${num(t.stop)}</td>
       <td>${DOM.esc(t.contract || '--')}</td><td title="${DOM.esc(t.note || '')}">${DOM.esc(t.status)}${t.note ? `<div class="sc-s">${DOM.esc(t.note)}</div>` : ''}</td>
-      <td class="${t.pnl > 0 ? 'up' : t.pnl < 0 ? 'down' : ''}">${t.pnl == null ? '--' : '₹' + num(t.pnl, 0)}</td></tr>`).join('')
-    || '<tr><td colspan="8" class="empty-cell">No signals yet.</td></tr>');
+      <td class="${t.pnl > 0 ? 'up' : t.pnl < 0 ? 'down' : ''}">${t.pnl == null ? '--' : '₹' + num(t.pnl, 0)}</td>
+      <td>${t.room_ok == null ? '--' : t.room_ok ? `${t.room_pts == null ? 'open' : num(t.room_pts, 0) + ' pts'}` : `<span class="down" title="The shadow room check would have skipped this trade">${num(t.room_pts, 0)} pts · skip</span>`}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="empty-cell">No signals yet.</td></tr>');
+  const sh = d.shadow;
+  DOM.setText('cpr-shadow', sh ? `Shadow room check (not traded): next resistance / support at least ${sh.min_room} points away. ` +
+    `It would have kept ${sh.kept} of ${sh.kept + sh.skipped} closed trades (${sh.kept_wins} won, ₹${num(sh.kept_pnl, 0)}); the ${sh.skipped} it would skip made ₹${num(sh.skipped_pnl, 0)}.` : '');
 }
 
 export async function loadCpr() {

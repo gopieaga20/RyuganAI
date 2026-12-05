@@ -194,3 +194,16 @@ def test_the_auto_trader_orders_on_the_rule_but_never_the_nifty():
     _, qty, price, sl, tp, product, setup = store.placed[0]
     assert (sl, tp, product, setup) == (0.05, 1000.0, "MIS", "RELIANCE stop 995.00")
     assert recorded[0][0] == "RELIANCE" and recorded[0][3] == 1
+
+
+def test_shadow_room_check_measures_the_next_level_and_never_blocks():
+    L = {"pivot": 100.0, "top": 101.0, "bottom": 99.0, "r1": 120.0, "s1": 80.0, "pdh": 130.0, "pdl": 70.0}
+    assert cs.room(102.0, 1, L) == 18.0                     # CE above the CPR: next is R1 at 120
+    assert cs.room(100.5, 1, L) == 0.5                      # CE inside the CPR: the CPR top is right above
+    assert cs.room(200.0, 1, L) is None                     # nothing above: unlimited room
+    assert cs.room(95.0, -1, L) == 15.0                     # PE below the CPR: next is S1 at 80
+    assert cs.room_fields(102.0, 1, L) == {"room_pts": 18.0, "room_ok": False}
+    assert cs.room_fields(85.0, 1, L) == {"room_pts": 14.0, "room_ok": False} and cs.room_fields(60.0, 1, L) == {"room_pts": 39.0, "room_ok": True}
+    assert cs.room_fields(135.0, 1, L) == {"room_pts": 25.0, "room_ok": False}             # R2 = 160 is next
+    assert cs.room_fields(170.0, 1, L) == {"room_pts": None, "room_ok": True} and cs.room_fields(1, 1, None) == {}
+    assert cs.ROOM_MIN == 30.0
