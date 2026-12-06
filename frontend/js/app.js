@@ -87,8 +87,8 @@ export function switchTab(t, { fromRoute = false } = {}) {
   const nav = document.querySelector('.sb-nav'), btn = nav?.querySelector('.nav-btn.active');
   if (nav && btn && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2, behavior: 'auto' });
   // Refresh paper trading data when switching to that tab
-  if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); }
-  if (t === 'nifty') { loadCpr(); loadStrategyLive(); initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
+  if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); loadStrategyLive(); }
+  if (t === 'nifty') { loadCpr(); initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
   if (t === 'backtest') initBacktest();

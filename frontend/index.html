@@ -260,19 +260,6 @@
           <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
           <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
         </div>
-        <div class="card mb12" id="strat-card">
-          <div class="card-title">Saved strategy, live <span class="pill">Nifty · paper only</span></div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Runs one of your saved Backtest settings on the live Nifty candles with virtual money: the same engine as the backtest, so the trades match the chart.
-            5-minute settings with the sector check off only. The setting is copied when you start it: save a change, then start again to use it. It runs next to the CPR sweep above, which keeps its own switch.</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-            <select id="strat-preset" style="min-width:220px"></select>
-            <button type="button" class="btn btn-sm" id="strat-start">Start</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="strat-stop">Stop</button>
-            <span id="strat-msg" class="muted small"></span>
-          </div>
-          <div id="strat-state" style="margin-bottom:8px;font-weight:600"></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
-        </div>
         <div class="card mb12" id="trend-card">
           <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="trend-modes">
@@ -1035,6 +1022,19 @@
             <div class="sc-v" id="pt-win-rate">--%</div>
           </div>
         </div>
+        <div class="card mb12" id="strat-card">
+          <div class="card-title">Saved strategy, live <span class="pill">Nifty · paper only</span></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Runs one of your saved Backtest settings on the live Nifty candles with virtual money: the same engine as the backtest, so the trades match the chart.
+            5-minute settings with the sector check off only. The setting is copied when you start it: save a change, then start again to use it. It runs next to the CPR sweep (Nifty page), which keeps its own switch, and next to the auto-trader below.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <select id="strat-preset" style="min-width:220px"></select>
+            <button type="button" class="btn btn-sm" id="strat-start">Start</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="strat-stop">Stop</button>
+            <span id="strat-msg" class="muted small"></span>
+          </div>
+          <div id="strat-state" style="margin-bottom:8px;font-weight:600"></div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
+        </div>
         <div class="card mb12 at-card">
           <div class="pt-section-header">
             <span class="card-title" style="margin:0">Auto paper-trading <span class="pill">server-side</span></span>
@@ -1050,7 +1050,7 @@
             <div><span>Closed auto trades</span><b id="at-closed">0</b></div>
             <div><span>Auto net P&amp;L (after charges)</span><b id="at-pnl">₹0</b></div>
           </div>
-          <div class="at-warn">No strategy is installed, so the auto-trader makes no calls and places no orders. These settings apply to the next strategy.</div>
+          <div class="at-warn">The auto-trader trades the Nifty CPR sweep call only (no other symbol gets a call). To trade one of your saved Backtest settings instead, use the "Saved strategy, live" card above: it runs on its own and does not use these settings.</div>
           <div class="at-actions"><button class="btn btn-ghost btn-sm" id="at-settings-btn">⚙ Settings</button> <button class="btn btn-ghost btn-sm" id="at-preview">Preview what it would do now</button></div>
           <div id="at-preview-out" class="at-preview"></div>
           <div class="at-settings" id="at-settings" style="display:none">
