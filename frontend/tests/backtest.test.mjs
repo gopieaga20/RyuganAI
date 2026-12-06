@@ -138,3 +138,12 @@ test('the chosen sectors are named and at least one is needed', () => {
   assert.match(formProblem({ ...base, sectors: 'all', sector_list: [] }), /at least one sector/);
   assert.equal(formProblem({ ...base, sectors: 'off', sector_list: [] }), null);
 });
+
+test('the VWAP early cross is described and checked', () => {
+  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_early', stop_mode: 'vwap' });
+  assert.match(t, /stop 25 pts beyond the VWAP/);
+  assert.match(t, /enter on the VWAP cross candle \(close ≥ 15 pts beyond, body ≥ half the range, ≤ 2 crosses in 12 candles, VWAP moved ≥ 8 pts in 12 candles from 10:00\) · an opposite cross exits and reverses/);
+  assert.doesNotMatch(sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_early', early_flat: 0, early_reverse: 'off' }), /VWAP moved|reverses/);
+  assert.equal(formProblem({ ...base, strategy: 'vwap_early', stop_mode: 'vwap' }), null);
+  assert.match(formProblem({ ...base, strategy: 'vwap_early', early_chop: 0 }), /Max VWAP crosses/);
+});

@@ -3,11 +3,11 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off' };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on' };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
-  const vw = p.strategy === 'vwap' || p.strategy === 'cpr_vwap';
+  const vw = p.strategy === 'vwap' || p.strategy === 'cpr_vwap' || p.strategy === 'vwap_early';
   const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
     : `stop beyond the ${vw ? 'signal candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
   const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'no target';
@@ -16,7 +16,8 @@ export function sltpText(p) {
   const vwEntry = { hl: 'higher low + breakout', rejection: `rejection (wick ≥ ${p.rej_wick}× body) + green candle`, either: `higher low + breakout or rejection (wick ≥ ${p.rej_wick}× body)` }[p.vwap_entry || 'either'];
   const pull = p.vwap_entry !== 'rejection' && p.vwap_pullback === 'any' ? ' (the higher low may touch the VWAP)' : '';
   const side = p.strategy === 'cpr_vwap' ? (p.cpr_side === 'vwap' ? ' · CE only with the close and the VWAP above the CPR, PE below' : ' · CE only on a close above the CPR, PE below') : '';
-  const entry = vw ? ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
+  const early = p.strategy === 'vwap_early' ? ` · enter on the VWAP cross candle (close ≥ ${p.early_cross}${u} beyond, body ≥ half the range, ≤ ${p.early_chop} crosses in 12 candles${p.early_flat > 0 ? `, VWAP moved ≥ ${p.early_flat}${u} in 12 candles from 10:00` : ''})${p.early_reverse === 'off' ? '' : ' · an opposite cross exits and reverses'}` : '';
+  const entry = early || vw ? early || ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
   const late = p.last_signal && p.last_signal !== '14:30' ? ` · no new trades after ${p.last_signal}` : '';
   const names = (p.sector_list && p.sector_list.length ? p.sector_list : ['Financials', 'IT', 'Energy']).join(', ');
@@ -27,7 +28,7 @@ export function sltpText(p) {
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop'];
+export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);
@@ -45,9 +46,11 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
   if (p.stop_mode === 'points' && !(p.stop_pts > 0)) return 'The stop must be more than 0 points.';
-  if (p.stop_mode === 'vwap' && p.strategy !== 'vwap' && p.strategy !== 'cpr_vwap') return 'The VWAP stop is for the VWAP strategies.';
+  if (p.stop_mode === 'vwap' && !['vwap', 'cpr_vwap', 'vwap_early'].includes(p.strategy)) return 'The VWAP stop is for the VWAP strategies.';
   if (p.stop_mode === 'vwap' && !(p.vwap_stop > 0)) return 'The distance beyond the VWAP must be more than 0.';
   if ((p.strategy === 'vwap' || p.strategy === 'cpr_vwap') && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
+  if (p.strategy === 'vwap_early' && !(Number.isInteger(p.early_chop) && p.early_chop >= 1 && p.early_chop <= 12)) return 'Max VWAP crosses: a whole number from 1 to 12.';
+  if (p.strategy === 'vwap_early' && !(p.early_cross >= 0 && p.early_flat >= 0)) return 'The early cross distances must be 0 or more.';
   if ((p.target_mode === 'points' || p.target_mode === 'sr') && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
   if (p.target_mode === 'sr' && !(p.target_min > 0)) return 'The least move for the support / resistance target must be more than 0.';
   if (p.target_mode === 'rr' && !(p.target_rr > 0)) return 'The target multiple must be more than 0.';

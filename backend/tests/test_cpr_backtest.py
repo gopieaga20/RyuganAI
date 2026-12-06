@@ -390,3 +390,45 @@ def test_upsert_preset_replaces_by_name_and_limits_the_list():
     assert len(cb.upsert_preset(full, "3", {}, "t")) == cb.PRESET_MAX             # replacing one is fine when full
     with pytest.raises(ValueError):
         cb.upsert_preset([], "big", {"x": "y" * 30000}, "t")
+
+
+def early_day(rest=True):
+    """Below the VWAP from 09:15, a strong green 09:30 cross (close about 1.1 above the VWAP), up to 09:45, then a strong red 09:50 cross
+    back down (close about 1.2 below), then quiet below the VWAP to the close."""
+    d = [bar(5, 9, 15, 100, 100.2, 99.0, 99.2), bar(5, 9, 20, 99.2, 99.4, 98.8, 99.0), bar(5, 9, 25, 99.0, 99.2, 98.9, 99.1),
+         bar(5, 9, 30, 99.1, 100.6, 99.05, 100.5), bar(5, 9, 35, 100.5, 100.8, 100.4, 100.7), bar(5, 9, 40, 100.7, 100.9, 100.5, 100.6),
+         bar(5, 9, 45, 100.6, 100.7, 100.5, 100.6), bar(5, 9, 50, 100.6, 100.65, 98.5, 98.6)]
+    if rest:
+        d += [bar(5, (595 + 5 * k) // 60, (595 + 5 * k) % 60, 98.6, 98.7, 98.5, 98.6) for k in range(70)]
+    return d
+
+
+def test_early_cross_signals_on_the_cross_candle_itself():
+    d = early_day(rest=False)
+    s = cb.early_signals(d, weighted=False, cross=0.3, chop=2, flat=0)
+    assert [(x["t"], x["dir"], x["how"]) for x in s] == [(d[3]["t"], 1, "early"), (d[7]["t"], -1, "early")]
+    assert s[0]["extreme"] == 99.05 and s[0]["close"] == 100.5
+    assert cb.early_signals(d, weighted=False, cross=1.5, chop=2, flat=0) == []          # neither close is that far beyond the VWAP
+    assert [x["dir"] for x in cb.early_signals(d, weighted=False, cross=0.3, chop=1, flat=0)] == [1]   # the PE is the second cross in 12 candles
+    weak = [dict(c) for c in d]
+    weak[3]["o"] = 100.2                                                       # body 0.3 of a 1.55 range: not a strong candle
+    assert [x["dir"] for x in cb.early_signals(weak, weighted=False, cross=0.3, chop=2, flat=0)] == [-1]
+
+
+def test_early_cross_skips_a_flat_vwap_from_1000():
+    flat = [bar(5, 9 + (15 + 5 * k) // 60, (15 + 5 * k) % 60, 100, 100.1, 99.9, 100.0) for k in range(10)]     # 09:15-10:00 at 100
+    cross = bar(5, 10, 5, 99.95, 100.9, 99.9, 100.8)
+    dip = bar(5, 10, 0, 100, 100.05, 99.6, 99.7)
+    d = flat[:-1] + [dip, cross]
+    assert cb.early_signals(d, weighted=False, cross=0.3, chop=2, flat=0)[0]["t"] == cross["t"]
+    assert cb.early_signals(d, weighted=False, cross=0.3, chop=2, flat=1.0) == []       # the VWAP barely moved in the last hour
+
+
+def test_early_cross_exits_and_reverses_on_the_opposite_cross():
+    c = session(2) + session(3) + session(4) + early_day()
+    cfg = S(strategy="vwap_early", stop_mode="vwap", vwap_stop=25, early_cross=0.3, early_flat=0, max_trades=2)
+    t = cb.simulate(c, "NIFTY", lot=1, cfg=cfg)["trades"]
+    assert [(x["dir"], x["why"]) for x in t] == [(1, "VWAP flip"), (-1, "15:15")]
+    assert t[0]["entry"] == 100.5 and t[0]["exit"] == 98.6 and t[1]["entry"] == 98.6
+    off = cb.simulate(c, "NIFTY", lot=1, cfg=S(strategy="vwap_early", stop_mode="vwap", vwap_stop=25, early_cross=0.3, early_flat=0, max_trades=2, early_reverse="off"))["trades"]
+    assert [(x["dir"], x["why"]) for x in off] == [(1, "15:15")]                   # ignored: the CE holds to 15:15
