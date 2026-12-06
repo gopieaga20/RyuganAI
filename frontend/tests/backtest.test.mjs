@@ -87,14 +87,14 @@ test('the signal candle colour option is described', () => {
   assert.match(sltpText({ ...SLTP_DEFAULTS, candle: 'match' }), /signal candle red for PE \/ green for CE/);
 });
 
-test('the VWAP strategy is described with its own stop and no CPR-only options', () => {
-  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap', entry: 'rejection', candle: 'match' });
-  assert.match(t, /stop beyond the VWAP-touch candle/);
-  assert.doesNotMatch(t, /rejection|candle red/);
+test('the VWAP strategy is described with its own entry and stop', () => {
+  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap', stop_mode: 'vwap', entry: 'rejection', candle: 'match' });
+  assert.match(t, /stop 25 pts beyond the VWAP/);
+  assert.match(t, /after a VWAP cross: higher low \+ breakout or rejection \(wick ≥ 1× body\), within 12 candles/);
+  assert.doesNotMatch(t, /CPR rejection|candle red/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap', vwap_entry: 'hl' }), /higher low \+ breakout, within/);
   assert.match(sltpText(SLTP_DEFAULTS), /beyond the sweep/);
-});
-
-test('the VWAP touch distance is shown and converts with the unit', () => {
-  assert.match(sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap' }), /touch within 5 pts of the VWAP/);
-  assert.doesNotMatch(sltpText(SLTP_DEFAULTS), /touch within/);
+  assert.match(formProblem({ ...base, stop_mode: 'vwap' }), /VWAP stop is for the VWAP strategy/);
+  assert.equal(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap' }), null);
+  assert.match(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap', vwap_stop: 0 }), /beyond the VWAP/);
 });

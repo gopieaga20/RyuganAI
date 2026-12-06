@@ -265,29 +265,33 @@ def test_the_candle_colour_option_needs_a_green_candle_for_a_ce():
     assert r["trades"] == [] and r["days"][-1]["skipped"] >= 1
 
 
-def test_vwap_bounce_signals():
-    # 09:15-09:25 climb (VWAP lags under the price), 09:30 dips to the VWAP and closes back above it green: a CE; 09:35 is a plain candle
-    day = [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5), bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0),
-           bar(5, 9, 30, 101.6, 102.3, 100.9, 102.1), bar(5, 9, 35, 102.1, 102.4, 102.0, 102.2)]
-    s = cb.vwap_signals(day, weighted=False)
-    assert [(x["t"], x["dir"], x["extreme"], x["close"]) for x in s] == [(day[3]["t"], 1, 100.9, 102.1)]
-    red = [dict(c) for c in day]
-    red[3]["o"] = 102.2                                                    # the same touch as a red candle: no CE
-    assert cb.vwap_signals(red, weighted=False) == []
-    mirror = [{**c, "o": 200 - c["o"], "h": 200 - c["l"], "l": 200 - c["h"], "c": 200 - c["c"]} for c in day]
-    assert [(x["dir"], x["extreme"]) for x in cb.vwap_signals(mirror, weighted=False)] == [(-1, 99.1)]
+def vwap_day(c4=(100.7, 100.75, 100.0, 100.1)):
+    """Below the VWAP, a 09:25 cross (low 98.9), 09:30 up, 09:35 the pullback (c4), 09:40 a green close above the previous high."""
+    return [bar(5, 9, 15, 100, 100.2, 99.0, 99.2), bar(5, 9, 20, 99.2, 99.4, 98.8, 99.0), bar(5, 9, 25, 99.0, 100.5, 98.9, 100.4),
+            bar(5, 9, 30, 100.4, 100.8, 100.3, 100.7), bar(5, 9, 35, *c4), bar(5, 9, 40, 100.1, 100.9, 100.05, 100.85)]
 
 
-def test_the_vwap_strategy_trades_from_the_touch_candle():
-    c = session(2) + session(3) + session(4) + [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5),
-         bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0), bar(5, 9, 30, 101.6, 102.3, 100.9, 102.1)] + \
-        [bar(5, (575 + 5 * k) // 60, (575 + 5 * k) % 60, 102.2, 102.3, 102.1, 102.2) for k in range(70)]
-    t = cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="vwap", unit="pct", buffer=0.1, min_risk=0.1, max_risk=5))["trades"]
-    assert len(t) == 1 and t[0]["dir"] == 1 and t[0]["signal_t"] == bar(5, 9, 30, 0, 0, 0, 0)["t"] and t[0]["stop"] < 100.9
+def test_vwap_cross_then_higher_low_breakout():
+    d = vwap_day()
+    s = cb.vwap_signals(d, weighted=False, mode="hl")
+    assert [(x["t"], x["dir"], x["how"], x["breakout_t"]) for x in s] == [(d[5]["t"], 1, "hl", d[2]["t"])]
+    assert s[0]["vwap"] < 100.85
+    assert cb.vwap_signals(d, weighted=False, mode="rejection") == []        # no rejection candle that day
+    assert cb.vwap_signals(vwap_day((100.7, 100.75, 98.5, 100.1)), weighted=False, mode="hl") == []   # the pullback broke the cross low: no HL
+    mirror = [{**c, "o": 200 - c["o"], "h": 200 - c["l"], "l": 200 - c["h"], "c": 200 - c["c"]} for c in d]
+    assert [(x["dir"], x["how"]) for x in cb.vwap_signals(mirror, weighted=False, mode="hl")] == [(-1, "hl")]
 
 
-def test_vwap_touch_tolerance():
-    day = [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5), bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0),
-           bar(5, 9, 30, 101.6, 102.3, 101.6, 102.1)]                       # the low stops short of the VWAP (about 101.1)
-    assert cb.vwap_signals(day, weighted=False) == []
-    assert [x["dir"] for x in cb.vwap_signals(day, weighted=False, tol=0.6)] == [1]
+def test_vwap_rejection_then_green_candle():
+    d = vwap_day((100.7, 100.8, 100.0, 100.75))                              # 09:35: a long lower wick, a tiny body
+    assert [(x["t"], x["how"]) for x in cb.vwap_signals(d, weighted=False, mode="rejection")] == [(d[5]["t"], "rejection")]
+    assert [x["how"] for x in cb.vwap_signals(d, weighted=False, mode="either")] == ["hl"]     # both on the same candle: the HL counts
+
+
+def test_the_vwap_stop_sits_beyond_the_vwap():
+    flat = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 100.9, 101.0, 100.85, 100.9) for k in range(1, 70)]
+    c = session(2) + session(3) + session(4) + vwap_day() + flat
+    sig = cb.vwap_signals(vwap_day(), weighted=True, mode="hl")[0]
+    t = cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="vwap", vwap_entry="hl", stop_mode="vwap", unit="pct", vwap_stop=0.5))["trades"]
+    assert len(t) == 1 and t[0]["dir"] == 1 and t[0]["why"] == "15:15"
+    assert t[0]["stop"] == pytest.approx(sig["vwap"] - 0.5 * 100.85 / 100, abs=0.01)

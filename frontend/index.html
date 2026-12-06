@@ -533,8 +533,8 @@
           <div class="card">
             <div class="card-title">Period and costs</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-              <div class="fg"><label title="CPR sweep: the installed strategy. VWAP bounce: a candle touches the VWAP and closes back on the trend side (green for CE above the VWAP, red for PE below)">Strategy</label><select id="cbt-strategy">
-                <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP bounce</option></select></div>
+              <div class="fg"><label title="CPR sweep: the installed strategy. VWAP cross: after a close across the VWAP, a higher low and a breakout of the previous high, or a rejection candle then a green one (mirror for PE)">Strategy</label><select id="cbt-strategy">
+                <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP cross</option></select></div>
               <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
               <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
               <div class="fg"><label>Bid-ask spread (%)</label><input type="number" id="cbt-spread" value="0.5" min="0" max="10" step="0.5" style="width:80px"></div>
@@ -558,10 +558,11 @@
             <button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" style="margin-left:auto">Strategy defaults</button></div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
             <div class="fg"><label>Distances in</label><select id="cbt-unit"><option value="pct">% of price (any symbol)</option><option value="pts">Nifty points</option></select></div>
-            <div class="fg"><label>Stop-loss</label><select id="cbt-stop-mode"><option value="sweep">Beyond the sweep (strategy)</option><option value="points">Fixed points from entry</option></select></div>
+            <div class="fg"><label>Stop-loss</label><select id="cbt-stop-mode"><option value="sweep">Beyond the sweep (strategy)</option><option value="points">Fixed points from entry</option><option value="vwap">Beyond the VWAP (VWAP strategy)</option></select></div>
             <div class="fg cbt-sweep"><label>Buffer beyond the sweep (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-buffer" value="5" min="0" max="200" step="any" style="width:90px"></div>
             <div class="fg cbt-sweep"><label>Least stop (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-min-risk" value="15" min="0" max="1000" step="any" style="width:90px"></div>
             <div class="fg cbt-sweep"><label>Widest stop, else skip (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-max-risk" value="150" min="0" max="2000" step="any" style="width:90px"></div>
+            <div class="fg cbt-vstop" style="display:none"><label title="CE: this far below the VWAP at the signal candle; PE: above it">Beyond the VWAP by (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-vwap-stop" value="25" min="0" max="2000" step="any" style="width:90px"></div>
             <div class="fg cbt-fixed" style="display:none"><label>Stop (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-stop-pts" value="30" min="0" max="2000" step="any" style="width:90px"></div>
           </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
@@ -577,7 +578,8 @@
               <option value="structure">Wait for a higher low (CE) / lower high (PE)</option></select></div>
             <div class="fg"><label title="The strategy takes the sweep candle whatever its colour">Signal candle colour</label><select id="cbt-candle"><option value="any">Any (strategy)</option>
               <option value="match">Red for PE, green for CE</option></select></div>
-            <div class="fg cbt-vwap" style="display:none"><label title="A low this close above the VWAP (a high this close below it for PE) still counts as a touch">Touch within (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-vwap-tol" value="5" min="0" max="1000" step="any" style="width:80px"></div>
+            <div class="fg cbt-vwap" style="display:none"><label title="After a close across the VWAP">VWAP entry</label><select id="cbt-vwap-entry"><option value="either">Higher low breakout or rejection</option>
+              <option value="hl">Higher low, green close above the previous high</option><option value="rejection">Rejection candle, then the next green candle</option></select></div>
             <div class="fg cbt-rej" style="display:none"><label>Wick at least × body</label><input type="number" id="cbt-rej-wick" value="1" min="0" max="10" step="0.5" style="width:80px"></div>
             <div class="fg cbt-rej-wait" style="display:none"><label>Wait up to (candles)</label><input type="number" id="cbt-rej-wait" value="12" min="1" max="60" step="1" style="width:80px"></div>
             <div class="fg"><label>Trailing stop</label><select id="cbt-trail-mode"><option value="none">Off (strategy)</option>
