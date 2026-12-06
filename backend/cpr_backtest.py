@@ -35,7 +35,7 @@ and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at th
 use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
 "cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: skip a signal whose candle already closed that far beyond the cross candle's close; 2 rules_early: a cross candle
-with an open-to-close body of that many points is entered at once (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
+whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
 (strong_hammer(): tail >= that x body and 60% of the range) the stop is its low / high instead of the VWAP stop. "cpr_vwap_late" = CPR + VWAP with a late-entry skip: the CPR + VWAP signals, dropped when the signal candle has already closed late_move or more beyond the
 close of the VWAP cross (breakout) candle in the trade's direction (price has run, the entry would chase it). "cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
@@ -146,7 +146,7 @@ class Settings:
     early_flat: float = 8.0           # vwap_early: from 10:00, skip when the VWAP moved less than this over the last 12 candles (0 = off)
     late_move: float = 40.0           # cpr_vwap_late: skip the signal when its candle closed this far or more beyond the cross candle's close
     rules_move: float = 25.0          # cpr_vwap_rules, rule 1: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
-    rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle with an open-to-close body of at least this is entered at once, no retest (0 = off)
+    rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle (the signal candle) whose high-to-low move is at least this is entered at the next candle, no retest (0 = off)
     rules_break: int = 3              # cpr_vwap_rules, rule 3: enter when price trades beyond the signal candle's high (CE) / low (PE) within this many candles (0 = off: next open)
     rules_move_on: bool = True        # cpr_vwap_rules: one switch for each rule (off keeps the number but ignores the rule)
     rules_early_on: bool = True
@@ -346,7 +346,7 @@ def _vwap_line(today: list, weighted: bool) -> list:
 
 
 def rules_signals(today: list, weighted: bool, mode: str, wick: float, wait: int, hl_beyond: bool, big_body: float) -> list:
-    """CPR + VWAP rules, rule 2: the VWAP cross signals (vwap_signals) plus, for every cross candle (a close across the VWAP) whose open-to-close body in the
+    """CPR + VWAP rules, rule 2: the VWAP cross signals (vwap_signals) plus, for every cross candle (a close across the VWAP) whose high-to-low move in the
     cross direction is at least `big_body` (0 = off), an early signal on that candle itself (how "early"; entered at the next open, no retest). A cross that gave
     an early signal gives no later one. Signal candles start 09:30-14:30."""
     base = vwap_signals(today, weighted, mode, wick, wait, hl_beyond)
@@ -357,7 +357,7 @@ def rules_signals(today: list, weighted: bool, mode: str, wick: float, wait: int
     for i in range(1, len(today)):
         c, p, v = today[i], today[i - 1], vw[i]
         d = 1 if p["c"] < vw[i - 1] and c["c"] > v else -1 if p["c"] > vw[i - 1] and c["c"] < v else 0
-        if d and d * (c["c"] - c["o"]) >= big_body and cs.FIRST_MIN <= _minute(c) <= cs.LAST_MIN:
+        if d and c["h"] - c["l"] >= big_body and cs.FIRST_MIN <= _minute(c) <= cs.LAST_MIN:
             early[c["t"]] = {"t": c["t"], "dir": d, "extreme": c["l"] if d > 0 else c["h"], "close": c["c"], "vwap": round(v, 2), "breakout_t": c["t"], "how": "early"}
     return sorted([s for s in base if s["breakout_t"] not in early] + list(early.values()), key=lambda s: s["t"])
 

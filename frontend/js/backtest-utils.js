@@ -29,7 +29,7 @@ export function sltpText(p) {
   const chase = p.strategy === 'cpr_vwap_late' ? ` · no entry if the signal candle already closed ${p.late_move}${u}+ beyond the cross candle's close` : '';
   const rules = p.strategy === 'cpr_vwap_rules' ? [
     p.rules_move_on !== false && p.rules_move > 0 ? ` · no entry if the signal candle already closed ${p.rules_move}${u}+ beyond the cross candle's close` : '',
-    p.rules_early_on !== false && p.rules_early > 0 ? ` · a cross candle with a ${p.rules_early}${u}+ body is entered at once` : '',
+    p.rules_early_on !== false && p.rules_early > 0 ? ` · a signal candle that moved ${p.rules_early}${u}+ (high to low) is entered at the next candle` : '',
     p.rules_break_on !== false && p.rules_break > 0 ? ` · enter when price breaks the signal candle's high (CE) / low (PE) within ${p.rules_break} candles` : '',
     p.rules_hammer_on !== false && p.rules_hammer > 0 ? ` · stop at the low / high of a strong hammer / inverted hammer signal candle (tail ≥ ${p.rules_hammer}× body)` : ''].join('') : '';
   return `${stop} · ${tgt}${trail}${entry}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;

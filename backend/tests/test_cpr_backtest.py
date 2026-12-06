@@ -519,15 +519,26 @@ def shifted_day(minutes=15):
 
 
 def test_rule_2_a_strong_cross_candle_is_entered_at_once_without_the_retest():
-    d, tail = shifted_day()                                                 # the 09:40 cross candle: open 99.0, close 100.4 (body 1.4); the retest signal is at 09:55
+    d, tail = shifted_day()                                                 # the 09:40 cross candle: open 99.0, close 100.4 (range 1.6, body 1.4); the retest signal is at 09:55
     base = cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=0)
     assert [(s["t"], s["how"]) for s in base] == [(d[5]["t"], "hl")]
     early = cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=1.0)
     assert [(s["t"], s["dir"], s["how"], s["breakout_t"]) for s in early] == [(d[2]["t"], 1, "early", d[2]["t"])]       # the retest signal of that cross is dropped
-    assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=1.5)] == ["hl"]                  # the body is not big enough: as before
+    assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=1.7)] == ["hl"]                  # the whole move (1.6) is not big enough: as before
     t = rules_run(d, rules_cfg(rules_early=1.0), tail)
     assert len(t) == 1 and t[0]["entry"] == 100.4 and t[0]["entry_t"] == d[3]["t"]                                     # in at the next open (09:45), not after the retest
     assert rules_run(d, rules_cfg(), tail)[0]["entry_t"] == tail[0]["t"]                                                # rule off: in after the retest signal, at the next open (10:00)
+
+
+def test_rule_2_measures_the_whole_candle_move_not_just_the_body():
+    d, tail = shifted_day()
+    c = d[2]
+    rng = round(c["h"] - c["l"], 4)
+    body = round(abs(c["c"] - c["o"]), 4)
+    assert rng > body                                                       # wicks make the range bigger, so a limit between the two separates them
+    limit = (rng + body) / 2
+    assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=limit)] == ["early"]
+    assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=rng + 0.01)] == ["hl"]
 
 
 def test_rule_1_rejects_a_signal_that_already_ran_from_the_cross_candle():
