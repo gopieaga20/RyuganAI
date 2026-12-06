@@ -28,6 +28,12 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   Timeframe (request option tf, backtest only): 5 (the strategy), 10, 15, 30 or 60-minute candles, built from the 5-minute candles from 09:15
   (resample()); the same rules then run on those candles (signal candles starting 09:30-14:30, out from the candle starting 15:15).
 
+Strategy (backtest only): "cpr" = the CPR sweep above. "vwap" = VWAP bounce (vwap_signals()): the previous candle closed above its VWAP, this candle's
+low touches the VWAP (at or below it, or within vwap_tol above it) and it closes back above it, green: a CE (PE: the mirror below the VWAP, a red candle whose high touches it).
+The VWAP is the day's running one, as the CPR sweep computes it. The touch candle's low (high for a PE) is the sweep stop's extreme, so the stop
+settings work the same (beyond it + buffer, least / widest stop); the entry modes and the candle colour option are CPR-only. Levels for the
+room check and the "next level" target are still the day's CPR levels.
+
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
 of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a round trip and a bid-ask spread on the premium.
 """
@@ -112,6 +118,8 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP bounce)
+    vwap_tol: float = 5.0             # VWAP bounce: the low (high) may stop this far short of the VWAP and still count as a touch
 
 
 def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
@@ -215,6 +223,24 @@ def structure(today: list, sig: dict, levels: dict, cfg: Settings) -> Optional[t
     return None
 
 
+def vwap_signals(today: list, weighted: bool, tol: float = 0.0) -> list:
+    """VWAP bounce signals for one session: [{t, dir, extreme, close}] in time order (signal candles starting 09:30-14:30).
+    tol: price units; a low within tol above the VWAP (a high within tol below it for a PE) counts as a touch."""
+    out, total, weight, prev = [], 0.0, 0.0, None
+    for c in today:
+        w = (c.get("v") or 1) if weighted else 1
+        total += (c["h"] + c["l"] + c["c"]) / 3 * w
+        weight += w
+        vwap = total / weight
+        if prev is not None and cs.FIRST_MIN <= _minute(c) <= cs.LAST_MIN:
+            if prev[0]["c"] > prev[1] and c["l"] <= vwap + tol and vwap < c["c"] and c["c"] > c["o"]:
+                out.append({"t": c["t"], "dir": 1, "extreme": c["l"], "close": c["c"]})
+            elif prev[0]["c"] < prev[1] and c["h"] >= vwap - tol and vwap > c["c"] and c["c"] < c["o"]:
+                out.append({"t": c["t"], "dir": -1, "extreme": c["h"], "close": c["c"]})
+        prev = (c, vwap)
+    return out
+
+
 def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, start: Optional[dt.date] = None, end: Optional[dt.date] = None,
              cfg: Optional[Settings] = None) -> dict:
     """candles: 5-minute candles {t (s), o, h, l, c, v}, oldest first, covering the period plus a few sessions before it.
@@ -232,15 +258,19 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        for sig in r["signals"]:
+        vw = cfg.strategy == "vwap"
+        tol = cfg.vwap_tol * scale(und, today[0]["o"], cfg) if vw and today else 0.0
+        for sig in (vwap_signals(today, und != cs.UNDERLYING, tol) if vw else r["signals"]):
             if sig["t"] < free_from:
                 continue
-            if cfg.candle == "match":
+            if cfg.candle == "match" and not vw:
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
                 if sc is None or sig["dir"] * (sc["c"] - sc["o"]) <= 0:              # a PE needs a red candle, a CE a green one
                     row["skipped"] += 1
                     continue
-            if cfg.entry == "rejection":
+            if vw:
+                pass
+            elif cfg.entry == "rejection":
                 rc = rejection(today, sig, r["levels"], und != cs.UNDERLYING, cfg) if r["levels"] else None
                 if rc is None:
                     row["skipped"] += 1
@@ -381,6 +411,8 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
+    strategy: Literal["cpr", "vwap"] = "cpr"
+    vwap_tol: float = Field(default=5.0, ge=0, le=1000)
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)

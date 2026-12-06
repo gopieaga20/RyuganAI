@@ -263,3 +263,31 @@ def test_the_candle_colour_option_needs_a_green_candle_for_a_ce():
     assert len(cb.simulate(red, "NIFTY", lot=10, cfg=S())["trades"]) == 1    # the strategy takes it
     r = cb.simulate(red, "NIFTY", lot=10, cfg=S(candle="match"))
     assert r["trades"] == [] and r["days"][-1]["skipped"] >= 1
+
+
+def test_vwap_bounce_signals():
+    # 09:15-09:25 climb (VWAP lags under the price), 09:30 dips to the VWAP and closes back above it green: a CE; 09:35 is a plain candle
+    day = [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5), bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0),
+           bar(5, 9, 30, 101.6, 102.3, 100.9, 102.1), bar(5, 9, 35, 102.1, 102.4, 102.0, 102.2)]
+    s = cb.vwap_signals(day, weighted=False)
+    assert [(x["t"], x["dir"], x["extreme"], x["close"]) for x in s] == [(day[3]["t"], 1, 100.9, 102.1)]
+    red = [dict(c) for c in day]
+    red[3]["o"] = 102.2                                                    # the same touch as a red candle: no CE
+    assert cb.vwap_signals(red, weighted=False) == []
+    mirror = [{**c, "o": 200 - c["o"], "h": 200 - c["l"], "l": 200 - c["h"], "c": 200 - c["c"]} for c in day]
+    assert [(x["dir"], x["extreme"]) for x in cb.vwap_signals(mirror, weighted=False)] == [(-1, 99.1)]
+
+
+def test_the_vwap_strategy_trades_from_the_touch_candle():
+    c = session(2) + session(3) + session(4) + [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5),
+         bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0), bar(5, 9, 30, 101.6, 102.3, 100.9, 102.1)] + \
+        [bar(5, (575 + 5 * k) // 60, (575 + 5 * k) % 60, 102.2, 102.3, 102.1, 102.2) for k in range(70)]
+    t = cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="vwap", unit="pct", buffer=0.1, min_risk=0.1, max_risk=5))["trades"]
+    assert len(t) == 1 and t[0]["dir"] == 1 and t[0]["signal_t"] == bar(5, 9, 30, 0, 0, 0, 0)["t"] and t[0]["stop"] < 100.9
+
+
+def test_vwap_touch_tolerance():
+    day = [bar(5, 9, 15, 100, 101, 99.5, 100.8), bar(5, 9, 20, 100.8, 101.6, 100.7, 101.5), bar(5, 9, 25, 101.5, 102.2, 101.4, 102.0),
+           bar(5, 9, 30, 101.6, 102.3, 101.6, 102.1)]                       # the low stops short of the VWAP (about 101.1)
+    assert cb.vwap_signals(day, weighted=False) == []
+    assert [x["dir"] for x in cb.vwap_signals(day, weighted=False, tol=0.6)] == [1]

@@ -3,23 +3,24 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any' };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_tol: 5 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
-  const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : `stop beyond the sweep +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
+  const vw = p.strategy === 'vwap';
+  const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : `stop beyond the ${vw ? 'VWAP-touch candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
   const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level' }[p.target_mode] || 'no target';
   const trail = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}`
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
-  const entry = p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
+  const entry = vw ? ` · touch within ${p.vwap_tol}${u} of the VWAP` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
   const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
-  const colour = p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
+  const colour = !vw && p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
   return `${stop} · ${tgt}${trail}${entry}${colour}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'room_min', 'trail_trigger', 'trail_gap'];
+export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_tol'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);
