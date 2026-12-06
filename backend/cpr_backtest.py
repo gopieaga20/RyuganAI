@@ -9,7 +9,8 @@ cpr_sweep.evaluate() and every stop from cpr_sweep.plan(), so this simulates exa
 The stop and target can be changed for the backtest only (Settings; the defaults are the live rules, so a default run IS the paper test):
   stop "sweep" (the strategy: the sweep's extreme + a buffer, at least min_risk, skip the signal when wider than max_risk) or "points" (fixed
   points from the entry); target "none" (the strategy: hold to the stop or 15:15), "points", "rr" (a multiple of the risk) or "level" (the next
-  resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low); room_min > 0 skips a trade whose next level is closer.
+  resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low) or "sr" (the nearest support / resistance, swing
+  highs / lows of the previous session and today included, at least target_min from the entry; none that far = no target); room_min > 0 skips a trade whose next level is closer.
   unit "pts": Nifty points, other symbols scale them by price / 25,000, as the live rules do. unit "pct": every distance (buffer, least / widest
   stop, fixed stop, fixed target, room) is a percentage of the symbol's own price, Nifty included.
   trail "breakeven": once the trade is trail_trigger in profit, the stop moves to the entry; "trail": from then on the stop follows the best
@@ -107,7 +108,8 @@ class Settings:
     min_risk: float = cs.MIN_RISK
     max_risk: float = cs.MAX_RISK
     stop_pts: float = 30.0
-    target_mode: str = "points" if cs.TARGET_PTS else "none"     # none | points | rr | level (default: the live rule)
+    target_mode: str = "points" if cs.TARGET_PTS else "none"     # none | points | rr | level | sr (default: the live rule)
+    target_min: float = 30.0          # target "sr": the nearest support / resistance at least this far from the entry
     target_pts: float = cs.TARGET_PTS or 40.0
     target_rr: float = 2.0
     room_min: float = cs.ROOM_MIN
@@ -157,8 +159,32 @@ def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
     return {"stop": price - d * risk, "risk": risk}
 
 
-def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings) -> Optional[float]:
+def sr_levels(levels: Optional[dict], recent: list) -> list:
+    """Support / resistance prices: the CPR top / bottom, pivot, R1 / S1, R2 / S2, previous day's high / low, and the swing highs / lows
+    (a high / low not exceeded by the 2 candles each side) in `recent` (the previous session and today's candles before the entry)."""
+    out = []
+    if levels:
+        rng = levels["pdh"] - levels["pdl"]
+        out += [levels[k] for k in ("top", "bottom", "pivot", "r1", "s1", "pdh", "pdl")] + [levels["pivot"] + rng, levels["pivot"] - rng]
+    for j in range(2, len(recent) - 2):
+        near = [recent[j + q] for q in (-2, -1, 1, 2)]
+        if recent[j]["h"] >= max(x["h"] for x in near):
+            out.append(recent[j]["h"])
+        if recent[j]["l"] <= min(x["l"] for x in near):
+            out.append(recent[j]["l"])
+    return out
+
+
+def sr_target(entry: float, d: int, prices: list, least: float) -> Optional[float]:
+    """The nearest support / resistance at least `least` (price units) from the entry in the trade's direction, or None."""
+    ahead = [x for x in prices if d * (x - entry) >= least]
+    return (min(ahead) if d > 0 else max(ahead)) if ahead else None
+
+
+def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings, recent: Optional[list] = None) -> Optional[float]:
     k = scale(und, entry, cfg)
+    if cfg.target_mode == "sr":
+        return sr_target(entry, d, sr_levels(levels, recent or []), cfg.target_min * k)
     if cfg.target_mode == "points":
         return entry + d * cfg.target_pts * k
     if cfg.target_mode == "rr":
@@ -305,6 +331,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
     cfg = cfg or Settings()
     out_days, trades = [], []
     for k, day in enumerate(days):
+        k_day = k                                                             # (k is reused below for the unit scale)
         if k < 2 or (start and day < start) or (end and day > end):
             continue
         window = [c for d in days[max(0, k - 3): k + 1] for c in by[d]]       # three earlier sessions: the previous day's levels and recent swings
@@ -358,7 +385,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     if cfg.max_trades <= 1:
                         break
                     continue
-            tgt = target(entry, d, stop, und, r["levels"], cfg)
+            recent = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]] if cfg.target_mode == "sr" else None
+            tgt = target(entry, d, stop, und, r["levels"], cfg, recent)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
@@ -455,7 +483,8 @@ class BacktestReq(BaseModel):
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level"] = "points" if cs.TARGET_PTS else "none"
+    target_mode: Literal["none", "points", "rr", "level", "sr"] = "points" if cs.TARGET_PTS else "none"
+    target_min: float = Field(default=30.0, gt=0, le=5000)
     target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
     room_min: float = Field(default=cs.ROOM_MIN, ge=0, le=1000)

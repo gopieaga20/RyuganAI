@@ -315,3 +315,20 @@ def test_cpr_vwap_keeps_only_signals_beyond_the_cpr():
     cfg = dict(vwap_entry="hl", stop_mode="vwap", unit="pct", vwap_stop=0.5)
     assert len(cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="cpr_vwap", **cfg))["trades"]) == 1
     assert cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="cpr_vwap", cpr_side="vwap", **cfg))["trades"] == []   # the VWAP is under the CPR top
+
+
+def test_sr_target_is_the_nearest_level_past_the_least_distance():
+    assert cb.sr_target(100.0, 1, [101, 104, 130, 99, 135], 30) == 130          # 101 / 104 too close, 99 behind
+    assert cb.sr_target(100.0, -1, [95, 69, 60, 120], 30) == 69
+    assert cb.sr_target(100.0, 1, [101, 110], 30) is None
+    recent = [{"h": h, "l": h - 2} for h in (10, 11, 15, 12, 11, 13, 14)]
+    p = cb.sr_levels(None, recent)
+    assert 15 in p and 9 in p                                                   # the swing high at 15, the swing low (11 - 2) of the dip
+    L = {"top": 1, "bottom": 2, "pivot": 3, "r1": 4, "s1": 5, "pdh": 10, "pdl": 0}
+    assert set(cb.sr_levels(L, [])) == {1, 2, 3, 4, 5, 10, 0, 13, -7}
+
+
+def test_the_sr_target_ends_a_trade():
+    c = candles(lambda k: 100.6 + 0.01 * k)                                     # a CE from 09:50 at about 100.6, rising 0.01 a candle
+    t = cb.simulate(c, "NIFTY", lot=10, cfg=S(target_mode="sr", unit="pct", target_min=0.3))["trades"]
+    assert len(t) == 1 and t[0]["target"] == pytest.approx(101.0) and t[0]["why"] == "Target"   # the previous day's high, 101 (R1 is about 101 too)
