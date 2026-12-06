@@ -295,3 +295,9 @@ def test_the_vwap_stop_sits_beyond_the_vwap():
     t = cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="vwap", vwap_entry="hl", stop_mode="vwap", unit="pct", vwap_stop=0.5))["trades"]
     assert len(t) == 1 and t[0]["dir"] == 1 and t[0]["why"] == "15:15"
     assert t[0]["stop"] == pytest.approx(sig["vwap"] - 0.5 * 100.85 / 100, abs=0.01)
+
+
+def test_a_pullback_through_the_vwap_is_no_higher_low():
+    d = vwap_day((100.7, 100.75, 99.6, 100.1))          # the 09:35 pullback low (99.6) is above the cross low (98.9) but below the VWAP (about 99.8)
+    assert cb.vwap_signals(d, weighted=False, mode="hl") == []
+    assert [x["how"] for x in cb.vwap_signals(d, weighted=False, mode="hl", hl_beyond=False)] == ["hl"]

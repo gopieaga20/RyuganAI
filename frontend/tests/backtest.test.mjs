@@ -98,3 +98,9 @@ test('the VWAP strategy is described with its own entry and stop', () => {
   assert.equal(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap' }), null);
   assert.match(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap', vwap_stop: 0 }), /beyond the VWAP/);
 });
+
+test('the VWAP pullback setting is described only when relaxed', () => {
+  const v = { ...SLTP_DEFAULTS, strategy: 'vwap' };
+  assert.doesNotMatch(sltpText(v), /may touch/);
+  assert.match(sltpText({ ...v, vwap_pullback: 'any' }), /the higher low may touch the VWAP/);
+});

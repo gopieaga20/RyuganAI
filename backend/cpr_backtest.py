@@ -121,6 +121,7 @@ class Settings:
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP bounce)
     vwap_entry: str = "either"        # VWAP strategy: hl (higher low + breakout) | rejection (rejection candle, then a green one) | either
     vwap_stop: float = 25.0           # stop_mode "vwap": the stop this far beyond the VWAP at the signal candle
+    vwap_pullback: str = "beyond"     # VWAP higher low: beyond (the pullback must not trade through the VWAP) | any
 
 
 def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Settings) -> float:
@@ -227,12 +228,13 @@ def structure(today: list, sig: dict, levels: dict, cfg: Settings) -> Optional[t
     return None
 
 
-def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float = 1.0, wait: int = 12) -> list:
+def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float = 1.0, wait: int = 12, hl_beyond: bool = True) -> list:
     """VWAP cross signals for one session: [{t, dir, extreme, close, vwap, breakout_t}] in time order (signal candles starting 09:30-14:30).
     CE: a candle closes above the VWAP after the previous one closed below it (the cross). Within `wait` candles, while no candle closes back
     below the VWAP, either
-      "hl": a pullback (a candle with a lower low than the one before) whose low stays above the cross candle's low, then a green candle that
-            closes above the previous candle's high, or
+      "hl": a pullback (a candle with a lower low than the one before) whose low stays above the cross candle's low AND above the VWAP
+            (hl_beyond; a pullback that trades through the VWAP ends the HL path until the next cross), then a green candle that closes
+            above the previous candle's high, or
       "rejection": a candle above the VWAP whose lower wick is at least `wick` x its body and 40% of its range, then the next green candle.
     The signal is that last candle (entry at the next open); one signal per cross. PE: the mirror. "either": whichever comes first."""
     out, vw, total, weight = [], [], 0.0, 0.0
@@ -250,7 +252,7 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
             d, got = setup["d"], None
             lo, hi = (c["l"], p["h"]) if d > 0 else (c["h"], p["l"])            # this candle's pullback side, the previous candle's breakout side
             green = d * (c["c"] - c["o"]) > 0
-            if mode in ("hl", "either") and setup["hl"] is not None and green and d * (c["c"] - hi) > 0:
+            if mode in ("hl", "either") and setup["hl"] is not None and setup["hl_ok"] and green and d * (c["c"] - hi) > 0:
                 got = "hl"
             if not got and mode in ("rejection", "either") and setup["rej"] and green:
                 got = "rejection"
@@ -262,6 +264,8 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
                 continue
             if d * (lo - (p["l"] if d > 0 else p["h"])) < 0:                   # a lower low (CE) / higher high (PE): the pullback
                 setup["hl"] = lo if setup["hl"] is None else (min if d > 0 else max)(setup["hl"], lo)
+                if hl_beyond and d * (lo - v) <= 0:                             # the pullback came back through the VWAP
+                    setup["hl_ok"] = False
                 if d * (setup["hl"] - setup["x"]) <= 0:                         # not a higher low (lower high): the setup fails
                     setup = None
                     continue
@@ -270,7 +274,7 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
         if not setup:
             d = 1 if p["c"] < vw[i - 1] and c["c"] > v else -1 if p["c"] > vw[i - 1] and c["c"] < v else 0
             if d:
-                setup = {"d": d, "i": i, "t": c["t"], "x": c["l"] if d > 0 else c["h"], "hl": None, "rej": _rejection(c, d, v, wick)}
+                setup = {"d": d, "i": i, "t": c["t"], "x": c["l"] if d > 0 else c["h"], "hl": None, "hl_ok": True, "rej": _rejection(c, d, v, wick)}
     return out
 
 
@@ -299,7 +303,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
         vw = cfg.strategy == "vwap"
-        for sig in (vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait) if vw else r["signals"]):
+        for sig in (vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]):
             if sig["t"] < free_from:
                 continue
             if cfg.candle == "match" and not vw:
@@ -453,6 +457,7 @@ class BacktestReq(BaseModel):
     strategy: Literal["cpr", "vwap"] = "cpr"
     vwap_entry: Literal["hl", "rejection", "either"] = "either"
     vwap_stop: float = Field(default=25.0, gt=0, le=2000)
+    vwap_pullback: Literal["beyond", "any"] = "beyond"
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
