@@ -434,54 +434,29 @@ def test_early_cross_exits_and_reverses_on_the_opposite_cross():
     assert [(x["dir"], x["why"]) for x in off] == [(1, "15:15")]                   # ignored: the CE holds to 15:15
 
 
-def vol_day(after):
-    """Below the VWAP, a 09:25 cross (low 98.9), 09:30 up, 09:35 a pullback, 09:40 a green close above the previous high (the CE signal), then `after` candles
-    from 09:45 (the entry candle) and quiet candles at 100.85 to the close."""
-    d = vwap_day()
-    t = 9 * 60 + 45
-    for k, (o, h, l, c) in enumerate(after):
-        d.append(bar(5, (t + 5 * k) // 60, (t + 5 * k) % 60, o, h, l, c))
-    n = len(after)
-    d += [bar(5, (t + 5 * (n + j)) // 60, (t + 5 * (n + j)) % 60, 100.85, 100.9, 100.8, 100.85) for j in range(70)]
-    return d
+
+def late_trades(cfg):
+    flat = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 100.9, 101.0, 100.85, 100.9) for k in range(1, 70)]
+    return cb.simulate(session(2) + session(3) + session(4) + vwap_day() + flat, "NIFTY", lot=1, cfg=cfg)["trades"]
 
 
-def vol_cfg(**kw):
-    return S(strategy="cpr_vwap_vol", stop_mode="vwap", vwap_stop=25, cpr_side="close", unit="pts", vol_range=1.5, room_min=0, **kw)
+def late_cfg(strategy, **kw):
+    return S(strategy=strategy, vwap_entry="hl", stop_mode="vwap", vwap_stop=25, unit="pts", room_min=0, cpr_side="close", **kw)
 
 
-def vol_trades(after, cfg):
-    c = session(2) + session(3) + session(4) + vol_day(after)
-    # CPR levels of the day come from the earlier sessions around 100: the 100.85 close is above the CPR top
-    return cb.simulate(c, "NIFTY", lot=1, cfg=cfg)["trades"]
+def test_no_late_entry_skips_a_signal_that_already_ran_from_the_cross_candle():
+    # the cross candle (09:25) closes 100.4, the 09:40 signal candle closes 100.85: it has moved 0.45 beyond it
+    assert len(late_trades(late_cfg("cpr_vwap"))) == 1
+    assert len(late_trades(late_cfg("cpr_vwap_late", late_move=0.46))) == 1               # 0.45 < 0.46: still taken
+    r = late_trades(late_cfg("cpr_vwap_late", late_move=0.44))
+    assert r == []                                                                         # 0.45 >= 0.44: skipped
+    assert late_trades(late_cfg("cpr_vwap_late", late_move=0.2)) == []
 
 
-def test_volatile_candle_then_a_close_below_its_low_exits_a_ce():
-    after = [(100.85, 100.9, 100.8, 100.85),               # 09:45 entry candle, quiet
-             (100.85, 101.7, 100.1, 101.5),                # 09:50 volatile (range 1.6): the exit level is its low 100.1
-             (101.5, 101.6, 100.0, 100.05),                # 09:55 dips through the level but the test is the close: closes at 100.05 < 100.1
-             (100.05, 100.2, 99.9, 100.1)]
-    t = vol_trades(after, vol_cfg())
-    assert len(t) == 1 and t[0]["why"] == "Volatile exit" and t[0]["exit"] == 100.05 and t[0]["exit_t"] == bar(5, 9, 55, 0, 0, 0, 0)["t"]
-
-
-def test_a_wick_through_the_level_is_ignored_unless_the_break_is_touch():
-    after = [(100.85, 100.9, 100.8, 100.85), (100.85, 101.7, 100.1, 101.5),
-             (101.5, 101.6, 100.0, 100.4)]                 # 09:55 wicks through 100.1 but closes above it
-    assert vol_trades(after, vol_cfg())[0]["why"] == "15:15"
-    t = vol_trades(after, vol_cfg(vol_break="touch"))
-    assert t[0]["why"] == "Volatile exit" and t[0]["exit"] == 100.1
-
-
-def test_a_quiet_candle_or_a_small_range_sets_no_exit_level():
-    after = [(100.85, 100.9, 100.8, 100.85), (100.85, 101.0, 100.6, 100.9), (100.9, 101.0, 100.3, 100.4)]       # no range reaches 1.5
-    assert vol_trades(after, vol_cfg())[0]["why"] == "15:15"
-    assert vol_trades(after, S(strategy="cpr_vwap", stop_mode="vwap", vwap_stop=25, unit="pts", room_min=0))[0]["why"] == "15:15"      # plain CPR + VWAP never has it
-
-
-def test_a_pe_exits_when_a_volatile_candles_high_is_broken():
-    c = session(2) + session(3) + session(4) + vol_day([(100.85, 100.9, 100.8, 100.85), (100.85, 101.7, 100.1, 101.5), (101.5, 101.6, 100.0, 100.05)])
+def test_no_late_entry_counts_only_the_move_in_the_trades_direction():
+    c = session(2) + session(3) + session(4) + vwap_day()
     mirror = [{**x, "o": 200 - x["o"], "h": 200 - x["l"], "l": 200 - x["h"], "c": 200 - x["c"]} for x in c]
-    t = cb.simulate(mirror, "NIFTY", lot=1, cfg=vol_cfg())["trades"]
-    assert len(t) == 1 and t[0]["dir"] == -1 and t[0]["why"] == "Volatile exit"        
-    assert t[0]["exit"] == pytest.approx(200 - 100.05)                                       # the mirrored 09:55 closes at 99.95 > 99.9, the 09:50 candle's high
+    flat = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 99.1, 99.15, 99.0, 99.1) for k in range(1, 70)]
+    cfg = late_cfg("cpr_vwap_late", late_move=0.44)
+    assert cb.simulate(mirror + flat, "NIFTY", lot=1, cfg=cfg)["trades"] == []             # a PE: 0.45 below the cross close counts too
+    assert len(cb.simulate(mirror + flat, "NIFTY", lot=1, cfg=late_cfg("cpr_vwap_late", late_move=0.46))["trades"]) == 1

@@ -12,7 +12,7 @@ const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-bu
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
-  vol_range: 'cbt-vol-range', vol_break: 'cbt-vol-break' };
+  late_move: 'cbt-late-move' };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -59,8 +59,8 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-trail-gap')) e.style.display = tr === 'trail' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-sect')) e.style.display = $('cbt-sectors').value !== 'off' ? '' : 'none';
   const vw = $('cbt-strategy').value !== 'cpr';                      // the entry modes and the colour option are for the CPR sweep only
-  for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = ['cpr_vwap', 'cpr_vwap_vol'].includes($('cbt-strategy').value) ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-vol')) e.style.display = $('cbt-strategy').value === 'cpr_vwap_vol' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = ['cpr_vwap', 'cpr_vwap_late'].includes($('cbt-strategy').value) ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-late')) e.style.display = $('cbt-strategy').value === 'cpr_vwap_late' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
   const early = $('cbt-strategy').value === 'vwap_early';           // the early cross has its own options instead of the VWAP entry ones
@@ -178,7 +178,7 @@ function render() {
   const lots = p.lots || 1, sizes = Object.entries(p.lot_sizes || {}).map(([s, l]) => `${s} ${l}`).join(', ');
   const lotText = `${lots} lot${lots > 1 ? 's' : ''} a trade${sizes ? ` (lot size ${sizes}${p.lot_qty ? ', set by hand' : ''})` : ''}`;
   const tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) + ' candles' : '5-minute candles';
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_vol: 'CPR + VWAP + volatile exit', vwap_early: 'VWAP early cross' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', vwap_early: 'VWAP early cross' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
