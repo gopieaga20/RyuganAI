@@ -10,7 +10,7 @@ export { formProblem };
 const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
-  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback' };
+  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side' };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -49,7 +49,8 @@ function showSltp() {
   const tr = $('cbt-trail-mode').value;
   for (const e of document.querySelectorAll('.cbt-trail')) e.style.display = tr !== 'none' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-trail-gap')) e.style.display = tr === 'trail' ? '' : 'none';
-  const vw = $('cbt-strategy').value === 'vwap';                     // the entry modes and the colour option are CPR-only
+  const vw = $('cbt-strategy').value !== 'cpr';                      // the entry modes and the colour option are for the CPR sweep only
+  for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = $('cbt-strategy').value === 'cpr_vwap' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
   for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw ? '' : 'none';
@@ -112,7 +113,7 @@ function render() {
   const lots = p.lots || 1, sizes = Object.entries(p.lot_sizes || {}).map(([s, l]) => `${s} ${l}`).join(', ');
   const lotText = `${lots} lot${lots > 1 ? 's' : ''} a trade${sizes ? ` (lot size ${sizes}${p.lot_qty ? ', set by hand' : ''})` : ''}`;
   const tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) + ' candles' : '5-minute candles';
-  DOM.setText('cbt-what', `${p.strategy === 'vwap' ? 'VWAP cross' : 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
@@ -191,7 +192,7 @@ export function initBacktest() {
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;
   $('cbt-strategy').onchange = () => {                            // the VWAP strategy starts with its own stop, the CPR sweep with the sweep's
-    const vw = $('cbt-strategy').value === 'vwap';
+    const vw = $('cbt-strategy').value !== 'cpr';
     if (vw && $('cbt-stop-mode').value === 'sweep') $('cbt-stop-mode').value = 'vwap';
     if (!vw && $('cbt-stop-mode').value === 'vwap') $('cbt-stop-mode').value = 'sweep';
     showSltp();

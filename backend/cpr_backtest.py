@@ -31,7 +31,8 @@ The stop and target can be changed for the backtest only (Settings; the defaults
 Strategy (backtest only): "cpr" = the CPR sweep above. "vwap" = VWAP cross (vwap_signals()): after a close across the VWAP, a higher low and a
 green candle closing above the previous high (CE), or a rejection candle then the next green candle (vwap_entry hl / rejection / either; wait
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
-use the signal candle's low / high as the extreme. The entry modes and the candle colour option are CPR-only. Levels for the room check and the
+use the signal candle's low / high as the extreme. "cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
+bottom (cpr_side "vwap": the VWAP must be beyond the CPR as well). The entry modes and the candle colour option are CPR-only. Levels for the room check and the
 "next level" target are still the day's CPR levels.
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
@@ -118,7 +119,8 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
-    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP bounce)
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only)
+    cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
     vwap_entry: str = "either"        # VWAP strategy: hl (higher low + breakout) | rejection (rejection candle, then a green one) | either
     vwap_stop: float = 25.0           # stop_mode "vwap": the stop this far beyond the VWAP at the signal candle
     vwap_pullback: str = "beyond"     # VWAP higher low: beyond (the pullback must not trade through the VWAP) | any
@@ -278,6 +280,14 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
     return out
 
 
+def cpr_side_ok(sig: dict, levels: Optional[dict], side: str) -> bool:
+    """CPR + VWAP: a CE only above the CPR top, a PE only below the bottom (the signal's close; with side "vwap" the VWAP as well)."""
+    if not levels:
+        return False
+    edge = levels["top"] if sig["dir"] > 0 else levels["bottom"]
+    return sig["dir"] * (sig["close"] - edge) > 0 and (side != "vwap" or sig["dir"] * (sig["vwap"] - edge) > 0)
+
+
 def _rejection(c: dict, d: int, vwap: float, wick: float) -> bool:
     """A rejection candle on the trade's side of the VWAP: lower wick (CE) / upper wick (PE) >= wick x body and >= 40% of the range."""
     rng, body = c["h"] - c["l"], abs(c["c"] - c["o"])
@@ -302,9 +312,12 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy == "vwap"
+        vw = cfg.strategy in ("vwap", "cpr_vwap")
         for sig in (vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]):
             if sig["t"] < free_from:
+                continue
+            if cfg.strategy == "cpr_vwap" and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
+                row["skipped"] += 1
                 continue
             if cfg.candle == "match" and not vw:
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
@@ -454,7 +467,8 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap"] = "cpr"
+    cpr_side: Literal["close", "vwap"] = "close"
     vwap_entry: Literal["hl", "rejection", "either"] = "either"
     vwap_stop: float = Field(default=25.0, gt=0, le=2000)
     vwap_pullback: Literal["beyond", "any"] = "beyond"
@@ -514,8 +528,8 @@ async def _run(req: BacktestReq) -> None:
 async def backtest(req: BacktestReq):
     if job["running"]:
         raise HTTPException(status_code=409, detail="A backtest is already running.")
-    if req.stop_mode == "vwap" and req.strategy != "vwap":
-        raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategy.")
+    if req.stop_mode == "vwap" and req.strategy == "cpr":
+        raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
     if req.start > req.end:

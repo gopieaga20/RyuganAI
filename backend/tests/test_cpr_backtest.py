@@ -301,3 +301,17 @@ def test_a_pullback_through_the_vwap_is_no_higher_low():
     d = vwap_day((100.7, 100.75, 99.6, 100.1))          # the 09:35 pullback low (99.6) is above the cross low (98.9) but below the VWAP (about 99.8)
     assert cb.vwap_signals(d, weighted=False, mode="hl") == []
     assert [x["how"] for x in cb.vwap_signals(d, weighted=False, mode="hl", hl_beyond=False)] == ["hl"]
+
+
+def test_cpr_vwap_keeps_only_signals_beyond_the_cpr():
+    L = {"top": 100.5, "bottom": 99.5}
+    ce = {"dir": 1, "close": 100.85, "vwap": 100.2}
+    assert cb.cpr_side_ok(ce, L, "close") and not cb.cpr_side_ok(ce, L, "vwap")      # the close is above the CPR, the VWAP is not
+    assert not cb.cpr_side_ok({**ce, "close": 100.4}, L, "close")
+    assert cb.cpr_side_ok({"dir": -1, "close": 99.0, "vwap": 99.2}, L, "vwap")
+    assert not cb.cpr_side_ok(ce, None, "close")
+    flat = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 100.9, 101.0, 100.85, 100.9) for k in range(1, 70)]
+    c = session(2) + session(3) + session(4) + vwap_day() + flat                 # CPR about 100 (quiet days): the 09:40 close 100.85 is above it
+    cfg = dict(vwap_entry="hl", stop_mode="vwap", unit="pct", vwap_stop=0.5)
+    assert len(cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="cpr_vwap", **cfg))["trades"]) == 1
+    assert cb.simulate(c, "RELIANCE", lot=1, cfg=S(strategy="cpr_vwap", cpr_side="vwap", **cfg))["trades"] == []   # the VWAP is under the CPR top

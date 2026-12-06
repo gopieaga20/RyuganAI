@@ -3,11 +3,11 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond' };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close' };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
-  const vw = p.strategy === 'vwap';
+  const vw = p.strategy === 'vwap' || p.strategy === 'cpr_vwap';
   const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
     : `stop beyond the ${vw ? 'signal candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
   const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level' }[p.target_mode] || 'no target';
@@ -15,7 +15,8 @@ export function sltpText(p) {
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
   const vwEntry = { hl: 'higher low + breakout', rejection: `rejection (wick ≥ ${p.rej_wick}× body) + green candle`, either: `higher low + breakout or rejection (wick ≥ ${p.rej_wick}× body)` }[p.vwap_entry || 'either'];
   const pull = p.vwap_entry !== 'rejection' && p.vwap_pullback === 'any' ? ' (the higher low may touch the VWAP)' : '';
-  const entry = vw ? ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
+  const side = p.strategy === 'cpr_vwap' ? (p.cpr_side === 'vwap' ? ' · CE only with the close and the VWAP above the CPR, PE below' : ' · CE only on a close above the CPR, PE below') : '';
+  const entry = vw ? ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
   const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
   const colour = !vw && p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
@@ -39,9 +40,9 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
   if (p.stop_mode === 'points' && !(p.stop_pts > 0)) return 'The stop must be more than 0 points.';
-  if (p.stop_mode === 'vwap' && p.strategy !== 'vwap') return 'The VWAP stop is for the VWAP strategy.';
+  if (p.stop_mode === 'vwap' && p.strategy !== 'vwap' && p.strategy !== 'cpr_vwap') return 'The VWAP stop is for the VWAP strategies.';
   if (p.stop_mode === 'vwap' && !(p.vwap_stop > 0)) return 'The distance beyond the VWAP must be more than 0.';
-  if (p.strategy === 'vwap' && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
+  if ((p.strategy === 'vwap' || p.strategy === 'cpr_vwap') && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
   if (p.target_mode === 'points' && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
   if (p.target_mode === 'rr' && !(p.target_rr > 0)) return 'The target multiple must be more than 0.';
   if (p.trail_mode && p.trail_mode !== 'none' && !(p.trail_trigger > 0)) return 'The trailing stop must start at more than 0.';

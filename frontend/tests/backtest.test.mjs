@@ -94,7 +94,7 @@ test('the VWAP strategy is described with its own entry and stop', () => {
   assert.doesNotMatch(t, /CPR rejection|candle red/);
   assert.match(sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap', vwap_entry: 'hl' }), /higher low \+ breakout, within/);
   assert.match(sltpText(SLTP_DEFAULTS), /beyond the sweep/);
-  assert.match(formProblem({ ...base, stop_mode: 'vwap' }), /VWAP stop is for the VWAP strategy/);
+  assert.match(formProblem({ ...base, stop_mode: 'vwap' }), /VWAP stop is for the VWAP strategies/);
   assert.equal(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap' }), null);
   assert.match(formProblem({ ...base, strategy: 'vwap', stop_mode: 'vwap', vwap_stop: 0 }), /beyond the VWAP/);
 });
@@ -103,4 +103,12 @@ test('the VWAP pullback setting is described only when relaxed', () => {
   const v = { ...SLTP_DEFAULTS, strategy: 'vwap' };
   assert.doesNotMatch(sltpText(v), /may touch/);
   assert.match(sltpText({ ...v, vwap_pullback: 'any' }), /the higher low may touch the VWAP/);
+});
+
+test('the CPR + VWAP strategy uses the VWAP rules plus the CPR side', () => {
+  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'cpr_vwap', stop_mode: 'vwap' });
+  assert.match(t, /stop 25 pts beyond the VWAP/);
+  assert.match(t, /after a VWAP cross: .* · CE only on a close above the CPR, PE below/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, strategy: 'cpr_vwap', cpr_side: 'vwap' }), /the close and the VWAP above the CPR/);
+  assert.equal(formProblem({ ...base, strategy: 'cpr_vwap', stop_mode: 'vwap' }), null);
 });
