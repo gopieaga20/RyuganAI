@@ -1,0 +1,145 @@
+"""The saved strategy running live (strategy_live.py): the engine's trades on today's candles become paper trades, once each."""
+import asyncio
+import datetime as dt
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+
+import auth
+import cpr_sweep as cs
+import notify
+import strategy_live as sl
+from test_cpr_backtest import bar, session, vwap_day
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+SAVED = {"strategy": "cpr_vwap_rules", "vwap_entry": "hl", "stop_mode": "vwap", "vwap_stop": 25, "unit": "pts", "room_min": 0, "cpr_side": "close", "target_mode": "none",
+         "rules_move": 0, "rules_early": 0, "rules_break": 0, "rules_hammer": 0, "tf": 5, "lots": 2}
+
+
+class Conn:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def fetch(self, sql, *args):
+        return [dict(r) for r in self.rows if "WHERE day = $1" not in sql or r["day"] == args[0]]
+
+    async def execute(self, sql, *args):
+        if sql.startswith("INSERT INTO strat_trades"):
+            cols = [c.strip() for c in re.search(r"\((.*?)\) VALUES", sql).group(1).split(",")]
+            row = dict(zip(cols, args))
+            if not any(r["day"] == row["day"] and r["entry_t"] == row["entry_t"] for r in self.rows):
+                self.rows.append(row)
+        elif sql.startswith("UPDATE strat_trades SET"):
+            sets = re.findall(r"(\w+) = \$(\d+)", sql.split("WHERE")[0])
+            for r in self.rows:
+                if r["day"] == args[0] and r["entry_t"] == args[1]:
+                    r.update({k: args[int(i) - 1] for k, i in sets})
+
+
+class Pool:
+    def __init__(self):
+        self.rows = []
+
+    def acquire(self):
+        pool = self
+
+        class Ctx:
+            async def __aenter__(self):
+                return Conn(pool.rows)
+
+            async def __aexit__(self, *a):
+                return False
+        return Ctx()
+
+
+@pytest.fixture
+def live(monkeypatch):
+    pool, state = Pool(), {"candles": [], "closed": [], "opened": []}
+
+    async def get_setting(_pool, key, default=""):
+        return json.dumps({"enabled": True, "name": "My setup", "cfg": SAVED})
+
+    async def candles():
+        return state["candles"]
+
+    async def ltp(sym):
+        return 100.0
+
+    async def open_(_pool, symbol, qty, premium, sl_, tp, setup):
+        state["opened"].append((symbol, qty, premium))
+        return 7
+
+    async def close(_pool, pid, price, why):
+        state["closed"].append((pid, price, why))
+        return 500.0
+
+    async def silent(*a, **k):
+        return None
+    monkeypatch.setattr(auth, "get_setting", get_setting)
+    monkeypatch.setattr(notify, "notify", silent)
+    contracts = [{"type": t, "expiry": "10Nov2026", "strike": 25000, "symbol": f"NIFTY10NOV2625000{t}"} for t in ("CE", "PE")]
+    monkeypatch.setitem(cs.hooks, "candles", candles)
+    monkeypatch.setitem(cs.hooks, "lot", lambda u: 75)
+    monkeypatch.setitem(cs.hooks, "contracts", lambda u: contracts)
+    monkeypatch.setitem(cs.hooks, "ltp", ltp)
+    monkeypatch.setitem(cs.hooks, "close", close)
+    monkeypatch.setitem(sl.hooks, "open", open_)
+    return pool, state
+
+
+def at(h, m):
+    return dt.datetime(2026, 11, 5, h, m, tzinfo=IST)
+
+
+def test_a_trade_the_engine_opens_is_entered_once_and_closed_when_its_stop_is_touched(live):
+    pool, state = live
+    base = session(2) + session(3) + session(4) + vwap_day()
+    state["candles"] = base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]            # the 09:45 candle is still forming
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened"]
+    assert len(pool.rows) == 1 and pool.rows[0]["status"] == "OPEN" and pool.rows[0]["dir"] == 1 and pool.rows[0]["preset"] == "My setup"
+    assert state["opened"] == [("NIFTY10NOV2625000CE", 150, 100.0)]                  # 2 lots of 75
+    assert asyncio.run(sl.tick(pool, at(9, 47))) == [] and len(pool.rows) == 1           # the same trade is not entered twice
+    state["candles"] = base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9), bar(5, 9, 50, 100.9, 101.0, 70.0, 80.0)]
+    assert asyncio.run(sl.tick(pool, at(9, 51))) == ["closed"]
+    assert pool.rows[0]["status"] == "CLOSED" and pool.rows[0]["pnl"] == 460 and state["closed"][0][0] == 7
+    assert asyncio.run(sl.tick(pool, at(9, 52))) == []
+
+
+def test_a_trade_found_late_is_recorded_as_missed_not_entered(live):
+    pool, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9), bar(5, 9, 50, 100.9, 101.0, 100.8, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(9, 58))) == ["missed"]
+    assert pool.rows[0]["status"] == "MISSED" and state["opened"] == []
+
+
+def test_the_signal_candle_must_have_closed():
+    base = session(2) + session(3) + session(4) + vwap_day()
+    cfg = sl.to_settings(SAVED)
+    forming = base[:-1] + [{**base[-1]}]                                                  # the 09:40 signal candle still forming at 09:42
+    assert sl.todays_trades(forming, 75, cfg, at(9, 42)) == []
+    done = sl.todays_trades(base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)], 75, cfg, at(9, 46))
+    assert len(done) == 1 and done[0]["open"] and not done[0]["final"]
+
+
+def test_only_5_minute_candles_without_the_sector_check_can_run():
+    with pytest.raises(ValueError, match="5-minute"):
+        sl.to_settings({**SAVED, "tf": 3})
+    with pytest.raises(ValueError, match="sector"):
+        sl.to_settings({**SAVED, "sectors": "all"})
+
+
+def test_nothing_happens_when_switched_off_or_outside_market_hours(live, monkeypatch):
+    pool, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(8, 50))) == []
+    assert asyncio.run(sl.tick(pool, dt.datetime(2026, 11, 7, 9, 46, tzinfo=IST))) == []   # a Saturday
+
+    async def off(_pool, key, default=""):
+        return json.dumps({"enabled": False, "name": "x", "cfg": SAVED})
+    monkeypatch.setattr(auth, "get_setting", off)
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == [] and pool.rows == []

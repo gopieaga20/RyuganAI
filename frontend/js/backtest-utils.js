@@ -95,3 +95,11 @@ export function tradeDrawing(trades, candles) {
   });
   return { segments, markers: markers.filter(m => m.time != null).sort((a, b) => a.time - b.time) };   // a time before the first candle: no marker
 }
+
+/** Why a saved setting cannot run live, or null (5-minute candles, no sector check). */
+export function liveProblem(s) {
+  if (!s || typeof s !== 'object') return 'Pick a saved setting.';
+  if (+s.tf && +s.tf !== 5) return `uses ${s.tf}-minute candles (live needs 5)`;
+  if (s.sectors && s.sectors !== 'off') return 'uses the sector check (live needs it off)';
+  return null;
+}

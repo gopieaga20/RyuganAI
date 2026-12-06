@@ -1,6 +1,7 @@
 'use strict';
 /* Candlestick chart with timeframe buttons, volume and bar replay (lightweight-charts v4), plus the CPR sweep strategy's levels and trades
-   (backend/cpr_sweep.py via GET /api/cpr/history: the same rules as the paper test, so the chart cannot disagree with it). */
+   (backend/cpr_sweep.py via GET /api/cpr/history: the same rules as the paper test, so the chart cannot disagree with it; on the Nifty, while a saved
+   strategy runs live (backend/strategy_live.py), the trades are that strategy's). */
 import { yahooFetch, _toYahooSym } from './market-data.js';
 import { subscribeLivePrices } from './ws-prices.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
@@ -13,7 +14,7 @@ export const CHART_OVERLAYS = [
   { id: 'cpr',    label: 'CPR + pivot',       on: true },
   { id: 'levels', label: 'R1/S1 + prev H/L',  on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
-  { id: 'trades', label: 'CPR sweep trades',  on: true },
+  { id: 'trades', label: 'Strategy trades',  on: true },
   { id: 'vol',    label: 'Volume',            on: true },
 ];
 
@@ -96,7 +97,7 @@ export const ChartView = (() => {
       const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
   }
@@ -196,11 +197,11 @@ export const ChartView = (() => {
         const a = at(cs, tr.signal_t * 1000);
         if (a < 0) continue;
         const ce = tr.dir > 0;
-        marks.push({ time: t(cs[a]), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', text: `CPR ${ce ? 'CE' : 'PE'}`, size: 2 });
+        marks.push({ time: t(cs[a]), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', text: `${state.cpr.strategy ? 'STRAT' : 'CPR'} ${ce ? 'CE' : 'PE'}`, size: 2 });
         if (tr.exit_t * 1000 > last) continue;                           // in replay: the exit has not happened yet
         const b = at(cs, tr.exit_t * 1000);
         if (b >= 0) marks.push({ time: t(cs[b]), position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#3ddc97' : '#ff6b6b',
-          text: `${tr.why === '15:15' ? 'exit' : 'SL'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });
+          text: `${tr.why === '15:15' ? 'exit' : tr.why === 'Target' ? 'TP' : 'SL'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });
       }
     }
     for (const m of autoMarks) {

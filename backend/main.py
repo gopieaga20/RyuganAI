@@ -62,6 +62,7 @@ import delivery
 import premarket
 import trend
 import cpr_sweep
+import strategy_live
 import cpr_backtest
 import crypto
 import ai_providers
@@ -106,9 +107,10 @@ async def lifespan(app: FastAPI):
     premarket_task = asyncio.create_task(premarket.premarket_loop(pool))
     trend_task = asyncio.create_task(trend.trend_loop(pool))
     cpr_task = asyncio.create_task(cpr_sweep.cpr_loop(pool))
+    strat_task = asyncio.create_task(strategy_live.strat_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task):
         task.cancel()
         try:
             await task
@@ -189,6 +191,16 @@ async def _cpr_open(pool, symbol, qty, premium, sl, tp, setup):
 
 cpr_sweep.hooks.update(signal=_cpr_signal, candles=_cpr_candles, contracts=lambda u: get_option_contracts(u), lot=lambda u: get_lot_sizes().get(u),
                        ltp=lambda s: _fetch_ltp(s), open=_cpr_open, close=lambda pool, pid, price, why: _close_position(pool, pid, price, why))
+
+
+async def _strat_open(pool, symbol, qty, premium, sl, tp, setup):
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            pid, _ = await _open_position(conn, symbol, "LONG", qty, premium, sl, tp, "MARKET", "MIS", symbol, strategy_live.SOURCE, setup=setup)
+    return pid
+
+
+strategy_live.hooks["open"] = _strat_open
 
 
 _autotrade_state = {"last_run": None, "next_run": None, "running": False}
@@ -499,6 +511,8 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                         if pnl is not None:
                             await notify.notify(pool, "paper", notify.paper_close(pos["symbol"], act[1], ltp, pnl), key=f"paperclose:{pos['id']}")
                     continue                                   # delivery trades follow their own lifecycle: no intraday alerts or square-off
+                if pos["source"] == strategy_live.SOURCE:
+                    continue                                   # the saved strategy's exits follow the engine (strategy_live.tick), not the premium
                 if pos["source"] == cpr_sweep.SOURCE or (pos["source"] == "auto" and await cpr_sweep.owns(pool, pos["id"])):
                     if pos["source"] == "auto":
                         await outcomes.track_premium(pool, pos["id"], ltp)
@@ -719,6 +733,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
         await screener.ensure_schema(conn)
         await delivery.ensure_schema(conn)
         await cpr_sweep.ensure_schema(conn)
+        await strategy_live.ensure_schema(conn)
         await conn.execute("ALTER TABLE live_orders ADD COLUMN IF NOT EXISTS broker TEXT NOT NULL DEFAULT 'angel'")
         await conn.execute("ALTER TABLE live_exits ADD COLUMN IF NOT EXISTS broker TEXT NOT NULL DEFAULT 'angel'")
         # Safe migration: add new columns if they don't exist on old tables
@@ -778,6 +793,7 @@ app.include_router(premarket.router)
 app.include_router(trend.router)
 app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
+app.include_router(strategy_live.router)
 
 
 async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") -> list:
@@ -785,7 +801,7 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
-cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u))
+cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.active_cfg)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
 

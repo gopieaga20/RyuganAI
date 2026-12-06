@@ -67,7 +67,7 @@ import autotrader
 import cpr_sweep as cs
 
 router = APIRouter(prefix="/api/cpr")
-hooks: dict = {"history": None, "lot": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
+hooks: dict = {"history": None, "lot": None, "active": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
 INDEX_PREM, STOCK_PREM, INDEX_THETA, STOCK_THETA, DELTA = 0.0055, 0.02, 0.07, 0.03, 0.5
 ANGEL = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -662,7 +662,7 @@ async def _candles(sym: str, days: int, interval: str = "5m") -> list:
 
 
 @router.get("/history")
-async def history(symbol: str, days: int = 10):
+async def history(symbol: str, request: Request, days: int = 10):
     """Each session's CPR levels and the strategy's trade, for the chart. days = calendar days of 5-minute candles (max 60)."""
     days = max(3, min(60, days))
     und = autotrader.underlying_of(symbol) or symbol.strip().upper()
@@ -670,10 +670,11 @@ async def history(symbol: str, days: int = 10):
     if not candles:
         raise HTTPException(status_code=503, detail=f"No 5-minute candles for {symbol}")
     lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
-    r = simulate(candles, und, lot)
+    active = await hooks["active"](request.app.state.pool) if hooks["active"] and und == cs.UNDERLYING and getattr(request.app.state, "pool", None) else None
+    r = simulate(candles, und, lot, cfg=active[1] if active else None)         # the Nifty chart shows the running saved strategy, else the CPR sweep
     if und != cs.UNDERLYING:                                               # the strategy trades the Nifty only: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
-    return {"symbol": symbol, **r}
+    return {"symbol": symbol, "strategy": active[0] if active else None, **r}
 
 
 class BacktestReq(BaseModel):

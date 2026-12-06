@@ -1,0 +1,64 @@
+'use strict';
+/* "Saved strategy, live" card on the Nifty page (backend/strategy_live.py): pick a saved Backtest setting and run it as paper trades on the Nifty. */
+import { CONFIG } from './config.js';
+import { DOM } from './dom-utils.js';
+import { liveProblem } from './backtest-utils.js';
+
+const $ = id => document.getElementById(id);
+const num = (v, d = 2) => (v != null && Number.isFinite(+v) ? (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
+const base = () => `${CONFIG.PROXY_BASE || ''}/api`;
+let wired = false;
+
+function render(d) {
+  const msg = $('strat-msg');
+  $('strat-state').textContent = d.enabled
+    ? `Running: ${d.name} · ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)} (after ₹20 a leg only)`
+    : (d.stats.closed ? `Stopped · earlier runs: ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)}` : 'Stopped.');
+  $('strat-start').disabled = false;
+  $('strat-stop').disabled = !d.enabled;
+  if (d.enabled && d.name && [...$('strat-preset').options].some(o => o.value === d.name)) $('strat-preset').value = d.name;
+  if (!msg.dataset.keep) msg.textContent = '';
+  DOM.setHtml('strat-body', d.trades.map(t => `<tr>
+      <td>${DOM.esc(t.day)}</td><td>${new Date(t.entry_t * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
+      <td><span class="badge ${t.dir > 0 ? 'badge-buy' : 'badge-sell'}">${t.dir > 0 ? 'CE' : 'PE'}</span><div class="sc-s">${DOM.esc(t.preset || '')}</div></td>
+      <td>${num(t.spot)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td>
+      <td>${DOM.esc(t.contract || '--')}</td><td title="${DOM.esc(t.note || '')}">${DOM.esc(t.status)}${t.note ? `<div class="sc-s">${DOM.esc(t.note)}</div>` : ''}</td>
+      <td class="${t.pnl > 0 ? 'up' : t.pnl < 0 ? 'down' : ''}">${t.pnl == null ? '--' : '₹' + num(t.pnl, 0)}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="empty-cell">No trades yet.</td></tr>');
+}
+
+async function post(body) {
+  const r = await fetch(`${base()}/strategy/enable`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not change it');
+  return j;
+}
+
+export async function loadStrategyLive() {
+  if (!$('strat-card')) return;
+  const msg = $('strat-msg');
+  if (!wired) {
+    wired = true;
+    const say = (t, bad) => { msg.textContent = t; msg.dataset.keep = '1'; msg.style.color = bad ? 'var(--down)' : ''; };
+    $('strat-start').addEventListener('click', async () => {
+      try { await post({ enabled: true, preset: $('strat-preset').value }); say('Started.'); } catch (e) { say(e.message, true); }
+      delete msg.dataset.keep; loadStrategyLive();
+    });
+    $('strat-stop').addEventListener('click', async () => {
+      try { await post({ enabled: false }); say('Stopped. An open trade stays until its exit or 15:15.'); } catch (e) { say(e.message, true); }
+      delete msg.dataset.keep; loadStrategyLive();
+    });
+  }
+  try {
+    const pr = await fetch(`${base()}/cpr/presets`, { cache: 'no-store' });
+    const presets = pr.ok ? (await pr.json()).presets : [];
+    const sel = $('strat-preset'), keep = sel.value;
+    sel.innerHTML = presets.length
+      ? presets.map(p => { const bad = liveProblem(p.settings); return `<option value="${DOM.esc(p.name)}"${bad ? ' disabled' : ''}>${DOM.esc(p.name)}${bad ? ' (' + DOM.esc(bad) + ')' : ''}</option>`; }).join('')
+      : `<option value="">${pr.ok ? 'No saved settings yet: save one on the Backtest page' : 'Sign in to use saved settings'}</option>`;
+    if (keep && [...sel.options].some(o => o.value === keep && !o.disabled)) sel.value = keep;
+    const res = await fetch(`${base()}/strategy`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    render(await res.json());
+  } catch (e) { DOM.setText('strat-state', 'Could not load: ' + e.message); }
+}

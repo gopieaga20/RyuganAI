@@ -260,6 +260,19 @@
           <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
           <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
         </div>
+        <div class="card mb12" id="strat-card">
+          <div class="card-title">Saved strategy, live <span class="pill">Nifty · paper only</span></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Runs one of your saved Backtest settings on the live Nifty candles with virtual money: the same engine as the backtest, so the trades match the chart.
+            5-minute settings with the sector check off only. The setting is copied when you start it: save a change, then start again to use it. It runs next to the CPR sweep above, which keeps its own switch.</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <select id="strat-preset" style="min-width:220px"></select>
+            <button type="button" class="btn btn-sm" id="strat-start">Start</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="strat-stop">Stop</button>
+            <span id="strat-msg" class="muted small"></span>
+          </div>
+          <div id="strat-state" style="margin-bottom:8px;font-weight:600"></div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
+        </div>
         <div class="card mb12" id="trend-card">
           <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="trend-modes">
