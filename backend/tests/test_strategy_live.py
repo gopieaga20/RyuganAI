@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 import auth
+import autotrader
 import cpr_sweep as cs
 import notify
 import strategy_live as sl
@@ -80,7 +81,11 @@ def live(monkeypatch):
 
     async def silent(*a, **k):
         return None
+    async def auto_on(_pool):
+        return {"enabled": state["auto"]}
+    state["auto"] = True
     monkeypatch.setattr(auth, "get_setting", get_setting)
+    monkeypatch.setattr(autotrader, "load_settings", auto_on)
     monkeypatch.setattr(notify, "notify", silent)
     contracts = [{"type": t, "expiry": "10Nov2026", "strike": 25000, "symbol": f"NIFTY10NOV2625000{t}"} for t in ("CE", "PE")]
     monkeypatch.setitem(cs.hooks, "candles", candles)
@@ -143,3 +148,17 @@ def test_nothing_happens_when_switched_off_or_outside_market_hours(live, monkeyp
         return json.dumps({"enabled": False, "name": "x", "cfg": SAVED})
     monkeypatch.setattr(auth, "get_setting", off)
     assert asyncio.run(sl.tick(pool, at(9, 46))) == [] and pool.rows == []
+
+
+def test_it_trades_only_while_the_auto_paper_trading_switch_is_on(live):
+    pool, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    state["auto"] = False
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == [] and pool.rows == []
+    state["auto"] = True
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened"]
+
+
+def test_a_picked_saved_strategy_stops_the_auto_trader_acting_on_the_cpr_call(live):
+    asyncio.run(sl.load(live[0]))
+    assert sl.selected() is True

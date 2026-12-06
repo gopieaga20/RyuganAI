@@ -100,6 +100,10 @@ async def lifespan(app: FastAPI):
     else:
         print("       Starting without DB: paper trading answers 503 until PostgreSQL is reachable, then reconnects by itself.")
     await _restore_brokers(pool)
+    try:
+        await strategy_live.load(pool)                      # so the auto-trader knows from its first cycle whether a saved strategy is picked
+    except Exception as e:
+        print(f"[WARN] Saved strategy not loaded yet: {e}")
     watcher_task = asyncio.create_task(_sl_tp_watcher(pool))
     auto_task = asyncio.create_task(_autotrade_loop(pool))
     exit_task = asyncio.create_task(_live_exit_loop(pool))
@@ -145,12 +149,21 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
 
     return autotrader.Deps(fetch_candles=candles, fetch_headlines=headlines, get_contracts=contracts,
                            get_lot_size=lot, fetch_ltp=_fetch_ltp, fetch_events=events, fetch_pcr=live_pcr,
-                           signal=_cpr_signal, record_signal_trade=(lambda *a: cpr_sweep.record_auto(pool, *a)) if pool is not None else None,
+                           signal=_auto_signal, record_signal_trade=(lambda *a: cpr_sweep.record_auto(pool, *a)) if pool is not None else None,
                            disabled_strategies=await account.disabled_strategies(pool) if pool is not None else None,
                            call_rule=await account.call_rule(pool) if pool is not None else "checklist")
 
 
 # ───── CPR + sweep + VWAP strategy: paper orders only ─────
+async def _auto_signal(symbol: str) -> dict:
+    """The auto-trader's call: the CPR sweep, unless a saved Backtest setting is picked (strategy_live trades that instead)."""
+    if strategy_live.selected():
+        return {"sym": symbol, "ok": True, "rule": "cpr", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None,
+                "note": "The auto-trader follows the saved strategy picked on the Paper Trading page"}
+    return await _cpr_signal(symbol)
+
+
+
 async def _cpr_candles():
     return await asyncio.to_thread(get_angel_historical, "^NSEI", "5m", 10)
 

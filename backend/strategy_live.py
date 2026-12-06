@@ -1,7 +1,8 @@
 """A saved Backtest-page strategy run live as PAPER option trades on the Nifty (never a broker order).
 
-The owner picks one saved setting (Backtest page, "Saved settings"); it is copied here, so editing the saved setting later changes nothing until it is
-picked again. Every 30 seconds in market hours the backtest engine itself (cpr_backtest.simulate) replays today's 5-minute candles, the forming one
+The owner picks one saved setting (Backtest page, "Saved settings") as the strategy of the auto paper-trading; it is copied here, so editing the saved setting
+later changes nothing until it is picked again. While one is picked, the auto-trader no longer acts on the CPR sweep call (main._auto_signal says WAIT) and this
+module trades instead, whenever the auto paper-trading switch is on. Every 30 seconds in market hours the backtest engine itself (cpr_backtest.simulate) replays today's 5-minute candles, the forming one
 included, so a live trade is the trade the chart and the backtest show. A trade the engine has opened that is not in strat_trades yet is entered as an
 at-the-money option (1 lot x lots) at the live price; a trade the engine has closed is closed the same way. Rules:
   - the signal candle must have closed (a forming candle never makes a signal); an exit by a candle's close (VWAP flip) waits for that candle to close;
@@ -71,6 +72,11 @@ def to_settings(saved: dict) -> cb.Settings:
     return req.settings()
 
 
+def selected() -> bool:
+    """Has a saved setting been picked for the auto-trader (so it must not trade the CPR sweep call)?"""
+    return _active["cfg"] is not None
+
+
 async def active_cfg(pool) -> Optional[tuple]:
     """(name, Settings) of the running strategy, for the chart; None when off."""
     if not _active["loaded"]:
@@ -111,6 +117,8 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     s = await load(pool)
     minute = now.hour * 60 + now.minute
     if not s["enabled"] or not s["cfg"] or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
+        return []
+    if not (await autotrader.load_settings(pool))["enabled"]:                       # the auto paper-trading switch
         return []
     cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
@@ -230,7 +238,7 @@ async def status(request: Request):
         rows = await conn.fetch("SELECT * FROM strat_trades ORDER BY day DESC, entry_t DESC LIMIT 60")
     trades = [_plain(r) for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
-    return {"enabled": s["enabled"], "name": s["name"], "lots": s["lots"], "trades": trades[:30],
+    return {"enabled": s["enabled"], "name": s["name"], "lots": s["lots"], "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},
             "summary": cb_text(s["cfg"]) if s["enabled"] else None}
 

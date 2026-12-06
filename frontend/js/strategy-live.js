@@ -11,12 +11,12 @@ let wired = false;
 
 function render(d) {
   const msg = $('strat-msg');
+  const sw = d.auto_on ? 'The auto paper-trading switch is ON.' : 'The auto paper-trading switch is OFF: turn it on below to trade.';
   $('strat-state').textContent = d.enabled
-    ? `Running: ${d.name} · ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)} (after ₹20 a leg only)`
-    : (d.stats.closed ? `Stopped · earlier runs: ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)}` : 'Stopped.');
-  $('strat-start').disabled = false;
-  $('strat-stop').disabled = !d.enabled;
-  if (d.enabled && d.name && [...$('strat-preset').options].some(o => o.value === d.name)) $('strat-preset').value = d.name;
+    ? `Auto-trader runs: ${d.name}. ${sw} ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)} (after ₹20 a leg only)`
+    : `Auto-trader runs the installed CPR sweep. ${sw}` + (d.stats.closed ? ` Saved-strategy trades so far: ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)}` : '');
+  const want = d.enabled && d.name ? d.name : '';
+  if ([...$('strat-preset').options].some(o => o.value === want)) $('strat-preset').value = want;
   if (!msg.dataset.keep) msg.textContent = '';
   DOM.setHtml('strat-body', d.trades.map(t => `<tr>
       <td>${DOM.esc(t.day)}</td><td>${new Date(t.entry_t * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
@@ -34,18 +34,15 @@ async function post(body) {
   return j;
 }
 
-export async function loadStrategyLive() {
+export async function loadStrategyLive(retry = true) {
   if (!$('strat-card')) return;
   const msg = $('strat-msg');
   if (!wired) {
     wired = true;
     const say = (t, bad) => { msg.textContent = t; msg.dataset.keep = '1'; msg.style.color = bad ? 'var(--down)' : ''; };
-    $('strat-start').addEventListener('click', async () => {
-      try { await post({ enabled: true, preset: $('strat-preset').value }); say('Started.'); } catch (e) { say(e.message, true); }
-      delete msg.dataset.keep; loadStrategyLive();
-    });
-    $('strat-stop').addEventListener('click', async () => {
-      try { await post({ enabled: false }); say('Stopped. An open trade stays until its exit or 15:15.'); } catch (e) { say(e.message, true); }
+    $('strat-preset').addEventListener('change', async () => {
+      const name = $('strat-preset').value;
+      try { await post(name ? { enabled: true, preset: name } : { enabled: false }); say(name ? 'The auto-trader now runs this saved strategy.' : 'The auto-trader is back on the CPR sweep.'); } catch (e) { say(e.message, true); }
       delete msg.dataset.keep; loadStrategyLive();
     });
   }
@@ -53,12 +50,14 @@ export async function loadStrategyLive() {
     const pr = await fetch(`${base()}/cpr/presets`, { cache: 'no-store' });
     const presets = pr.ok ? (await pr.json()).presets : [];
     const sel = $('strat-preset'), keep = sel.value;
-    sel.innerHTML = presets.length
-      ? presets.map(p => { const bad = liveProblem(p.settings); return `<option value="${DOM.esc(p.name)}"${bad ? ' disabled' : ''}>${DOM.esc(p.name)}${bad ? ' (' + DOM.esc(bad) + ')' : ''}</option>`; }).join('')
-      : `<option value="">${pr.ok ? 'No saved settings yet: save one on the Backtest page' : 'Sign in to use saved settings'}</option>`;
+    sel.innerHTML = '<option value="">CPR sweep (installed)</option>'
+      + presets.map(p => { const bad = liveProblem(p.settings); return `<option value="${DOM.esc(p.name)}"${bad ? ' disabled' : ''}>${DOM.esc(p.name)}${bad ? ' (' + DOM.esc(bad) + ')' : ''}</option>`; }).join('');
     if (keep && [...sel.options].some(o => o.value === keep && !o.disabled)) sel.value = keep;
     const res = await fetch(`${base()}/strategy`, { cache: 'no-store' });
     if (!res.ok) throw new Error(res.status);
     render(await res.json());
-  } catch (e) { DOM.setText('strat-state', 'Could not load: ' + e.message); }
+  } catch (e) {
+    DOM.setText('strat-state', 'Could not load: ' + e.message + ' (trying again)');
+    if (retry) setTimeout(() => loadStrategyLive(false), 5000);          // the server may still be starting
+  }
 }
