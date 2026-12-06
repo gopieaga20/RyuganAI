@@ -541,13 +541,27 @@ def test_rule_2_measures_the_whole_candle_move_not_just_the_body():
     assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=rng + 0.01)] == ["hl"]
 
 
-def test_rule_1_rejects_a_signal_that_already_ran_from_the_cross_candle():
-    d = vwap_day()                                                          # cross close 100.4, signal close 100.85: 0.45 moved
-    assert len(rules_run(d, rules_cfg(rules_move=0.46))) == 1
-    assert rules_run(d, rules_cfg(rules_move=0.44)) == []
-    d2, tail2 = shifted_day()
-    assert rules_run(d2, rules_cfg(rules_move=0.44), tail2) == []
-    assert len(rules_run(d2, rules_cfg(rules_move=0.44, rules_early=1.0), tail2)) == 1   # an early entry has not moved since the cross candle
+def test_rule_1_opening_candle_then_a_close_on_the_same_side_of_the_vwap():
+    d = vwap_day()                                                          # 09:15 red 100 -> 99.2 (range 1.2) below its VWAP; 09:20 closes 99.0, below the VWAP again
+    sig = cb.opening_signal(d, False, 1.0)
+    assert [(x["t"], x["dir"], x["how"], x["breakout_t"]) for x in sig] == [(d[1]["t"], -1, "open", d[0]["t"])]
+    assert cb.opening_signal(d, False, 1.3) == []                           # the first candle did not move that far
+    assert cb.opening_signal(d, False, 0) == []                             # off
+    green = [{**c, "o": c["c"], "c": c["o"]} for c in d[:2]] + d[2:]        # the first candle green but still closing below its VWAP: no signal
+    assert cb.opening_signal(green[:1] + d[1:], False, 1.0) == []
+    up = [bar(5, 9, 15, 100, 101.5, 99.9, 101.4), bar(5, 9, 20, 101.4, 101.6, 101.0, 101.3), bar(5, 9, 25, 101.3, 101.4, 101.2, 101.3)]
+    s = cb.opening_signal(up, False, 1.5)
+    assert [(x["dir"], x["how"]) for x in s] == [(1, "open")]
+    weak_second = [up[0], bar(5, 9, 20, 101.4, 101.5, 99.5, 99.8), up[2]]  # the second candle closes back below the VWAP: no signal
+    assert cb.opening_signal(weak_second, False, 1.5) == []
+
+
+def test_rule_1_enters_at_the_candle_after_the_confirming_close():
+    d = vwap_day()
+    tail = [bar(5, (585 + 5 * k) // 60, (585 + 5 * k) % 60, 99.0, 99.1, 98.9, 99.0) for k in range(80)]
+    t = rules_run(d, rules_cfg(rules_move=1.0, rules_early=0, rules_break=0), tail)
+    assert len(t) == 1 and t[0]["entry_t"] == d[2]["t"] and t[0]["entry"] == 99.0   # 09:20 confirms, in at the 09:25 open
+    assert rules_run(d, rules_cfg(rules_move=1.0, rules_move_on=False), tail) == [] or all(x["entry_t"] != d[2]["t"] for x in rules_run(d, rules_cfg(rules_move=1.0, rules_move_on=False), tail))
 
 
 def test_rule_3_enters_on_the_break_of_the_signal_candle():
@@ -584,8 +598,8 @@ def test_rule_4_a_strong_hammer_signal_candle_puts_the_stop_at_its_low():
 
 def test_each_rule_has_its_own_switch_that_keeps_the_number():
     d, tail = shifted_day()
-    assert rules_run(d, rules_cfg(rules_move=0.44), tail) == []                                      # rule 1 on: rejected
-    assert len(rules_run(d, rules_cfg(rules_move=0.44, rules_move_on=False), tail)) == 1             # switched off: the number stays but is ignored
+    assert rules_run(d, rules_cfg(rules_move=1.0), tail)[0]["entry_t"] == d[2]["t"]                  # rule 1 on: the opening-candle entry at 09:25
+    assert all(x["entry_t"] != d[2]["t"] for x in rules_run(d, rules_cfg(rules_move=1.0, rules_move_on=False), tail))   # switched off: the number stays but is ignored
     assert rules_run(d, rules_cfg(rules_early=1.0), tail)[0]["entry_t"] == d[3]["t"]                 # rule 2 on: in at once
     assert rules_run(d, rules_cfg(rules_early=1.0, rules_early_on=False), tail)[0]["entry_t"] == tail[0]["t"]
     d1 = vwap_day()

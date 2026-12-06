@@ -174,13 +174,13 @@ test('the CPR + VWAP + entry & hammer rules are described and checked', () => {
   const v = { ...SLTP_DEFAULTS, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' };
   const t = sltpText(v);
   assert.match(t, /CE only on a close above the CPR, PE below/);
-  assert.match(t, /no entry if the signal candle already closed 25 pts\+ beyond the cross candle's close/);
+  assert.match(t, /first candle of the day moved 50 pts\+ \(green above the VWAP \/ red below it\)/);
   assert.match(t, /a signal candle that moved 30 pts\+ \(high to low\) is entered at the next candle/);
   assert.match(t, /enter when price breaks the signal candle's high \(CE\) \/ low \(PE\) within 3 candles/);
   assert.match(t, /stop at the low \/ high of a strong hammer \/ inverted hammer signal candle \(tail ≥ 2× body\)/);
   const off = sltpText({ ...v, rules_move: 0, rules_early: 0, rules_break: 0, rules_hammer: 0 });
-  assert.doesNotMatch(off, /no entry if|entered at the next candle|breaks the signal|hammer/);
-  assert.match(sltpText({ ...v, unit: 'pct', rules_move: 0.1 }), /already closed 0.1%\+ beyond/);
+  assert.doesNotMatch(off, /first candle of the day|entered at the next candle|breaks the signal|hammer/);
+  assert.match(sltpText({ ...v, unit: 'pct', rules_move: 0.1 }), /first candle of the day moved 0.1%\+/);
   assert.equal(formProblem({ ...base, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' }), null);
   assert.match(formProblem({ ...base, strategy: 'cpr_vwap_rules', rules_move: -1 }), /0 or more/);
   assert.match(formProblem({ ...base, strategy: 'cpr_vwap_rules', rules_break: 1.5 }), /Rule 3/);
@@ -197,10 +197,10 @@ test('the page opens on 5-minute candles (the strategy), not on the first option
 test('each CPR + VWAP rule has a switch that hides it from the description', () => {
   const v = { ...SLTP_DEFAULTS, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' };
   assert.equal(v.rules_move_on && v.rules_early_on && v.rules_break_on && v.rules_hammer_on, true);       // all on by default
-  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false }), /no entry if/);
+  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false }), /first candle of the day/);
   assert.match(sltpText({ ...v, rules_move_on: false }), /entered at the next candle/);
   assert.doesNotMatch(sltpText({ ...v, rules_early_on: false }), /entered at the next candle/);
   assert.doesNotMatch(sltpText({ ...v, rules_break_on: false }), /breaks the signal/);
   assert.doesNotMatch(sltpText({ ...v, rules_hammer_on: false }), /hammer/);
-  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false, rules_early_on: false, rules_break_on: false, rules_hammer_on: false }), /no entry if|entered at the next candle|breaks the signal|hammer/);
+  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false, rules_early_on: false, rules_break_on: false, rules_hammer_on: false }), /first candle of the day|entered at the next candle|breaks the signal|hammer/);
 });
