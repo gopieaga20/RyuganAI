@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing } from '../js/backtest-utils.js';
 
 const OLD = { ...SLTP_DEFAULTS, buffer: 5, min_risk: 15, max_risk: 150, target_mode: 'none', room_min: 0 };   // the first rules, for the wording tests
@@ -167,4 +168,28 @@ test('1 and 3 minute candles are allowed only for the days Angel keeps', () => {
   assert.match(formProblem({ ...base, tf: 3, start: '2024-01-01', end: '2026-12-01' }), /only about 540 days of 3-minute/);
   assert.equal(formProblem({ ...base, tf: 5, start: '2026-02-01', end: '2026-12-01' }), null);         // 5 minutes goes much further back
   assert.match(formProblem({ ...base, tf: 2 }), /Pick a candle timeframe/);
+});
+
+test('the CPR + VWAP + entry & hammer rules are described and checked', () => {
+  const v = { ...SLTP_DEFAULTS, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' };
+  const t = sltpText(v);
+  assert.match(t, /CE only on a close above the CPR, PE below/);
+  assert.match(t, /no entry if the signal candle already closed 25 pts\+ beyond the cross candle's close/);
+  assert.match(t, /a cross candle with a 30 pts\+ body is entered at once/);
+  assert.match(t, /enter when price breaks the signal candle's high \(CE\) \/ low \(PE\) within 3 candles/);
+  assert.match(t, /stop at the low \/ high of a strong hammer \/ inverted hammer signal candle \(tail ≥ 2× body\)/);
+  const off = sltpText({ ...v, rules_move: 0, rules_early: 0, rules_break: 0, rules_hammer: 0 });
+  assert.doesNotMatch(off, /no entry if|entered at once|breaks the signal|hammer/);
+  assert.match(sltpText({ ...v, unit: 'pct', rules_move: 0.1 }), /already closed 0.1%\+ beyond/);
+  assert.equal(formProblem({ ...base, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' }), null);
+  assert.match(formProblem({ ...base, strategy: 'cpr_vwap_rules', rules_move: -1 }), /0 or more/);
+  assert.match(formProblem({ ...base, strategy: 'cpr_vwap_rules', rules_break: 1.5 }), /Rule 3/);
+  assert.equal(formProblem({ ...base, strategy: 'cpr_vwap_rules', rules_move: 0, rules_early: 0, rules_break: 0, rules_hammer: 0 }), null);
+});
+
+test('the page opens on 5-minute candles (the strategy), not on the first option', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const sel = html.match(/<select id="cbt-tf">([\s\S]*?)<\/select>/)[1];
+  assert.match(sel, /<option value="5" selected>/);
+  assert.equal((sel.match(/ selected/g) || []).length, 1);
 });

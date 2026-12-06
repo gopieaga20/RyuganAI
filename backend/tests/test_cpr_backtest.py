@@ -498,3 +498,74 @@ def test_one_and_three_minute_runs_must_start_within_the_days_angel_keeps():
         with pytest.raises(HTTPException) as e:
             asyncio.run(cb.backtest(req))
         assert e.value.status_code == 422 and "days" in e.value.detail
+
+
+def rules_cfg(**kw):
+    """CPR + VWAP + rules with every rule off unless a test turns one on."""
+    return S(**{**dict(strategy="cpr_vwap_rules", vwap_entry="hl", stop_mode="vwap", vwap_stop=25, unit="pts", room_min=0, cpr_side="close",
+                       rules_move=0, rules_early=0, rules_break=0, rules_hammer=0), **kw})
+
+
+def rules_run(day, cfg, tail=None):
+    quiet = tail if tail is not None else [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 100.9, 101.0, 100.85, 100.9) for k in range(1, 70)]
+    return cb.simulate(session(2) + session(3) + session(4) + day + quiet, "NIFTY", lot=1, cfg=cfg)["trades"]
+
+
+def shifted_day(minutes=15):
+    """vwap_day() 15 minutes later (the cross candle at 09:40, the retest signal at 09:55) and a quiet tail from 10:00."""
+    d = [{**c, "t": c["t"] + minutes * 60} for c in vwap_day()]
+    tail = [bar(5, (600 + 5 * k) // 60, (600 + 5 * k) % 60, 100.9, 101.0, 100.85, 100.9) for k in range(60)]
+    return d, tail
+
+
+def test_rule_2_a_strong_cross_candle_is_entered_at_once_without_the_retest():
+    d, tail = shifted_day()                                                 # the 09:40 cross candle: open 99.0, close 100.4 (body 1.4); the retest signal is at 09:55
+    base = cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=0)
+    assert [(s["t"], s["how"]) for s in base] == [(d[5]["t"], "hl")]
+    early = cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=1.0)
+    assert [(s["t"], s["dir"], s["how"], s["breakout_t"]) for s in early] == [(d[2]["t"], 1, "early", d[2]["t"])]       # the retest signal of that cross is dropped
+    assert [s["how"] for s in cb.rules_signals(d, False, "hl", 1.0, 12, True, big_body=1.5)] == ["hl"]                  # the body is not big enough: as before
+    t = rules_run(d, rules_cfg(rules_early=1.0), tail)
+    assert len(t) == 1 and t[0]["entry"] == 100.4 and t[0]["entry_t"] == d[3]["t"]                                     # in at the next open (09:45), not after the retest
+    assert rules_run(d, rules_cfg(), tail)[0]["entry_t"] == tail[0]["t"]                                                # rule off: in after the retest signal, at the next open (10:00)
+
+
+def test_rule_1_rejects_a_signal_that_already_ran_from_the_cross_candle():
+    d = vwap_day()                                                          # cross close 100.4, signal close 100.85: 0.45 moved
+    assert len(rules_run(d, rules_cfg(rules_move=0.46))) == 1
+    assert rules_run(d, rules_cfg(rules_move=0.44)) == []
+    d2, tail2 = shifted_day()
+    assert rules_run(d2, rules_cfg(rules_move=0.44), tail2) == []
+    assert len(rules_run(d2, rules_cfg(rules_move=0.44, rules_early=1.0), tail2)) == 1   # an early entry has not moved since the cross candle
+
+
+def test_rule_3_enters_on_the_break_of_the_signal_candle():
+    d = vwap_day()                                                          # the 09:40 signal candle: high 100.9
+    tail = [bar(5, 9, 45, 100.8, 100.85, 100.75, 100.8), bar(5, 9, 50, 100.8, 100.85, 100.75, 100.8), bar(5, 9, 55, 100.8, 101.1, 100.75, 101.0)]
+    tail += [bar(5, (595 + 5 * k) // 60, (595 + 5 * k) % 60, 101.0, 101.05, 100.95, 101.0) for k in range(70)]
+    now = rules_run(d, rules_cfg(), tail)
+    assert now[0]["entry"] == 100.8 and now[0]["entry_t"] == tail[0]["t"]                # rule off: the next open
+    on = rules_run(d, rules_cfg(rules_break=3), tail)
+    assert len(on) == 1 and on[0]["entry"] == 100.9 and on[0]["entry_t"] == tail[2]["t"]  # in at the signal high when the 09:55 candle trades through it
+    assert rules_run(d, rules_cfg(rules_break=2), tail) == []                             # no break within 2 candles
+    down = [bar(5, 9, 45, 100.8, 100.85, 98.9, 99.0)] + tail[1:]
+    assert rules_run(d, rules_cfg(rules_break=3), down) == []                             # a close back below the VWAP first cancels it
+    gap = [bar(5, 9, 45, 101.2, 101.3, 101.1, 101.25)] + tail[1:]
+    assert rules_run(d, rules_cfg(rules_break=3), gap)[0]["entry"] == 101.2               # a gap through the high: in at the open
+
+
+def test_rule_4_a_strong_hammer_signal_candle_puts_the_stop_at_its_low():
+    d = vwap_day()
+    d[5] = bar(5, 9, 40, 100.6, 100.9, 99.95, 100.85)                       # green, body 0.25, lower tail 0.65 of a 0.95 range: a strong hammer
+    assert cb.strong_hammer(d[5], 1, 2.0) and not cb.strong_hammer(d[5], -1, 2.0) and not cb.strong_hammer(d[5], 1, 3.0)
+    off = rules_run(d, rules_cfg())
+    assert off[0]["stop"] < 80                                              # the VWAP stop, 25 below the VWAP
+    on = rules_run(d, rules_cfg(rules_hammer=2.0))
+    assert on[0]["stop"] == 99.95 and on[0]["why"] == "15:15"
+    tail = [bar(5, 9, 45, 100.85, 100.9, 99.9, 100.0)] + [bar(5, (590 + 5 * k) // 60, (590 + 5 * k) % 60, 100.0, 100.1, 99.9, 100.0) for k in range(70)]
+    hit = rules_run(d, rules_cfg(rules_hammer=2.0), tail)
+    assert hit[0]["why"] == "SL" and hit[0]["exit"] == 99.95                # the next candle trades below the hammer's low
+    plain = [{**x, "o": 200 - x["o"], "h": 200 - x["l"], "l": 200 - x["h"], "c": 200 - x["c"]} for x in session(2) + session(3) + session(4) + d]
+    mq = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 99.1, 99.15, 99.0, 99.1) for k in range(1, 70)]
+    pe = cb.simulate(plain + mq, "NIFTY", lot=1, cfg=rules_cfg(rules_hammer=2.0))["trades"]
+    assert pe[0]["dir"] == -1 and pe[0]["stop"] == pytest.approx(200 - 99.95)         # an inverted hammer for a PE: the stop is its high
