@@ -147,3 +147,10 @@ test('the VWAP early cross is described and checked', () => {
   assert.equal(formProblem({ ...base, strategy: 'vwap_early', stop_mode: 'vwap' }), null);
   assert.match(formProblem({ ...base, strategy: 'vwap_early', early_chop: 0 }), /Max VWAP crosses/);
 });
+
+test('the VWAP early cross + green candle is described and checked', () => {
+  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_confirm', stop_mode: 'vwap', rej_wait: 4 });
+  assert.match(t, /after the VWAP cross candle \(close ≥ 15 pts beyond.*\), then enter after the next green candle \(CE\) \/ red candle \(PE\) within 4 candles · an opposite cross exits and reverses/);
+  assert.equal(formProblem({ ...base, strategy: 'vwap_confirm', stop_mode: 'vwap' }), null);
+  assert.match(formProblem({ ...base, strategy: 'vwap_confirm', rej_wait: 0 }), /Wait 1 to 60/);
+});

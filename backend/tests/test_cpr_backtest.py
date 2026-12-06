@@ -432,3 +432,27 @@ def test_early_cross_exits_and_reverses_on_the_opposite_cross():
     assert t[0]["entry"] == 100.5 and t[0]["exit"] == 98.6 and t[1]["entry"] == 98.6
     off = cb.simulate(c, "NIFTY", lot=1, cfg=S(strategy="vwap_early", stop_mode="vwap", vwap_stop=25, early_cross=0.3, early_flat=0, max_trades=2, early_reverse="off"))["trades"]
     assert [(x["dir"], x["why"]) for x in off] == [(1, "15:15")]                   # ignored: the CE holds to 15:15
+
+
+def test_confirm_waits_for_the_next_green_candle_after_the_cross():
+    d = early_day(rest=False)
+    crosses = cb.early_signals(d, weighted=False, cross=0.3, chop=2, flat=0)
+    s = cb.confirm_signals(d, False, crosses, wait=12)
+    assert [(x["t"], x["dir"], x["breakout_t"]) for x in s] == [(d[4]["t"], 1, d[3]["t"])]      # 09:35 is the first green after the 09:30 cross; the PE has no red candle after it
+    red_first = [dict(c) for c in d]
+    red_first[4].update(o=100.75, c=100.55)                                     # 09:35 red (still above the VWAP): wait for 09:40? it is red too, 09:45 flat
+    assert cb.confirm_signals(red_first, False, crosses, wait=12) == []
+    red_first[5].update(o=100.55, c=100.8)                                      # 09:40 green: that one
+    assert cb.confirm_signals(red_first, False, crosses, wait=12)[0]["t"] == d[5]["t"]
+    assert cb.confirm_signals(red_first, False, crosses, wait=1) == []          # only one candle allowed: 09:35 was red
+
+
+def test_confirm_strategy_enters_after_the_green_candle_and_still_flips_on_the_cross():
+    d = early_day()
+    d[9].update(o=98.7, c=98.55)                                                # 09:55 red, below the VWAP: the PE confirmation
+    c = session(2) + session(3) + session(4) + d
+    cfg = S(strategy="vwap_confirm", stop_mode="vwap", vwap_stop=25, early_cross=0.3, early_flat=0, max_trades=2, rej_wait=12)
+    t = cb.simulate(c, "NIFTY", lot=1, cfg=cfg)["trades"]
+    assert [(x["dir"], x["why"]) for x in t] == [(1, "VWAP flip"), (-1, "15:15")]
+    assert t[0]["entry"] == 100.7 and t[0]["exit"] == 98.6                       # in at 09:40's open after the 09:35 green candle, out at the 09:50 cross close
+    assert t[1]["entry_t"] == d[10]["t"]                                          # the PE after the 09:55 red candle

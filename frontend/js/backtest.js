@@ -61,11 +61,11 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = $('cbt-strategy').value === 'cpr_vwap' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
-  const early = $('cbt-strategy').value === 'vwap_early';           // the early cross has its own options instead of the VWAP entry ones
+  const early = ['vwap_early', 'vwap_confirm'].includes($('cbt-strategy').value), confirm = $('cbt-strategy').value === 'vwap_confirm';           // the early cross has its own options instead of the VWAP entry ones
   for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
-  const ve = $('cbt-vwap-entry').value, en = early ? 'signal' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
+  const ve = $('cbt-vwap-entry').value, en = confirm ? 'structure' : early ? 'signal' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
 }
@@ -176,7 +176,7 @@ function render() {
   const lots = p.lots || 1, sizes = Object.entries(p.lot_sizes || {}).map(([s, l]) => `${s} ${l}`).join(', ');
   const lotText = `${lots} lot${lots > 1 ? 's' : ''} a trade${sizes ? ` (lot size ${sizes}${p.lot_qty ? ', set by hand' : ''})` : ''}`;
   const tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) + ' candles' : '5-minute candles';
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', vwap_early: 'VWAP early cross' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', vwap_early: 'VWAP early cross', vwap_confirm: 'VWAP early cross + green candle' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
