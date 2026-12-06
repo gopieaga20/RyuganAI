@@ -559,6 +559,7 @@ def get_quote(symbol: str):
 
 _ANGEL_INTERVAL_MAP = {
     "1m":  "ONE_MINUTE",
+    "3m":  "THREE_MINUTE",
     "5m":  "FIVE_MINUTE",
     "15m": "FIFTEEN_MINUTE",
     "30m": "THIRTY_MINUTE",
@@ -575,7 +576,7 @@ _INDEX_TOKENS = {
     "INDIA VIX": ("NSE", "99926017"), "SENSEX": ("BSE", "99919000"),
 }
 _CHUNK_DAYS = {
-    "ONE_MINUTE": 25, "FIVE_MINUTE": 90, "FIFTEEN_MINUTE": 180, "THIRTY_MINUTE": 180,
+    "ONE_MINUTE": 25, "THREE_MINUTE": 55, "FIVE_MINUTE": 90, "FIFTEEN_MINUTE": 180, "THIRTY_MINUTE": 180,
     "ONE_HOUR": 360, "ONE_DAY": 1800, "ONE_WEEK": 1800,
 }
 _CALL_GAP_S = 3.0          # pause between calls (Angel throttles hard, even at ~1 call per second)
@@ -631,7 +632,7 @@ def get_historical(symbol: str, interval: str = "15m", days: int = 90):
 
     Args:
         symbol:   Frontend symbol string, e.g. "^NSEI", "RELIANCE.NS", "NIFTY 24 MAR 23100 CE"
-        interval: Candle interval — "1m","5m","15m","30m","1h","1d","1wk"
+        interval: Candle interval — "1m","3m","5m","15m","30m","1h","1d","1wk"
         days:     Number of calendar days of history to fetch
     """
     client = get_angel_client()

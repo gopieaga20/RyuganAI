@@ -4,6 +4,8 @@ const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
 export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40 };
+/** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
+export const FINE_DAYS = { 1: 210, 3: 540 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
@@ -42,7 +44,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
   if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= '14:30')) return 'No new trades after: a time from 09:30 to 14:30.';
   if (p.sectors && p.sectors !== 'off' && p.sector_list !== undefined && !p.sector_list.length) return 'Tick at least one sector for the sector check.';
-  if (p.tf !== undefined && ![5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 5, 10, 15, 30 or 60 minutes.';
+  if (p.tf !== undefined && ![1, 3, 5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 1, 3, 5, 10, 15, 30 or 60 minutes.';
   if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
@@ -60,6 +62,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.trail_mode === 'trail' && !(p.trail_gap > 0)) return 'The trailing distance must be more than 0.';
   if ((p.entry === 'rejection' || p.entry === 'structure') && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles for the rejection.';
   if (!start || !end || start > end) return 'Pick a start date on or before the end date.';
+  if (FINE_DAYS[p.tf] && (Date.parse(iso(today)) - Date.parse(start)) / 86400000 > FINE_DAYS[p.tf]) return `Angel keeps only about ${FINE_DAYS[p.tf]} days of ${p.tf}-minute candles: pick a start date within the last ${FINE_DAYS[p.tf]} days.`;
   if ((Date.parse(iso(today)) - Date.parse(start)) / 86400000 > 1490) return 'Angel keeps about 4 years of 5-minute candles: pick a later start date.';
   return null;
 }

@@ -460,3 +460,41 @@ def test_no_late_entry_counts_only_the_move_in_the_trades_direction():
     cfg = late_cfg("cpr_vwap_late", late_move=0.44)
     assert cb.simulate(mirror + flat, "NIFTY", lot=1, cfg=cfg)["trades"] == []             # a PE: 0.45 below the cross close counts too
     assert len(cb.simulate(mirror + flat, "NIFTY", lot=1, cfg=late_cfg("cpr_vwap_late", late_move=0.46))["trades"]) == 1
+
+
+def test_one_and_three_minute_candles_are_used_as_they_come():
+    five = session(5)
+    assert cb.resample(five, 1, base=1) is five and cb.resample(five, 3, base=3) is five
+    assert {1, 3} <= set(cb.TIMEFRAMES)
+    one = [bar(5, 9 + (15 + k) // 60, (15 + k) % 60, 100 + k * 0.01, 100.5, 99.5, 100 + k * 0.01) for k in range(6)]
+    t = cb.resample(one, 3, base=1)                                             # from 1-minute candles, 3-minute bars from 09:15
+    assert [x["t"] for x in t] == [one[0]["t"], one[3]["t"]] and t[0]["c"] == one[2]["c"] and t[1]["o"] == one[3]["o"]
+
+
+def test_the_candle_source_gets_the_interval_for_one_and_three_minutes():
+    got = []
+
+    async def hist(sym, days, interval="5m"):
+        got.append((sym, days, interval))
+        return []
+    import asyncio
+    old = cb.hooks["history"]
+    cb.hooks["history"] = hist
+    try:
+        asyncio.run(cb._candles("NIFTY 50", 10))
+        asyncio.run(cb._candles("NIFTY 50", 10, "1m"))
+        asyncio.run(cb._candles("NIFTY 50", 10, "3m"))
+    finally:
+        cb.hooks["history"] = old
+    assert [g[2] for g in got] == ["5m", "1m", "3m"]
+
+
+def test_one_and_three_minute_runs_must_start_within_the_days_angel_keeps():
+    import asyncio
+    from fastapi import HTTPException
+    for tf in (1, 3):
+        far = dt.date.today() - dt.timedelta(days=cb.FINE_DAYS[tf] + 30)
+        req = cb.BacktestReq(symbols=["NIFTY 50"], start=far, end=dt.date.today(), tf=tf)
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(cb.backtest(req))
+        assert e.value.status_code == 422 and "days" in e.value.detail

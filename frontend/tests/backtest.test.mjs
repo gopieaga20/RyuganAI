@@ -64,7 +64,9 @@ test('lots and trades a day are checked and described', () => {
 
 test('the candle timeframe is checked', () => {
   assert.equal(formProblem({ ...base, tf: 15 }), null);
-  assert.match(formProblem({ ...base, tf: 3 }), /timeframe/);
+  assert.equal(formProblem({ ...base, tf: 3 }), null);
+  assert.equal(formProblem({ ...base, tf: 1 }), null);
+  assert.match(formProblem({ ...base, tf: 2 }), /timeframe/);
 });
 
 test('the trade chart draws the signal, entry, stop, target, last stop and exit', () => {
@@ -155,4 +157,14 @@ test('the CPR + VWAP + no late entry is described and checked', () => {
   assert.doesNotMatch(sltpText({ ...v, strategy: 'cpr_vwap' }), /no entry if/);
   assert.equal(formProblem({ ...base, strategy: 'cpr_vwap_late', stop_mode: 'vwap' }), null);
   assert.match(formProblem({ ...base, strategy: 'cpr_vwap_late', late_move: 0 }), /late-entry distance/);
+});
+
+test('1 and 3 minute candles are allowed only for the days Angel keeps', () => {
+  assert.equal(formProblem({ ...base, tf: 1, start: '2026-11-10', end: '2026-12-01' }), null);        // 25 days back (today is 5 Dec)
+  assert.equal(formProblem({ ...base, tf: 3, start: '2026-11-10', end: '2026-12-01' }), null);
+  assert.match(formProblem({ ...base, tf: 1, start: '2026-02-01', end: '2026-12-01' }), /only about 210 days of 1-minute candles/);
+  assert.equal(formProblem({ ...base, tf: 3, start: '2026-02-01', end: '2026-12-01' }), null);          // 3 minutes goes back about 18 months
+  assert.match(formProblem({ ...base, tf: 3, start: '2024-01-01', end: '2026-12-01' }), /only about 540 days of 3-minute/);
+  assert.equal(formProblem({ ...base, tf: 5, start: '2026-02-01', end: '2026-12-01' }), null);         // 5 minutes goes much further back
+  assert.match(formProblem({ ...base, tf: 2 }), /Pick a candle timeframe/);
 });

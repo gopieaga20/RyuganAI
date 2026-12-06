@@ -26,7 +26,7 @@ The stop and target can be changed for the backtest only (Settings; the defaults
   planned from the breaking candle with the HL as the stop's extreme (stop beyond the HL + buffer). PE: the mirror (LH under the CPR top).
   max_trades > 1 (backtest only; the strategy takes one): after a trade closes, the next signal from the exit candle on may give another trade,
   up to max_trades a day; a signal skipped by the room check then skips only itself. Lots / lot size are request options (qty = lots x lot).
-  Timeframe (request option tf, backtest only): 5 (the strategy), 10, 15, 30 or 60-minute candles, built from the 5-minute candles from 09:15
+  Timeframe (request option tf, backtest only): 1 or 3 (Angel's own 1 / 3-minute candles, a limited number of recent days: FINE_DAYS), 5 (the strategy), 10, 15, 30 or 60-minute candles, built from the 5-minute candles from 09:15
   (resample()); the same rules then run on those candles (signal candles starting 09:30-14:30, out from the candle starting 15:15).
 
 Strategy (backtest only): "cpr" = the CPR sweep above. "vwap" = VWAP cross (vwap_signals()): after a close across the VWAP, a higher low and a
@@ -64,7 +64,7 @@ import autotrader
 import cpr_sweep as cs
 
 router = APIRouter(prefix="/api/cpr")
-hooks: dict = {"history": None, "lot": None}        # set by main.py: async (price_symbol, days) -> 5-minute candles {t (s), o, h, l, c, v}; und -> lot size
+hooks: dict = {"history": None, "lot": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
 INDEX_PREM, STOCK_PREM, INDEX_THETA, STOCK_THETA, DELTA = 0.0055, 0.02, 0.07, 0.03, 0.5
 ANGEL = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -81,12 +81,13 @@ def _minute(c: dict) -> int:
     return t.hour * 60 + t.minute
 
 
-TIMEFRAMES = (5, 10, 15, 30, 60)
+TIMEFRAMES = (1, 3, 5, 10, 15, 30, 60)
+FINE_DAYS = {1: 210, 3: 540}          # tf 1 / 3 minutes: Angel serves only about this many calendar days of those candles (probed 6 Dec 2026: 1-minute from 27 Apr 2026; 3-minute checked back to Jun 2025, may go further)
 
 
-def resample(candles: list, minutes: int) -> list:
-    """5-minute candles -> `minutes`-minute candles, each session counted from 09:15 IST (t = the first 5-minute candle's start)."""
-    if minutes == 5:
+def resample(candles: list, minutes: int, base: int = 5) -> list:
+    """`base`-minute candles (5, or 1 / 3 for the finest timeframes) -> `minutes`-minute candles, each session counted from 09:15 IST (t = the first candle's start)."""
+    if minutes == base:
         return candles
     out, key = [], None
     for c in candles:
@@ -555,10 +556,10 @@ def group(trades: list, key: Callable) -> list:
 
 
 # ───────────── endpoints ─────────────
-async def _candles(sym: str, days: int) -> list:
+async def _candles(sym: str, days: int, interval: str = "5m") -> list:
     if not hooks["history"]:
         raise HTTPException(status_code=503, detail="Candle source not ready")
-    return await hooks["history"](price_symbol(sym), days) or []
+    return await (hooks["history"](price_symbol(sym), days) if interval == "5m" else hooks["history"](price_symbol(sym), days, interval)) or []
 
 
 @router.get("/history")
@@ -615,7 +616,7 @@ class BacktestReq(BaseModel):
     late_move: float = Field(default=40.0, gt=0, le=2000)
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
-    tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
+    tf: Literal[1, 3, 5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
 
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})
@@ -645,15 +646,16 @@ async def _run(req: BacktestReq) -> None:
                 await asyncio.sleep(1.0)
             gate = sector_gate(stocks, len(names) if req.sectors == "all" else max(1, len(names) - 1), req.tf * 60, names)
         for k, sym in enumerate(req.symbols):
-            job["progress"] = f"Loading 5-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
+            fine = req.tf in (1, 3)                                             # Angel's own 1 / 3-minute candles (the rest are built from 5-minute ones)
+            job["progress"] = f"Loading {req.tf if fine else 5}-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
             und = autotrader.underlying_of(sym) or sym.strip().upper()
-            candles = await _candles(sym, days)
+            candles = await _candles(sym, days, f"{req.tf}m" if fine else "5m")
             if not candles:
                 missing.append(sym)
                 continue
             lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
             qty = lot * req.lots
-            bars = resample(candles, req.tf)
+            bars = resample(candles, req.tf, req.tf if req.tf in (1, 3) else 5)
             r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings(), gate)
             charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf}
             for t in r["trades"]:
@@ -689,6 +691,8 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
     if req.start > req.end:
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
+    if req.tf in FINE_DAYS and (autotrader.now_ist().date() - req.start).days > FINE_DAYS[req.tf]:
+        raise HTTPException(status_code=422, detail=f"Angel keeps only about {FINE_DAYS[req.tf]} days of {req.tf}-minute candles: pick a start date within the last {FINE_DAYS[req.tf]} days.")
     asyncio.create_task(_run(req))
     return {"started": True}
 

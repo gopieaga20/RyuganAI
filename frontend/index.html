@@ -538,8 +538,8 @@
               <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
               <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
               <div class="fg"><label>Bid-ask spread (%)</label><input type="number" id="cbt-spread" value="0.5" min="0" max="10" step="0.5" style="width:80px"></div>
-              <div class="fg"><label title="Built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf">
-                <option value="5">5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>
+              <div class="fg"><label title="1 and 3 minutes are Angel's own candles, available for only the last 7 months (1 min) and 18 months (3 min). 10 to 60 minutes are built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf">
+                <option value="1">1 min (last 7 months)</option><option value="3">3 min (last 18 months)</option><option value="5">5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>
               <div class="fg"><label title="No signal candle starting after this time (IST). The strategy: 14:30">No new trades after</label><input type="time" id="cbt-last" value="14:30" min="09:30" max="14:30" style="width:110px"></div>
               <div class="fg"><label>Lots a trade</label><input type="number" id="cbt-lots" value="1" min="1" max="100" step="1" style="width:70px"></div>
               <div class="fg"><label title="Units in one lot. 0 uses the exchange lot size of each symbol (Nifty 65)">Lot size (0 = exchange)</label><input type="number" id="cbt-lot-qty" value="0" min="0" max="100000" step="1" style="width:90px"></div>
@@ -550,7 +550,7 @@
               <button type="button" class="btn btn-ghost btn-sm" data-days="182">6M</button><button type="button" class="btn btn-ghost btn-sm" data-days="365">1Y</button>
               <button type="button" class="btn btn-ghost btn-sm" data-days="730">2Y</button><button type="button" class="btn btn-ghost btn-sm" data-days="1460">4Y</button>
             </div>
-            <div class="sc-s" style="margin-top:6px">5-minute candles load in 90-day pieces: about 3 seconds a piece per symbol (a 4-year run on one symbol takes about a minute).</div>
+            <div class="sc-s" style="margin-top:6px">5-minute candles load in 90-day pieces: about 3 seconds a piece per symbol (a 4-year run on one symbol takes about a minute). 1-minute candles load in 25-day pieces and 3-minute in 55-day pieces, so a 7-month 1-minute run takes several minutes. "Wait up to" and the other candle-count settings count candles: at 1 minute 60 candles = the 12 candles of 5 minutes.</div>
             <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" id="cbt-run">RUN BACKTEST ▶</button><span class="sc-s" id="cbt-msg"></span></div>
           </div>
         </div>

@@ -780,9 +780,9 @@ app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
 
 
-async def _cpr_history_candles(price_sym: str, days: int) -> list:
-    """5-minute candles for the CPR backtest / chart history (Angel, throttled windows)."""
-    return await asyncio.to_thread(get_angel_historical, price_sym, "5m", days) or []
+async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") -> list:
+    """5-minute candles (or 1m / 3m for the backtest's finer timeframes) for the CPR backtest / chart history (Angel, throttled windows)."""
+    return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
 cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u))
