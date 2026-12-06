@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close' };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off' };
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
@@ -18,9 +18,12 @@ export function sltpText(p) {
   const side = p.strategy === 'cpr_vwap' ? (p.cpr_side === 'vwap' ? ' · CE only with the close and the VWAP above the CPR, PE below' : ' · CE only on a close above the CPR, PE below') : '';
   const entry = vw ? ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
+  const late = p.last_signal && p.last_signal !== '14:30' ? ` · no new trades after ${p.last_signal}` : '';
+  const names = (p.sector_list && p.sector_list.length ? p.sector_list : ['Financials', 'IT', 'Energy']).join(', ');
+  const sect = { all: ` · sectors ${names} all with the trade since the open`, two: ` · sectors ${names}: all but one with the trade since the open` }[p.sectors] || '';
   const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
   const colour = !vw && p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
-  return `${stop} · ${tgt}${trail}${entry}${colour}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  return `${stop} · ${tgt}${trail}${entry}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
@@ -35,6 +38,8 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (!symbols.length) return 'Pick at least one symbol.';
   if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
+  if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= '14:30')) return 'No new trades after: a time from 09:30 to 14:30.';
+  if (p.sectors && p.sectors !== 'off' && p.sector_list !== undefined && !p.sector_list.length) return 'Tick at least one sector for the sector check.';
   if (p.tf !== undefined && ![5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 5, 10, 15, 30 or 60 minutes.';
   if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';

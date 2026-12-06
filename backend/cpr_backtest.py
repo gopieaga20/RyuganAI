@@ -32,7 +32,9 @@ The stop and target can be changed for the backtest only (Settings; the defaults
 Strategy (backtest only): "cpr" = the CPR sweep above. "vwap" = VWAP cross (vwap_signals()): after a close across the VWAP, a higher low and a
 green candle closing above the previous high (CE), or a rejection candle then the next green candle (vwap_entry hl / rejection / either; wait
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
-use the signal candle's low / high as the extreme. "cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
+use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
+top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
+"cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
 bottom (cpr_side "vwap": the VWAP must be beyond the CPR as well). The entry modes and the candle colour option are CPR-only. Levels for the room check and the
 "next level" target are still the day's CPR levels.
 
@@ -42,15 +44,18 @@ of the price (0.55% for indices, 2% for stocks), time decay, Rs 40 brokerage a r
 from __future__ import annotations
 
 import asyncio
+import json
+import bisect
 import datetime as dt
 import math
 import time
 from dataclasses import dataclass
 from typing import Callable, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import auth
 import autotrader
 import cpr_sweep as cs
 
@@ -122,6 +127,8 @@ class Settings:
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only)
+    sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
+    last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
     cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
     vwap_entry: str = "either"        # VWAP strategy: hl (higher low + breakout) | rejection (rejection candle, then a green one) | either
     vwap_stop: float = 25.0           # stop_mode "vwap": the stop this far beyond the VWAP at the signal candle
@@ -306,6 +313,44 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
     return out
 
 
+SECTORS = {"Financials": {"HDFCBANK": 13, "ICICIBANK": 9, "KOTAKBANK": 2.7, "AXISBANK": 3, "SBIN": 3},   # Nifty sectors from their heavyweights
+           "IT": {"INFY": 5, "TCS": 3}, "Energy": {"RELIANCE": 8.5},                                # (approximate index weights); the first three
+           "Telecom": {"BHARTIARTL": 4.5}, "Infra": {"LT": 4}, "FMCG": {"ITC": 3.5, "HINDUNILVR": 2},  # are the biggest and the default
+           "Auto": {"MARUTI": 1.8, "M&M": 2.6}, "Pharma": {"SUNPHARMA": 1.6}}
+TOP3 = ["Financials", "IT", "Energy"]
+
+
+def sector_gate(stocks: dict, need: int, bar_secs: int, names: Optional[list] = None) -> Callable[[dict], bool]:
+    """stocks: {symbol: 5-minute candles}; names: the sectors to check (default TOP3). Returns ok(sig): at the signal candle's close (sig t + bar_secs), at least `need` of them are
+    with the trade since today's open (weighted % change of the sector's stocks from their first candle of the day, completed candles only)."""
+    prep = {}
+    for sym, cands in stocks.items():
+        ends, rows, day, op = [], [], None, None
+        for c in cands:
+            d = cs._ist(c).date()
+            if d != day:
+                day, op = d, c["o"]
+            ends.append(c["t"] + 300)
+            rows.append((d, (c["c"] - op) / op if op else 0.0))
+        prep[sym] = (ends, rows)
+
+    def ok(sig: dict) -> bool:
+        t_close, day, agree = sig["t"] + bar_secs, cs._ist(sig).date(), 0
+        for name in names or TOP3:
+            weights, m, n = SECTORS[name], 0.0, 0.0
+            for sym, w in weights.items():
+                if sym not in prep:
+                    continue
+                ends, rows = prep[sym]
+                i = bisect.bisect_right(ends, t_close) - 1
+                if i >= 0 and rows[i][0] == day:
+                    m, n = m + w * rows[i][1], n + w
+            if n and sig["dir"] * m > 0:
+                agree += 1
+        return agree >= need
+    return ok
+
+
 def cpr_side_ok(sig: dict, levels: Optional[dict], side: str) -> bool:
     """CPR + VWAP: a CE only above the CPR top, a PE only below the bottom (the signal's close; with side "vwap" the VWAP as well)."""
     if not levels:
@@ -322,7 +367,7 @@ def _rejection(c: dict, d: int, vwap: float, wick: float) -> bool:
 
 
 def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, start: Optional[dt.date] = None, end: Optional[dt.date] = None,
-             cfg: Optional[Settings] = None) -> dict:
+             cfg: Optional[Settings] = None, gate: Optional[Callable[[dict], bool]] = None) -> dict:
     """candles: 5-minute candles {t (s), o, h, l, c, v}, oldest first, covering the period plus a few sessions before it.
     Returns {days: [{day, levels, vwap_close, trade | None, skipped}], trades: [...]}."""
     by = cs.sessions(candles)
@@ -340,6 +385,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
         vw = cfg.strategy in ("vwap", "cpr_vwap")
+        last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
         for sig in (vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]):
             if sig["t"] < free_from:
                 continue
@@ -366,6 +412,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     continue
                 sig = {**sig, "t": got[0]["t"], "close": got[0]["c"], "extreme": got[1], "breakout_t": sig["t"]}
             if sig["t"] < free_from:
+                continue
+            if _minute(sig) > last_min:                                       # later than "no new trades after"
+                break
+            if gate and not gate(sig):                                        # the top 3 sectors do not agree
+                row["skipped"] += 1
                 continue
             p = plan(sig, und, cfg)
             if not p:
@@ -498,6 +549,9 @@ class BacktestReq(BaseModel):
     candle: Literal["any", "match"] = "any"
     strategy: Literal["cpr", "vwap", "cpr_vwap"] = "cpr"
     cpr_side: Literal["close", "vwap"] = "close"
+    sectors: Literal["off", "all", "two"] = "off"
+    sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)
+    last_signal: str = Field(default="14:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     vwap_entry: Literal["hl", "rejection", "either"] = "either"
     vwap_stop: float = Field(default=25.0, gt=0, le=2000)
     vwap_pullback: Literal["beyond", "any"] = "beyond"
@@ -520,6 +574,18 @@ async def _run(req: BacktestReq) -> None:
         days = min(1500, (today - req.start).days + 7)
         per, all_trades, missing, lots_used = {}, [], [], {}
         charts.clear()
+        gate = None
+        if req.sectors != "off":
+            stocks = {}
+            names = list(dict.fromkeys(req.sector_list))
+            syms = [sym for n in names for sym in SECTORS[n]]
+            for j, s in enumerate(syms):
+                job["progress"] = f"Loading 5-minute candles for the sector check: {s} ({j + 1} of {len(syms)})"
+                got = await _candles(s, days)
+                if got:
+                    stocks[s] = got
+                await asyncio.sleep(1.0)
+            gate = sector_gate(stocks, len(names) if req.sectors == "all" else max(1, len(names) - 1), req.tf * 60, names)
         for k, sym in enumerate(req.symbols):
             job["progress"] = f"Loading 5-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
             und = autotrader.underlying_of(sym) or sym.strip().upper()
@@ -530,7 +596,7 @@ async def _run(req: BacktestReq) -> None:
             lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
             qty = lot * req.lots
             bars = resample(candles, req.tf)
-            r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings())
+            r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings(), gate)
             charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf}
             for t in r["trades"]:
                 t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
@@ -542,7 +608,7 @@ async def _run(req: BacktestReq) -> None:
         job["result"] = {"summary": summarise(all_trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
                          "by_exit": group(all_trades, lambda t: t["why"]), "trades": all_trades, "missing": missing,
-                         "params": {"symbols": req.symbols, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty, "tf": req.tf,
+                         "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty, "tf": req.tf,
                                     "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, **vars(req.settings())}}
         job["progress"] = "done"
     except HTTPException as e:
@@ -557,6 +623,8 @@ async def _run(req: BacktestReq) -> None:
 async def backtest(req: BacktestReq):
     if job["running"]:
         raise HTTPException(status_code=409, detail="A backtest is already running.")
+    if any(n not in SECTORS for n in req.sector_list):
+        raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
         raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
@@ -605,3 +673,72 @@ async def backtest_day(symbol: str, day: str):
 @router.get("/backtest/status")
 async def backtest_status():
     return job
+
+
+# ───────────── saved settings (per user, in app_settings) ─────────────
+PRESET_MAX, PRESET_BYTES = 30, 20000
+
+
+class PresetBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    settings: dict
+
+
+def _preset_key(user: dict) -> str:
+    return f"backtest.presets.{user['id']}"
+
+
+async def _preset_user(request: Request):
+    pool = getattr(request.app.state, "pool", None)
+    if pool is None:
+        raise HTTPException(status_code=503, detail="The database is not connected, so settings cannot be saved.")
+    user = await auth.user_for_request(pool, request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return pool, user
+
+
+async def _presets(pool, user) -> list:
+    try:
+        got = json.loads(await auth.get_setting(pool, _preset_key(user), "[]") or "[]")
+        return got if isinstance(got, list) else []
+    except ValueError:
+        return []
+
+
+def upsert_preset(presets: list, name: str, settings: dict, now: str) -> list:
+    """The list with `name` replaced (or added at the top). Pure; raises ValueError when full or too big."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Give the settings a name.")
+    if len(json.dumps(settings)) > PRESET_BYTES:
+        raise ValueError("These settings are too large to save.")
+    rest = [p for p in presets if p.get("name") != name]
+    if len(rest) >= PRESET_MAX:
+        raise ValueError(f"Up to {PRESET_MAX} saved settings: delete one first.")
+    return [{"name": name, "settings": settings, "saved": now}] + rest
+
+
+@router.get("/presets")
+async def list_presets(request: Request):
+    pool, user = await _preset_user(request)
+    return {"presets": await _presets(pool, user)}
+
+
+@router.put("/presets")
+async def save_preset(body: PresetBody, request: Request):
+    pool, user = await _preset_user(request)
+    try:
+        out = upsert_preset(await _presets(pool, user), body.name, body.settings, autotrader.now_ist().strftime("%Y-%m-%d %H:%M"))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    await auth.set_setting(pool, _preset_key(user), json.dumps(out))
+    return {"presets": out}
+
+
+@router.delete("/presets/{name}")
+async def delete_preset(name: str, request: Request):
+    pool, user = await _preset_user(request)
+    out = [p for p in await _presets(pool, user) if p.get("name") != name]
+    await auth.set_setting(pool, _preset_key(user), json.dumps(out))
+    return {"presets": out}

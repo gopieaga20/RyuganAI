@@ -10,7 +10,7 @@ export { formProblem };
 const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
-  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side' };
+  entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors' };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -25,6 +25,11 @@ const iso = d => d.toISOString().slice(0, 10);
 
 function chips() {
   $('cbt-syms').innerHTML = PRESET.map(([v, l, on]) => `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}"${on ? ' checked' : ''}> ${DOM.esc(l)}</label>`).join('');
+}
+export const SECTOR_CHIPS = [['Financials', 'Financials (HDFC Bank, ICICI, Kotak, Axis, SBI)', true], ['IT', 'IT (Infosys, TCS)', true], ['Energy', 'Energy (Reliance)', true],
+  ['Telecom', 'Telecom (Airtel)'], ['Infra', 'Infra (L&T)'], ['FMCG', 'FMCG (ITC, HUL)'], ['Auto', 'Auto (Maruti, M&M)'], ['Pharma', 'Pharma (Sun Pharma)']];
+function sectorChips() {
+  $('cbt-sector-list').innerHTML = SECTOR_CHIPS.map(([v, l, on]) => `<label class="bt-chip"><input type="checkbox" value="${v}"${on ? ' checked' : ''}> ${DOM.esc(l)}</label>`).join('');
 }
 function addSym() {
   const v = ($('cbt-add').value || '').trim().toUpperCase().replace(/\.NS$/, '');
@@ -50,6 +55,7 @@ function showSltp() {
   const tr = $('cbt-trail-mode').value;
   for (const e of document.querySelectorAll('.cbt-trail')) e.style.display = tr !== 'none' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-trail-gap')) e.style.display = tr === 'trail' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-sect')) e.style.display = $('cbt-sectors').value !== 'off' ? '' : 'none';
   const vw = $('cbt-strategy').value !== 'cpr';                      // the entry modes and the colour option are for the CPR sweep only
   for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = $('cbt-strategy').value === 'cpr_vwap' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
@@ -77,10 +83,63 @@ function resetSltp() {                                   // the live rules, show
 }
 function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
 
+/** Everything on the page except the dates (what a saved setting keeps). */
+function formState() {
+  return { symbols: [...document.querySelectorAll('#cbt-syms input:checked')].map(i => i.value), spread_pct: +$('cbt-spread').value || 0, ...sltp(),
+    lots: +$('cbt-lots').value, lot_qty: +$('cbt-lot-qty').value, tf: +$('cbt-tf').value, strategy: $('cbt-strategy').value,
+    sector_list: [...document.querySelectorAll('#cbt-sector-list input:checked')].map(i => i.value) };
+}
+/** Put a saved setting back on the page (fields it does not have keep their value). */
+function applyState(s) {
+  if (Array.isArray(s.symbols)) {
+    for (const v of s.symbols) if (!document.querySelector(`#cbt-syms input[value="${CSS.escape(v)}"]`))
+      $('cbt-syms').insertAdjacentHTML('beforeend', `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}"> ${DOM.esc(v)}</label>`);
+    for (const i of document.querySelectorAll('#cbt-syms input')) i.checked = s.symbols.includes(i.value);
+  }
+  if (Array.isArray(s.sector_list)) for (const i of document.querySelectorAll('#cbt-sector-list input')) i.checked = s.sector_list.includes(i.value);
+  const put = (id, v) => { if (v !== undefined && v !== null && $(id)) $(id).value = v; };
+  put('cbt-spread', s.spread_pct); put('cbt-lots', s.lots); put('cbt-lot-qty', s.lot_qty); put('cbt-tf', s.tf); put('cbt-strategy', s.strategy);
+  for (const [k, id] of Object.entries(SLTP_IDS)) put(id, s[k]);                 // the unit too: the numbers were saved in that unit
+  unitNow = $('cbt-unit').value;
+  showSltp(); showUnit();
+}
+let presets = [];
+function presetMsg(t, bad = false) { const e = $('cbt-preset-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
+function showPresets(pick) {
+  $('cbt-preset').innerHTML = presets.length ? presets.map(p => `<option value="${DOM.esc(p.name)}">${DOM.esc(p.name)}${p.saved ? ' · ' + DOM.esc(p.saved) : ''}</option>`).join('')
+    : '<option value="">(none saved)</option>';
+  if (pick) $('cbt-preset').value = pick;
+}
+async function presetCall(method, path = '', body) {
+  const r = await fetch(`${base()}/api/cpr/presets${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.map(x => x.msg).join('; ') : d.detail || `HTTP ${r.status}`);
+  presets = d.presets || [];
+}
+async function loadPresets() {
+  try { await presetCall('GET'); showPresets(); } catch (e) { presetMsg('Saved settings unavailable: ' + e.message, true); }
+}
+async function savePreset() {
+  const name = $('cbt-preset-name').value.trim();
+  if (!name) { presetMsg('Type a name to save these settings.', true); return; }
+  try { await presetCall('PUT', '', { name, settings: formState() }); showPresets(name); $('cbt-preset-name').value = ''; presetMsg(`Saved "${name}".`); }
+  catch (e) { presetMsg('Could not save: ' + e.message, true); }
+}
+function loadPreset() {
+  const p = presets.find(x => x.name === $('cbt-preset').value);
+  if (!p) { presetMsg('Nothing saved yet.', true); return; }
+  applyState(p.settings || {}); presetMsg(`Loaded "${p.name}". Pick the dates and run.`);
+}
+async function deletePreset() {
+  const name = $('cbt-preset').value;
+  if (!name) return;
+  if (!confirm(`Delete the saved settings "${name}"?`)) return;
+  try { await presetCall('DELETE', '/' + encodeURIComponent(name)); showPresets(); presetMsg(`Deleted "${name}".`); }
+  catch (e) { presetMsg('Could not delete: ' + e.message, true); }
+}
+
 async function run() {
-  const symbols = [...document.querySelectorAll('#cbt-syms input:checked')].map(i => i.value);
-  const body = { symbols, start: $('cbt-from').value, end: $('cbt-to').value, spread_pct: +$('cbt-spread').value || 0, ...sltp(),
-    lots: +$('cbt-lots').value, lot_qty: +$('cbt-lot-qty').value, tf: +$('cbt-tf').value, strategy: $('cbt-strategy').value };
+  const body = { ...formState(), start: $('cbt-from').value, end: $('cbt-to').value };
   const err = formProblem(body);
   if (err) { say(err, true); return; }
   try {
@@ -184,7 +243,7 @@ function csv() {
 export function initBacktest() {
   if (wired) { if (last) equity(); return; }
   wired = true;
-  chips(); range(90);
+  chips(); sectorChips(); range(90);
   $('cbt-add-btn').onclick = addSym;
   $('cbt-add').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addSym(); } });
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.onclick = () => range(+b.dataset.days);
@@ -199,6 +258,10 @@ export function initBacktest() {
     showSltp();
   };
   $('cbt-vwap-entry').onchange = showSltp;
+  $('cbt-sectors').onchange = showSltp;
+  $('cbt-preset-save').onclick = savePreset; $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
+  $('cbt-preset').ondblclick = loadPreset;
+  loadPresets();
   $('cbt-unit').value = 'pct'; unitNow = 'pct'; resetSltp();          // % by default: the boxes start as the live rules (SLTP_DEFAULTS) in % of price
   showSltp();
   $('cbt-prev').onclick = () => { page--; trades(); };

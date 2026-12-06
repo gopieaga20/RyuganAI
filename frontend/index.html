@@ -540,6 +540,7 @@
               <div class="fg"><label>Bid-ask spread (%)</label><input type="number" id="cbt-spread" value="0.5" min="0" max="10" step="0.5" style="width:80px"></div>
               <div class="fg"><label title="Built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf">
                 <option value="5">5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>
+              <div class="fg"><label title="No signal candle starting after this time (IST). The strategy: 14:30">No new trades after</label><input type="time" id="cbt-last" value="14:30" min="09:30" max="14:30" style="width:110px"></div>
               <div class="fg"><label>Lots a trade</label><input type="number" id="cbt-lots" value="1" min="1" max="100" step="1" style="width:70px"></div>
               <div class="fg"><label title="Units in one lot. 0 uses the exchange lot size of each symbol (Nifty 65)">Lot size (0 = exchange)</label><input type="number" id="cbt-lot-qty" value="0" min="0" max="100000" step="1" style="width:90px"></div>
               <div class="fg"><label title="The strategy takes one trade a day. Above 1, the next signal is taken only after the previous trade has closed">Max trades a day</label><input type="number" id="cbt-max-trades" value="1" min="1" max="10" step="1" style="width:70px"></div>
@@ -556,6 +557,14 @@
         <div class="card mb12">
           <div class="card-title">Stop-loss and target <span class="pill">backtest only · the live paper test keeps its rules</span>
             <button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" style="margin-left:auto">Strategy defaults</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)">
+            <div class="fg"><label title="Everything on this page except the dates: strategy, symbols, candles, lots, sectors and all the settings below">Saved settings</label><select id="cbt-preset" style="min-width:220px"><option value="">(none saved)</option></select></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-load">Load</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-del">Delete</button>
+            <div class="fg"><label>Save these settings as</label><input id="cbt-preset-name" class="inp" maxlength="60" placeholder="e.g. CPR+VWAP best" style="width:200px"></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-save">Save</button>
+            <span class="sc-s" id="cbt-preset-msg"></span>
+          </div>
           <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
             <div class="fg"><label>Distances in</label><select id="cbt-unit"><option value="pct">% of price (any symbol)</option><option value="pts">Nifty points</option></select></div>
             <div class="fg"><label>Stop-loss</label><select id="cbt-stop-mode"><option value="sweep">Beyond the sweep (strategy)</option><option value="points">Fixed points from entry</option><option value="vwap">Beyond the VWAP (VWAP strategy)</option></select></div>
@@ -579,6 +588,8 @@
               <option value="structure">Wait for a higher low (CE) / lower high (PE)</option></select></div>
             <div class="fg"><label title="The strategy takes the sweep candle whatever its colour">Signal candle colour</label><select id="cbt-candle"><option value="any">Any (strategy)</option>
               <option value="match">Red for PE, green for CE</option></select></div>
+            <div class="fg"><label title="The sectors ticked below (each the weighted move of its biggest stocks since today's open) must be with the trade: up for CE, down for PE. Loads their stocks too, so runs take longer">Sector check</label><select id="cbt-sectors"><option value="off">Off (strategy)</option><option value="all">All ticked sectors with the trade</option><option value="two">All but one with the trade</option></select></div>
+            <div class="fg cbt-sect" style="display:none;flex-basis:100%"><label>Sectors (since today's open)</label><div id="cbt-sector-list" class="bt-chips"></div></div>
             <div class="fg cbt-cprside" style="display:none"><label title="CPR + VWAP: a CE only above the CPR top, a PE only below the bottom">CPR side</label><select id="cbt-cpr-side"><option value="close">Signal candle closes beyond the CPR</option><option value="vwap">Close and VWAP beyond the CPR</option></select></div>
             <div class="fg cbt-vwap" style="display:none"><label title="After a close across the VWAP">VWAP entry</label><select id="cbt-vwap-entry"><option value="either">Higher low breakout or rejection</option>
               <option value="hl">Higher low, green close above the previous high</option><option value="rejection">Rejection candle, then the next green candle</option></select></div>

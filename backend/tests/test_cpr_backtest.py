@@ -335,3 +335,58 @@ def test_the_sr_target_ends_a_trade():
     assert len(t) == 1 and t[0]["target"] == pytest.approx(101.0) and t[0]["why"] == "Target"   # the previous day's high (101), before the 2% target
     f = cb.simulate(c, "NIFTY", lot=10, cfg=S(target_mode="sr", unit="pct", target_min=0.3, target_pts=0.35))["trades"]
     assert f[0]["target"] == pytest.approx(f[0]["entry"] * 1.0035, abs=0.01)            # no level between 0.3% and 0.35%: the fixed target
+
+
+def test_no_new_trades_after_the_set_time():
+    c = candles(lambda k: 100.6 + 0.01 * k)                                     # the sweep signal is the 09:45 candle
+    assert len(cb.simulate(c, "NIFTY", lot=10, cfg=S())["trades"]) == 1
+    assert len(cb.simulate(c, "NIFTY", lot=10, cfg=S(last_signal="09:45"))["trades"]) == 1
+    assert cb.simulate(c, "NIFTY", lot=10, cfg=S(last_signal="09:40"))["trades"] == []
+
+
+def test_sector_gate_needs_the_sectors_with_the_trade_since_the_open():
+    def stock(close_at_0935):                                                   # opens 100 at 09:15, one 5-minute candle up to 09:35
+        return [bar(5, 9, 15 + 5 * k, 100, 101, 99, 100 if k < 4 else close_at_0935) for k in range(5)]
+    up = {s: stock(101) for w in cb.SECTORS.values() for s in w}
+    sig = {"t": bar(5, 9, 35, 0, 0, 0, 0)["t"], "dir": 1}
+    assert cb.sector_gate(up, 3, 300)(sig)                                      # all three up since the open: a CE passes
+    assert not cb.sector_gate(up, 3, 300)({**sig, "dir": -1})                   # ... a PE does not
+    assert not cb.sector_gate(up, 3, 0)(sig)                                    # the 09:35 candle is not complete before the signal's own close
+    mixed = {**up, "INFY": stock(99), "TCS": stock(99)}                         # IT down
+    assert not cb.sector_gate(mixed, 3, 300)(sig) and cb.sector_gate(mixed, 2, 300)(sig)
+    assert not cb.sector_gate({}, 1, 300)(sig)                                  # no stock data: no sector agrees
+
+
+def test_the_gate_filters_simulated_signals():
+    c = candles(lambda k: 100.6 + 0.01 * k)
+    assert len(cb.simulate(c, "NIFTY", lot=10, cfg=S(), gate=lambda s: True)["trades"]) == 1
+    r = cb.simulate(c, "NIFTY", lot=10, cfg=S(), gate=lambda s: False)
+    assert r["trades"] == [] and r["days"][-1]["skipped"] >= 1
+
+
+def test_sector_gate_checks_only_the_chosen_sectors():
+    def stock(close):
+        return [bar(5, 9, 15 + 5 * k, 100, 101, 99, 100 if k < 4 else close) for k in range(5)]
+    data = {s: stock(101) for w in cb.SECTORS.values() for s in w}
+    data["MARUTI"], data["M&M"] = stock(99), stock(99)                          # Auto down
+    sig = {"t": bar(5, 9, 35, 0, 0, 0, 0)["t"], "dir": 1}
+    assert cb.sector_gate(data, 3, 300)(sig)                                    # the default top 3 ignores Auto
+    assert not cb.sector_gate(data, 2, 300, ["Financials", "Auto"])(sig)
+    assert cb.sector_gate(data, 1, 300, ["Financials", "Auto"])(sig)            # all but one of two
+
+
+def test_upsert_preset_replaces_by_name_and_limits_the_list():
+    a = cb.upsert_preset([], "Best", {"strategy": "cpr"}, "2026-12-06 10:00")
+    assert a == [{"name": "Best", "settings": {"strategy": "cpr"}, "saved": "2026-12-06 10:00"}]
+    b = cb.upsert_preset(a, "VWAP", {"strategy": "vwap"}, "t2")
+    assert [p["name"] for p in b] == ["VWAP", "Best"]
+    c = cb.upsert_preset(b, " Best ", {"strategy": "cpr_vwap"}, "t3")             # same name: replaced, moved to the top
+    assert [p["name"] for p in c] == ["Best", "VWAP"] and c[0]["settings"]["strategy"] == "cpr_vwap"
+    with pytest.raises(ValueError):
+        cb.upsert_preset([], "  ", {}, "t")
+    full = [{"name": str(i), "settings": {}} for i in range(cb.PRESET_MAX)]
+    with pytest.raises(ValueError):
+        cb.upsert_preset(full, "new", {}, "t")
+    assert len(cb.upsert_preset(full, "3", {}, "t")) == cb.PRESET_MAX             # replacing one is fine when full
+    with pytest.raises(ValueError):
+        cb.upsert_preset([], "big", {"x": "y" * 30000}, "t")

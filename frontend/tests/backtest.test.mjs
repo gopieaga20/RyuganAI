@@ -119,3 +119,22 @@ test('the support / resistance target is described and checked', () => {
   assert.match(formProblem({ ...base, target_mode: 'sr', target_min: 0 }), /least move/);
   assert.equal(formProblem({ ...base, target_mode: 'sr' }), null);
 });
+
+test('the last signal time is described and checked', () => {
+  assert.doesNotMatch(sltpText(SLTP_DEFAULTS), /no new trades/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, last_signal: '13:00' }), /no new trades after 13:00/);
+  assert.match(formProblem({ ...base, last_signal: '15:00' }), /09:30 to 14:30/);
+  assert.equal(formProblem({ ...base, last_signal: '13:00' }), null);
+});
+
+test('the top 3 sectors check is described', () => {
+  assert.doesNotMatch(sltpText(SLTP_DEFAULTS), /sectors/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, sectors: 'all' }), /sectors Financials, IT, Energy all with the trade since the open/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, sectors: 'two' }), /all but one with the trade/);
+});
+
+test('the chosen sectors are named and at least one is needed', () => {
+  assert.match(sltpText({ ...SLTP_DEFAULTS, sectors: 'all', sector_list: ['Financials', 'Auto'] }), /sectors Financials, Auto all with the trade/);
+  assert.match(formProblem({ ...base, sectors: 'all', sector_list: [] }), /at least one sector/);
+  assert.equal(formProblem({ ...base, sectors: 'off', sector_list: [] }), null);
+});
