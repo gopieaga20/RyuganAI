@@ -44,7 +44,7 @@ function showSltp() {
   const s = $('cbt-stop-mode').value, t = $('cbt-target-mode').value;
   for (const e of document.querySelectorAll('.cbt-sweep')) e.style.display = s === 'sweep' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-fixed')) e.style.display = s === 'points' ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-t-points')) e.style.display = t === 'points' ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-t-points')) e.style.display = t === 'points' || t === 'sr' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-t-rr')) e.style.display = t === 'rr' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-t-sr')) e.style.display = t === 'sr' ? '' : 'none';
   const tr = $('cbt-trail-mode').value;

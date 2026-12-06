@@ -114,8 +114,8 @@ test('the CPR + VWAP strategy uses the VWAP rules plus the CPR side', () => {
 });
 
 test('the support / resistance target is described and checked', () => {
-  assert.match(sltpText({ ...SLTP_DEFAULTS, target_mode: 'sr' }), /target the next support \/ resistance at least 30 pts away/);
-  assert.match(sltpText({ ...SLTP_DEFAULTS, unit: 'pct', target_mode: 'sr', target_min: 0.12 }), /at least 0.12% away/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, target_mode: 'sr' }), /target 50 pts, or a support \/ resistance from 30 pts before it/);
+  assert.match(sltpText({ ...SLTP_DEFAULTS, unit: 'pct', target_mode: 'sr', target_min: 0.12 }), /from 0.12% before it/);
   assert.match(formProblem({ ...base, target_mode: 'sr', target_min: 0 }), /least move/);
   assert.equal(formProblem({ ...base, target_mode: 'sr' }), null);
 });

@@ -10,7 +10,7 @@ export function sltpText(p) {
   const vw = p.strategy === 'vwap' || p.strategy === 'cpr_vwap';
   const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
     : `stop beyond the ${vw ? 'signal candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
-  const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target the next support / resistance at least ${p.target_min}${u} away` }[p.target_mode] || 'no target';
+  const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'no target';
   const trail = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}`
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
   const vwEntry = { hl: 'higher low + breakout', rejection: `rejection (wick ≥ ${p.rej_wick}× body) + green candle`, either: `higher low + breakout or rejection (wick ≥ ${p.rej_wick}× body)` }[p.vwap_entry || 'either'];
@@ -43,7 +43,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.stop_mode === 'vwap' && p.strategy !== 'vwap' && p.strategy !== 'cpr_vwap') return 'The VWAP stop is for the VWAP strategies.';
   if (p.stop_mode === 'vwap' && !(p.vwap_stop > 0)) return 'The distance beyond the VWAP must be more than 0.';
   if ((p.strategy === 'vwap' || p.strategy === 'cpr_vwap') && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
-  if (p.target_mode === 'points' && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
+  if ((p.target_mode === 'points' || p.target_mode === 'sr') && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
   if (p.target_mode === 'sr' && !(p.target_min > 0)) return 'The least move for the support / resistance target must be more than 0.';
   if (p.target_mode === 'rr' && !(p.target_rr > 0)) return 'The target multiple must be more than 0.';
   if (p.trail_mode && p.trail_mode !== 'none' && !(p.trail_trigger > 0)) return 'The trailing stop must start at more than 0.';

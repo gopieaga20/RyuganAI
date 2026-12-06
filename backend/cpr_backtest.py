@@ -9,8 +9,8 @@ cpr_sweep.evaluate() and every stop from cpr_sweep.plan(), so this simulates exa
 The stop and target can be changed for the backtest only (Settings; the defaults are the live rules, so a default run IS the paper test):
   stop "sweep" (the strategy: the sweep's extreme + a buffer, at least min_risk, skip the signal when wider than max_risk) or "points" (fixed
   points from the entry); target "none" (the strategy: hold to the stop or 15:15), "points", "rr" (a multiple of the risk) or "level" (the next
-  resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low) or "sr" (the nearest support / resistance, swing
-  highs / lows of the previous session and today included, at least target_min from the entry; none that far = no target); room_min > 0 skips a trade whose next level is closer.
+  resistance for a CE / support for a PE: CPR, pivot, R1/R2 or S1/S2, previous high/low) or "sr" (target_pts, but out earlier at the nearest
+  support / resistance between target_min and target_pts from the entry; swing highs / lows of the previous session and today included); room_min > 0 skips a trade whose next level is closer.
   unit "pts": Nifty points, other symbols scale them by price / 25,000, as the live rules do. unit "pct": every distance (buffer, least / widest
   stop, fixed stop, fixed target, room) is a percentage of the symbol's own price, Nifty included.
   trail "breakeven": once the trade is trail_trigger in profit, the stop moves to the entry; "trail": from then on the stop follows the best
@@ -109,7 +109,7 @@ class Settings:
     max_risk: float = cs.MAX_RISK
     stop_pts: float = 30.0
     target_mode: str = "points" if cs.TARGET_PTS else "none"     # none | points | rr | level | sr (default: the live rule)
-    target_min: float = 30.0          # target "sr": the nearest support / resistance at least this far from the entry
+    target_min: float = 30.0          # target "sr": a support / resistance at least this far (and before target_pts) ends the trade there
     target_pts: float = cs.TARGET_PTS or 40.0
     target_rr: float = 2.0
     room_min: float = cs.ROOM_MIN
@@ -175,16 +175,16 @@ def sr_levels(levels: Optional[dict], recent: list) -> list:
     return out
 
 
-def sr_target(entry: float, d: int, prices: list, least: float) -> Optional[float]:
-    """The nearest support / resistance at least `least` (price units) from the entry in the trade's direction, or None."""
-    ahead = [x for x in prices if d * (x - entry) >= least]
-    return (min(ahead) if d > 0 else max(ahead)) if ahead else None
+def sr_target(entry: float, d: int, prices: list, least: float, most: float) -> float:
+    """The fixed target (`most` price units from the entry), or the nearest support / resistance before it that is at least `least` away."""
+    ahead = [x for x in prices if least <= d * (x - entry) < most]
+    return (min(ahead) if d > 0 else max(ahead)) if ahead else entry + d * most
 
 
 def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings, recent: Optional[list] = None) -> Optional[float]:
     k = scale(und, entry, cfg)
     if cfg.target_mode == "sr":
-        return sr_target(entry, d, sr_levels(levels, recent or []), cfg.target_min * k)
+        return sr_target(entry, d, sr_levels(levels, recent or []), cfg.target_min * k, cfg.target_pts * k)
     if cfg.target_mode == "points":
         return entry + d * cfg.target_pts * k
     if cfg.target_mode == "rr":
