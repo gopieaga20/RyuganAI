@@ -34,7 +34,7 @@ green candle closing above the previous high (CE), or a rejection candle then th
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
 use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
-"cpr_vwap_rules" = CPR + VWAP with four rules (each 0 = off): 1 rules_move: skip a signal whose candle already closed that far beyond the cross candle's close; 2 rules_early: a cross candle
+"cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: skip a signal whose candle already closed that far beyond the cross candle's close; 2 rules_early: a cross candle
 with an open-to-close body of that many points is entered at once (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
 (strong_hammer(): tail >= that x body and 60% of the range) the stop is its low / high instead of the VWAP stop. "cpr_vwap_late" = CPR + VWAP with a late-entry skip: the CPR + VWAP signals, dropped when the signal candle has already closed late_move or more beyond the
@@ -148,6 +148,10 @@ class Settings:
     rules_move: float = 25.0          # cpr_vwap_rules, rule 1: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
     rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle with an open-to-close body of at least this is entered at once, no retest (0 = off)
     rules_break: int = 3              # cpr_vwap_rules, rule 3: enter when price trades beyond the signal candle's high (CE) / low (PE) within this many candles (0 = off: next open)
+    rules_move_on: bool = True        # cpr_vwap_rules: one switch for each rule (off keeps the number but ignores the rule)
+    rules_early_on: bool = True
+    rules_break_on: bool = True
+    rules_hammer_on: bool = True
     rules_hammer: float = 2.0         # cpr_vwap_rules, rule 4: a signal candle that is a strong hammer (CE) / inverted hammer (PE), tail >= this x body and 60% of its range, puts the stop at its low / high (0 = off)
     early_reverse: str = "on"         # vwap_early: on = a valid opposite cross closes the trade (at that candle's close) and may open the other side
 
@@ -493,7 +497,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             sigs = early_signals(today, und != cs.UNDERLYING, cfg.early_cross * ke, cfg.early_chop, cfg.early_flat * ke)
         elif rules:
             kr = scale(und, today[0]["o"], cfg) if today else 1.0
-            sigs = rules_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond", cfg.rules_early * kr)
+            sigs = rules_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond", (cfg.rules_early if cfg.rules_early_on else 0) * kr)
         else:
             sigs = vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]
         flips = {s["t"]: s["dir"] for s in sigs} if cfg.strategy == "vwap_early" and cfg.early_reverse == "on" else {}
@@ -508,7 +512,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 if cross is not None and sig["dir"] * (sig["close"] - cross["c"]) >= cfg.late_move * scale(und, sig["close"], cfg):
                     row["skipped"] += 1
                     continue
-            if rules and cfg.rules_move > 0 and sig.get("how") != "early":         # rule 1: price already ran from the cross candle's close
+            if rules and cfg.rules_move_on and cfg.rules_move > 0 and sig.get("how") != "early":         # rule 1: price already ran from the cross candle's close
                 cross = next((c for c in today if c["t"] == sig.get("breakout_t")), None)
                 if cross is not None and sig["dir"] * (sig["close"] - cross["c"]) >= cfg.rules_move * scale(und, sig["close"], cfg):
                     row["skipped"] += 1
@@ -545,7 +549,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 continue
             nxt = [c for c in today if c["t"] > sig["t"]]
             entry = None
-            if rules and cfg.rules_break > 0 and sig.get("how") != "early" and nxt:              # rule 3: in when price breaks the signal candle, not at the next open
+            if rules and cfg.rules_break_on and cfg.rules_break > 0 and sig.get("how") != "early" and nxt:              # rule 3: in when price breaks the signal candle, not at the next open
                 brk = break_entry(today, vwl, sig, cfg.rules_break)
                 if brk is None:
                     row["skipped"] += 1
@@ -559,7 +563,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 entry_c = nxt[0]
                 entry = entry_c["o"]
             stop = p["stop"] if cfg.stop_mode in ("sweep", "vwap") else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
-            if rules and cfg.rules_hammer > 0 and sig.get("how") != "early":                      # rule 4: a strong hammer / inverted hammer signal candle: the stop is its low / high
+            if rules and cfg.rules_hammer_on and cfg.rules_hammer > 0 and sig.get("how") != "early":                      # rule 4: a strong hammer / inverted hammer signal candle: the stop is its low / high
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
                 if sc is not None and strong_hammer(sc, d, cfg.rules_hammer) and d * (entry - (sc["l"] if d > 0 else sc["h"])) > 0:
                     stop = sc["l"] if d > 0 else sc["h"]
@@ -702,6 +706,10 @@ class BacktestReq(BaseModel):
     rules_early: float = Field(default=30.0, ge=0, le=2000)
     rules_break: int = Field(default=3, ge=0, le=60)
     rules_hammer: float = Field(default=2.0, ge=0, le=20)
+    rules_move_on: bool = True
+    rules_early_on: bool = True
+    rules_break_on: bool = True
+    rules_hammer_on: bool = True
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[1, 3, 5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)

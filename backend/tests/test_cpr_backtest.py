@@ -569,3 +569,20 @@ def test_rule_4_a_strong_hammer_signal_candle_puts_the_stop_at_its_low():
     mq = [bar(5, (580 + 5 * k) // 60, (580 + 5 * k) % 60, 99.1, 99.15, 99.0, 99.1) for k in range(1, 70)]
     pe = cb.simulate(plain + mq, "NIFTY", lot=1, cfg=rules_cfg(rules_hammer=2.0))["trades"]
     assert pe[0]["dir"] == -1 and pe[0]["stop"] == pytest.approx(200 - 99.95)         # an inverted hammer for a PE: the stop is its high
+
+
+def test_each_rule_has_its_own_switch_that_keeps_the_number():
+    d, tail = shifted_day()
+    assert rules_run(d, rules_cfg(rules_move=0.44), tail) == []                                      # rule 1 on: rejected
+    assert len(rules_run(d, rules_cfg(rules_move=0.44, rules_move_on=False), tail)) == 1             # switched off: the number stays but is ignored
+    assert rules_run(d, rules_cfg(rules_early=1.0), tail)[0]["entry_t"] == d[3]["t"]                 # rule 2 on: in at once
+    assert rules_run(d, rules_cfg(rules_early=1.0, rules_early_on=False), tail)[0]["entry_t"] == tail[0]["t"]
+    d1 = vwap_day()
+    tail1 = [bar(5, 9, 45, 100.8, 100.85, 100.75, 100.8), bar(5, 9, 50, 100.8, 100.85, 100.75, 100.8), bar(5, 9, 55, 100.8, 101.1, 100.75, 101.0)]
+    tail1 += [bar(5, (595 + 5 * k) // 60, (595 + 5 * k) % 60, 101.0, 101.05, 100.95, 101.0) for k in range(70)]
+    assert rules_run(d1, rules_cfg(rules_break=3), tail1)[0]["entry"] == 100.9                       # rule 3 on
+    assert rules_run(d1, rules_cfg(rules_break=3, rules_break_on=False), tail1)[0]["entry"] == 100.8
+    d1[5] = bar(5, 9, 40, 100.6, 100.9, 99.95, 100.85)
+    assert rules_run(d1, rules_cfg(rules_hammer=2.0))[0]["stop"] == 99.95                            # rule 4 on
+    assert rules_run(d1, rules_cfg(rules_hammer=2.0, rules_hammer_on=False))[0]["stop"] < 80
+    assert cb.BacktestReq(symbols=["NIFTY 50"], start=dt.date(2026, 11, 1), end=dt.date(2026, 11, 2)).settings().rules_break_on is True      # all on by default

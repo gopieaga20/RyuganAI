@@ -193,3 +193,14 @@ test('the page opens on 5-minute candles (the strategy), not on the first option
   assert.match(sel, /<option value="5" selected>/);
   assert.equal((sel.match(/ selected/g) || []).length, 1);
 });
+
+test('each CPR + VWAP rule has a switch that hides it from the description', () => {
+  const v = { ...SLTP_DEFAULTS, strategy: 'cpr_vwap_rules', stop_mode: 'vwap' };
+  assert.equal(v.rules_move_on && v.rules_early_on && v.rules_break_on && v.rules_hammer_on, true);       // all on by default
+  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false }), /no entry if/);
+  assert.match(sltpText({ ...v, rules_move_on: false }), /entered at once/);
+  assert.doesNotMatch(sltpText({ ...v, rules_early_on: false }), /entered at once/);
+  assert.doesNotMatch(sltpText({ ...v, rules_break_on: false }), /breaks the signal/);
+  assert.doesNotMatch(sltpText({ ...v, rules_hammer_on: false }), /hammer/);
+  assert.doesNotMatch(sltpText({ ...v, rules_move_on: false, rules_early_on: false, rules_break_on: false, rules_hammer_on: false }), /no entry if|entered at once|breaks the signal|hammer/);
+});

@@ -12,7 +12,10 @@ const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-bu
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
-  late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer' };
+  late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
+  rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on' };
+const getField = (k, id) => typeof SLTP_DEFAULTS[k] === 'boolean' ? $(id).checked : typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
+const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v; else $(id).value = v; };
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -44,7 +47,7 @@ function range(days) {
 }
 function sltp() {
   const o = {};
-  for (const [k, id] of Object.entries(SLTP_IDS)) o[k] = typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
+  for (const [k, id] of Object.entries(SLTP_IDS)) o[k] = getField(k, id);
   return o;
 }
 function showSltp() {
@@ -61,6 +64,7 @@ function showSltp() {
   const vw = $('cbt-strategy').value !== 'cpr';                      // the entry modes and the colour option are for the CPR sweep only
   for (const e of document.querySelectorAll('.cbt-cprside')) e.style.display = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes($('cbt-strategy').value) ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rules')) e.style.display = $('cbt-strategy').value === 'cpr_vwap_rules' ? '' : 'none';
+  for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}`).disabled = !$(`cbt-rules-${r}-on`).checked;       // an off rule keeps its number but ignores it
   for (const e of document.querySelectorAll('.cbt-late')) e.style.display = $('cbt-strategy').value === 'cpr_vwap_late' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
@@ -84,7 +88,7 @@ function changeUnit() {                                  // keep the same distan
 }
 function resetSltp() {                                   // the live rules, shown in the unit picked
   const to = $('cbt-unit').value;
-  for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') $(id).value = to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k];
+  for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
   showSltp(); showUnit();
 }
 function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
@@ -103,7 +107,7 @@ function applyState(s) {
     for (const i of document.querySelectorAll('#cbt-syms input')) i.checked = s.symbols.includes(i.value);
   }
   if (Array.isArray(s.sector_list)) for (const i of document.querySelectorAll('#cbt-sector-list input')) i.checked = s.sector_list.includes(i.value);
-  const put = (id, v) => { if (v !== undefined && v !== null && $(id)) $(id).value = v; };
+  const put = (id, v) => { if (v !== undefined && v !== null && $(id)) setField(id, v); };
   put('cbt-spread', s.spread_pct); put('cbt-lots', s.lots); put('cbt-lot-qty', s.lot_qty); put('cbt-tf', s.tf); put('cbt-strategy', s.strategy);
   for (const [k, id] of Object.entries(SLTP_IDS)) put(id, s[k]);                 // the unit too: the numbers were saved in that unit
   unitNow = $('cbt-unit').value;
@@ -264,6 +268,7 @@ export function initBacktest() {
     showSltp();
   };
   $('cbt-vwap-entry').onchange = showSltp;
+  for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}-on`).onchange = showSltp;
   $('cbt-sectors').onchange = showSltp;
   $('cbt-preset-save').onclick = savePreset; $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
   $('cbt-preset').ondblclick = loadPreset;
