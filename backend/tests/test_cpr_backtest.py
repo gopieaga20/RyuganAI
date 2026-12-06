@@ -549,11 +549,13 @@ def test_rule_1_opening_candle_then_a_close_on_the_same_side_of_the_vwap():
     assert cb.opening_signal(d, False, 0) == []                             # off
     green = [{**c, "o": c["c"], "c": c["o"]} for c in d[:2]] + d[2:]        # the first candle green but still closing below its VWAP: no signal
     assert cb.opening_signal(green[:1] + d[1:], False, 1.0) == []
-    up = [bar(5, 9, 15, 100, 101.5, 99.9, 101.4), bar(5, 9, 20, 101.4, 101.6, 101.0, 101.3), bar(5, 9, 25, 101.3, 101.4, 101.2, 101.3)]
+    up = [bar(5, 9, 15, 100, 101.5, 99.9, 101.4), bar(5, 9, 20, 101.0, 101.6, 100.9, 101.5), bar(5, 9, 25, 101.5, 101.6, 101.4, 101.5)]
     s = cb.opening_signal(up, False, 1.5)
     assert [(x["dir"], x["how"]) for x in s] == [(1, "open")]
     weak_second = [up[0], bar(5, 9, 20, 101.4, 101.5, 99.5, 99.8), up[2]]  # the second candle closes back below the VWAP: no signal
     assert cb.opening_signal(weak_second, False, 1.5) == []
+    wrong_colour = [up[0], bar(5, 9, 20, 101.5, 101.6, 101.0, 101.3), up[2]]    # closes above the VWAP but is red: no CE
+    assert cb.opening_signal(wrong_colour, False, 1.5) == []
 
 
 def test_rule_1_enters_at_the_candle_after_the_confirming_close():

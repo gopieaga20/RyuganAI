@@ -34,7 +34,7 @@ green candle closing above the previous high (CE), or a rejection candle then th
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
 use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
-"cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP: enter at the candle after (opening_signal()); 2 rules_early: a cross candle
+"cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP and is green (CE) / red (PE): enter at the candle after (opening_signal()); 2 rules_early: a cross candle
 whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
 (strong_hammer(): tail >= that x body and 60% of the range) the stop is its low / high instead of the VWAP stop. "cpr_vwap_late" = CPR + VWAP with a late-entry skip: the CPR + VWAP signals, dropped when the signal candle has already closed late_move or more beyond the
@@ -145,7 +145,7 @@ class Settings:
     early_chop: int = 2               # vwap_early: at most this many VWAP crosses in the last 12 candles (this one included)
     early_flat: float = 8.0           # vwap_early: from 10:00, skip when the VWAP moved less than this over the last 12 candles (0 = off)
     late_move: float = 40.0           # cpr_vwap_late: skip the signal when its candle closed this far or more beyond the cross candle's close
-    rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side: enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
+    rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side and is green (CE) / red (PE): enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
     rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle (the signal candle) whose high-to-low move is at least this is entered at the next candle, no retest (0 = off)
     rules_break: int = 3              # cpr_vwap_rules, rule 3: enter when price trades beyond the signal candle's high (CE) / low (PE) within this many candles (0 = off: next open)
     rules_move_on: bool = True        # cpr_vwap_rules: one switch for each rule (off keeps the number but ignores the rule)
@@ -347,13 +347,13 @@ def _vwap_line(today: list, weighted: bool) -> list:
 
 def opening_signal(today: list, weighted: bool, min_move: float) -> list:
     """Rule 1: the day's first candle moved at least `min_move` points (high to low) and is green and closed above the VWAP (CE) / red and closed below it (PE);
-    if the next candle then also closes on the same side of the VWAP, that second candle is the signal (how "open", entered at the next candle's open)."""
+    if the next candle then also closes on the same side of the VWAP and is green (CE) / red (PE), that second candle is the signal (how "open", entered at the next candle's open)."""
     if min_move <= 0 or len(today) < 3:
         return []
     c0, c1 = today[0], today[1]
     vw = _vwap_line(today[:2], weighted)
     d = 1 if c0["c"] > c0["o"] and c0["c"] > vw[0] else -1 if c0["c"] < c0["o"] and c0["c"] < vw[0] else 0
-    if not d or c0["h"] - c0["l"] < min_move or d * (c1["c"] - vw[1]) <= 0:
+    if not d or c0["h"] - c0["l"] < min_move or d * (c1["c"] - vw[1]) <= 0 or d * (c1["c"] - c1["o"]) <= 0:
         return []
     return [{"t": c1["t"], "dir": d, "extreme": c1["l"] if d > 0 else c1["h"], "close": c1["c"], "vwap": round(vw[1], 2), "breakout_t": c0["t"], "how": "open"}]
 
