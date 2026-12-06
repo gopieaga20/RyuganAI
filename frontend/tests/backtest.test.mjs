@@ -148,9 +148,12 @@ test('the VWAP early cross is described and checked', () => {
   assert.match(formProblem({ ...base, strategy: 'vwap_early', early_chop: 0 }), /Max VWAP crosses/);
 });
 
-test('the VWAP early cross + green candle is described and checked', () => {
-  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_confirm', stop_mode: 'vwap', rej_wait: 4 });
-  assert.match(t, /after the VWAP cross candle \(close ≥ 15 pts beyond.*\), then enter after the next green candle \(CE\) \/ red candle \(PE\) within 4 candles · an opposite cross exits and reverses/);
-  assert.equal(formProblem({ ...base, strategy: 'vwap_confirm', stop_mode: 'vwap' }), null);
-  assert.match(formProblem({ ...base, strategy: 'vwap_confirm', rej_wait: 0 }), /Wait 1 to 60/);
+test('the CPR + VWAP + volatile exit is described and checked', () => {
+  const v = { ...SLTP_DEFAULTS, strategy: 'cpr_vwap_vol', stop_mode: 'vwap' };
+  const t = sltpText(v);
+  assert.match(t, /after a VWAP cross: .* · CE only on a close above the CPR, PE below · exit when a candle of 20 pts\+ range after the entry is broken: a candle closes below its low \(CE\) \/ above its high \(PE\)/);
+  assert.match(sltpText({ ...v, vol_break: 'touch', vol_range: 25 }), /candle of 25 pts\+ range .*price trades below its low/);
+  assert.doesNotMatch(sltpText({ ...v, strategy: 'cpr_vwap' }), /exit when a candle/);
+  assert.equal(formProblem({ ...base, strategy: 'cpr_vwap_vol', stop_mode: 'vwap' }), null);
+  assert.match(formProblem({ ...base, strategy: 'cpr_vwap_vol', vol_range: 0 }), /volatile candle range/);
 });

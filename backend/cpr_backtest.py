@@ -34,13 +34,14 @@ green candle closing above the previous high (CE), or a rejection candle then th
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
 use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
-"cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
+"cpr_vwap_vol" = CPR + VWAP with a volatile-candle exit: after the entry (the entry candle counts), a candle whose high-low range is at least vol_range sets an exit
+level at its low (CE) / high (PE) (the level only tightens: the highest low / lowest high so far); the trade ends when a later candle closes beyond it
+(vol_break "close", out at that close) or trades through it (vol_break "touch", out at the level, or the open on a gap): exit "Volatile exit". The stop and
+target are checked as usual (touch: the level comes before the stop). "cpr_vwap" = CPR + VWAP: the same VWAP cross signals, but a CE only when the signal candle closes above the CPR top, a PE only below the
 bottom (cpr_side "vwap": the VWAP must be beyond the CPR as well). "vwap_early" = VWAP early cross (early_signals()): the cross candle itself
 is the signal (closes early_cross beyond the VWAP, body >= half its range, at most early_chop VWAP crosses in the last 12 candles, from 10:00
 the VWAP moved at least early_flat over the last 12 candles); early_reverse "on": a valid opposite cross closes the open trade at that
-candle's close ("VWAP flip") and that cross may open the other side. "vwap_confirm" = the same crosses, then the first green (CE) / red (PE)
-candle after the cross within rej_wait candles is the signal (confirm_signals(); a close back across the VWAP first cancels it); the
-opposite-cross exit still happens on the cross candle. The entry modes and the candle colour option are CPR-only. Levels for the room check and the
+candle's close ("VWAP flip") and that cross may open the other side. The entry modes and the candle colour option are CPR-only. Levels for the room check and the
 "next level" target are still the day's CPR levels.
 
 Results are in underlying points, plus a MODELLED option P&L per lot (no historical option prices exist): an ATM option, delta 0.5, premium a share
@@ -131,7 +132,7 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
-    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | vwap_confirm (then the next green / red candle)
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_vol (CPR + VWAP, out on a break of a volatile candle)
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
     cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
@@ -141,6 +142,8 @@ class Settings:
     early_cross: float = 15.0         # vwap_early: the cross candle closes at least this far beyond the VWAP
     early_chop: int = 2               # vwap_early: at most this many VWAP crosses in the last 12 candles (this one included)
     early_flat: float = 8.0           # vwap_early: from 10:00, skip when the VWAP moved less than this over the last 12 candles (0 = off)
+    vol_range: float = 20.0           # cpr_vwap_vol: a candle after the entry with a high-low range of at least this sets the exit level
+    vol_break: str = "close"          # cpr_vwap_vol: close (a candle closes beyond the volatile candle's low / high) | touch (price trades through it)
     early_reverse: str = "on"         # vwap_early: on = a valid opposite cross closes the trade (at that candle's close) and may open the other side
 
 
@@ -322,41 +325,17 @@ def vwap_signals(today: list, weighted: bool, mode: str = "either", wick: float 
     return out
 
 
-def _vwap_line(today: list, weighted: bool) -> list:
+def early_signals(today: list, weighted: bool, cross: float, chop: int, flat: float) -> list:
+    """VWAP early cross signals for one session (prices already in the symbol's units): the signal is the cross candle itself (entry at the
+    next open). CE: the previous candle closed below the VWAP, this one closes at least `cross` above it, green, body >= half its range;
+    at most `chop` VWAP crosses in the last 12 candles (this one included); from 10:00 the VWAP must have moved at least `flat` over the
+    last 12 candles (flat 0 = off). PE: the mirror. Signal candles start 09:30-14:30 (cs.FIRST_MIN / LAST_MIN)."""
     vw, total, weight = [], 0.0, 0.0
     for c in today:
         w = (c.get("v") or 1) if weighted else 1
         total += (c["h"] + c["l"] + c["c"]) / 3 * w
         weight += w
         vw.append(total / weight)
-    return vw
-
-
-def confirm_signals(today: list, weighted: bool, crosses: list, wait: int) -> list:
-    """VWAP early cross + colour candle: after each early cross (early_signals()), the first green candle (CE) / red candle (PE) after it,
-    within `wait` candles, is the signal (entry at the next open). A candle closing back across the VWAP first cancels it; the stop's VWAP
-    and extreme are that candle's. Signal candles start by 14:30 (cs.LAST_MIN)."""
-    vw = _vwap_line(today, weighted)
-    at = {c["t"]: i for i, c in enumerate(today)}
-    out = []
-    for x in crosses:
-        d, i0 = x["dir"], at[x["t"]]
-        for i in range(i0 + 1, min(len(today), i0 + 1 + wait)):
-            c, v = today[i], vw[i]
-            if d * (c["c"] - v) <= 0 or _minute(c) > cs.LAST_MIN:            # back across the VWAP (or too late): no trade from this cross
-                break
-            if d * (c["c"] - c["o"]) > 0:
-                out.append({"t": c["t"], "dir": d, "extreme": c["l"] if d > 0 else c["h"], "close": c["c"], "vwap": round(v, 2), "breakout_t": x["t"], "how": "confirm"})
-                break
-    return out
-
-
-def early_signals(today: list, weighted: bool, cross: float, chop: int, flat: float) -> list:
-    """VWAP early cross signals for one session (prices already in the symbol's units): the signal is the cross candle itself (entry at the
-    next open). CE: the previous candle closed below the VWAP, this one closes at least `cross` above it, green, body >= half its range;
-    at most `chop` VWAP crosses in the last 12 candles (this one included); from 10:00 the VWAP must have moved at least `flat` over the
-    last 12 candles (flat 0 = off). PE: the mirror. Signal candles start 09:30-14:30 (cs.FIRST_MIN / LAST_MIN)."""
-    vw = _vwap_line(today, weighted)
     side = [1 if c["c"] > v else -1 if c["c"] < v else 0 for c, v in zip(today, vw)]
     out = []
     for i in range(1, len(today)):
@@ -447,20 +426,18 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "vwap_early", "vwap_confirm")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_vol", "vwap_early")
         last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
-        early = cfg.strategy in ("vwap_early", "vwap_confirm")
-        if early:
+        if cfg.strategy == "vwap_early":
             ke = scale(und, today[0]["o"], cfg) if today else 1.0
-            crosses = early_signals(today, und != cs.UNDERLYING, cfg.early_cross * ke, cfg.early_chop, cfg.early_flat * ke)
-            sigs = confirm_signals(today, und != cs.UNDERLYING, crosses, cfg.rej_wait) if cfg.strategy == "vwap_confirm" else crosses
+            sigs = early_signals(today, und != cs.UNDERLYING, cfg.early_cross * ke, cfg.early_chop, cfg.early_flat * ke)
         else:
             sigs = vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]
-        flips = {s["t"]: s["dir"] for s in crosses} if early and cfg.early_reverse == "on" else {}      # exits on the opposite cross candle itself
+        flips = {s["t"]: s["dir"] for s in sigs} if cfg.strategy == "vwap_early" and cfg.early_reverse == "on" else {}
         for sig in sigs:
             if sig["t"] < free_from:
                 continue
-            if cfg.strategy == "cpr_vwap" and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
+            if cfg.strategy in ("cpr_vwap", "cpr_vwap_vol") and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
                 row["skipped"] += 1
                 continue
             if cfg.candle == "match" and not vw:
@@ -514,11 +491,15 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             else:
                 exit_px, exit_c, why = None, None, None
                 cur = stop                                                        # the live stop, moved by the trailing rule
+                vol_on, vol_lvl = cfg.strategy == "cpr_vwap_vol", None            # the level set by the volatile candles so far (never loosened)
                 for c in nxt:
                     if _minute(c) >= cs.EXIT_MIN:
                         exit_px, exit_c, why = c["o"], c, "15:15"
                         break
                     far = c["l"] if d > 0 else c["h"]
+                    if vol_on and vol_lvl is not None and cfg.vol_break == "touch" and d * (far - vol_lvl) <= 0:        # through the level before it can reach the stop
+                        exit_px, exit_c, why = (c["o"] if d * (c["o"] - vol_lvl) <= 0 else vol_lvl), c, "Volatile exit"
+                        break
                     if d * (far - cur) <= 0:
                         gapped = d * (c["o"] - cur) <= 0
                         exit_px, exit_c, why = (c["o"] if gapped else cur), c, ("SL" if cur == stop else "Trail stop")
@@ -530,6 +511,13 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     if flips.get(c["t"]) == -d:                                         # a valid opposite VWAP cross: out at its close
                         exit_px, exit_c, why = c["c"], c, "VWAP flip"
                         break
+                    if vol_on:
+                        if vol_lvl is not None and cfg.vol_break == "close" and d * (c["c"] - vol_lvl) <= 0:          # closed beyond a volatile candle's low (CE) / high (PE)
+                            exit_px, exit_c, why = c["c"], c, "Volatile exit"
+                            break
+                        if c["h"] - c["l"] >= cfg.vol_range * k:                      # a volatile candle (the entry candle counts): its far side becomes the exit level
+                            lvl = c["l"] if d > 0 else c["h"]
+                            vol_lvl = lvl if vol_lvl is None else (max(vol_lvl, lvl) if d > 0 else min(vol_lvl, lvl))
                     cur = trailed(cur, entry, d, best, k, cfg)
                 if exit_px is None:
                     exit_c = nxt[-1]
@@ -621,7 +609,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "vwap_early", "vwap_confirm"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_vol", "vwap_early"] = "cpr"
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
     sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)
@@ -633,6 +621,8 @@ class BacktestReq(BaseModel):
     early_chop: int = Field(default=2, ge=1, le=12)
     early_flat: float = Field(default=8.0, ge=0, le=2000)
     early_reverse: Literal["on", "off"] = "on"
+    vol_range: float = Field(default=20.0, gt=0, le=2000)
+    vol_break: Literal["close", "touch"] = "close"
     lots: int = Field(default=1, ge=1, le=100)                              # lots a trade
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
