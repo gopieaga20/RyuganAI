@@ -583,7 +583,7 @@
           </div>
           <div class="bt-sec"><div class="bt-sec-h">Strategy and period</div>
           <div class="bt-grid">
-            <div class="fg"><label title="CPR sweep: the installed strategy. VWAP cross: after a close across the VWAP, a higher low and a breakout of the previous high, or a rejection candle then a green one (mirror for PE)">Strategy</label><select id="cbt-strategy"> <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP cross</option><option value="cpr_vwap">CPR + VWAP</option><option value="cpr_vwap_late">CPR + VWAP + no late entry</option><option value="cpr_vwap_rules">CPR + VWAP + entry &amp; hammer rules</option><option value="vwap_early">VWAP early cross</option><option value="vwap_simple">VWAP breakout (simple)</option><option value="cpr_vwap_ab">CPR + VWAP + rules + A &amp; B</option></select></div>
+            <div class="fg"><label title="CPR sweep: the installed strategy. VWAP cross: after a close across the VWAP, a higher low and a breakout of the previous high, or a rejection candle then a green one (mirror for PE)">Strategy</label><select id="cbt-strategy"> <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP cross</option><option value="cpr_vwap">CPR + VWAP</option><option value="cpr_vwap_late">CPR + VWAP + no late entry</option><option value="cpr_vwap_rules">CPR + VWAP + entry &amp; hammer rules</option><option value="vwap_early">VWAP early cross</option><option value="vwap_simple">VWAP breakout (simple)</option><option value="cpr_vwap_ab">CPR + VWAP + rules + A &amp; B</option><option value="vwap_trendline" hidden disabled>VWAP + Trendline breakout</option></select></div>
             <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
             <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
             <div class="fg"><label title="1 and 3 minutes are Angel's own candles, available for only the last 7 months (1 min) and 18 months (3 min). 10 to 60 minutes are built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf"> <option value="1">1 min (last 7 months)</option><option value="3">3 min (last 18 months)</option><option value="5" selected>5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>
@@ -615,6 +615,7 @@
             <div class="fg cbt-rules" style="display:none"><label title="Rule 2: a VWAP cross candle (the CE / PE signal) whose full high-to-low move is at least this is entered at the next candle, without waiting for the retest. Untick to switch the rule off"><input type="checkbox" id="cbt-rules-early-on" checked> <span>Rule 2: enter next candle if signal move (<span class="cbt-u">pts</span>)</span></label><input type="number" id="cbt-rules-early" value="30" min="0" max="2000" step="any"></div>
             <div class="fg cbt-rules" style="display:none"><label title="Rule 3: enter when price trades above the signal candle's high (CE) / below its low (PE), within this many candles, instead of at the next open; a close back across the VWAP first cancels it. Untick to switch the rule off"><input type="checkbox" id="cbt-rules-break-on" checked> <span>Rule 3: enter on a break within (candles)</span></label><input type="number" id="cbt-rules-break" value="3" min="0" max="60" step="1"></div>
             <div class="fg cbt-rules" style="display:none"><label title="Rule 4: a signal candle that is a strong hammer (CE) / inverted hammer (PE), its tail at least this many times the body and 60% of the range, puts the stop at its low / high. Untick to switch the rule off"><input type="checkbox" id="cbt-rules-hammer-on" checked> <span>Rule 4: hammer tail × body</span></label><input type="number" id="cbt-rules-hammer" value="2" min="0" max="20" step="0.5"></div>
+            <div class="fg cbt-trend" style="display:none"><label title="A swing high / low is a candle whose high / low is not exceeded by this many candles on each side. More gives fewer, longer trendlines">Trendline swing (candles each side)</label><input type="number" id="cbt-trend-swing" value="2" min="1" max="10" step="1"></div>
             <div class="fg cbt-simple" style="display:none"><label title="The day's first candle closes more than this above the CPR top: only CE that day. More than this below it: only PE. Nearer: both. 0 = off">One side only if 1st candle is beyond CPR top by (<span class="cbt-u">pts</span>, 0 = off)</label><input type="number" id="cbt-simple-gap" value="50" min="0" max="2000" step="any"></div>
             <div class="fg"><label title="No CE entry when R2 (pivot + previous day's high - low) is this far or less above the entry; no PE entry when S2 is this close below it"><input type="checkbox" id="cbt-r2-on"> <span>Entry rule A: skip if R2 / S2 within (<span class="cbt-u">pts</span>)</span></label><input type="number" id="cbt-r2-pts" value="25" min="0" max="2000" step="any"></div>
             <div class="fg"><label title="Entries before 12:00 only. No CE when the day's high is this far or more above the entry and the VWAP rose less than the next field in the last 30 minutes; PE mirrored with the day's low"><input type="checkbox" id="cbt-flat-on"> <span>Entry rule B: skip a stall, day high / low ahead by (<span class="cbt-u">pts</span>)</span></label><input type="number" id="cbt-flat-near" value="15" min="0" max="2000" step="any"></div>
@@ -967,6 +968,17 @@
       <!-- ══════ TAB: PAPER TRADING ══════ -->
       <section class="tab-pane" id="tab-paper">
 
+        <div class="card mb12" id="strat-card" data-fold="strategy">
+          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">Nifty · paper only</span></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Pick which strategy the auto paper-trading switch below runs: the installed CPR sweep, or one of your saved Backtest settings on the live Nifty candles (virtual money, the same engine as the backtest, so the trades match the chart).
+            Saved settings must use 5-minute candles with the sector check off. A saved setting is copied when you pick it: save a change, then pick it again to use it. Picking one replaces the CPR sweep in the auto-trader; the CPR sweep card on the Nifty page keeps its own switch.</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <select id="strat-preset" style="min-width:260px"></select>
+            <span id="strat-msg" class="muted small"></span>
+          </div>
+          <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
+        </div>
         <!-- ORDER ENTRY PANEL -->
         <div class="card mb12">
           <div class="card-title">Place Order</div>
@@ -1075,20 +1087,77 @@
             <div class="sc-v" id="pt-win-rate">--%</div>
           </div>
         </div>
-        <div class="card mb12" id="strat-card">
-          <div class="card-title">Strategy for auto paper-trading <span class="pill">Nifty · paper only</span></div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Pick which strategy the auto paper-trading switch below runs: the installed CPR sweep, or one of your saved Backtest settings on the live Nifty candles (virtual money, the same engine as the backtest, so the trades match the chart).
-            Saved settings must use 5-minute candles with the sector check off. A saved setting is copied when you pick it: save a change, then pick it again to use it. Picking one replaces the CPR sweep in the auto-trader; the CPR sweep card on the Nifty page keeps its own switch.</div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-            <select id="strat-preset" style="min-width:260px"></select>
-            <span id="strat-msg" class="muted small"></span>
-          </div>
-          <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
-        </div>
-        <div class="card mb12 at-card">
+        <div class="card mb12">
           <div class="pt-section-header">
-            <span class="card-title" style="margin:0">Auto paper-trading <span class="pill">server-side</span></span>
+            <span class="card-title" style="margin:0">Active Positions</span>
+            <div class="pt-actions">
+              <button class="btn btn-ghost btn-sm" onclick="refreshPaperTrading()">↺ Refresh</button>
+              <button class="btn btn-danger btn-sm" onclick="resetPaperTrading()">Reset Portfolio</button>
+            </div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="dtbl">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Type</th>
+                  <th>Qty</th>
+                  <th>Entry</th>
+                  <th>LTP</th>
+                  <th>SL</th>
+                  <th>Target</th>
+                  <th>Unreal P&L</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="pt-positions-body">
+                <tr>
+                  <td colspan="9" class="empty-cell">No active positions.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card mb12" id="pt-orders-card" style="display:none">
+          <div class="card-title">Pending Orders</div>
+          <div class="tbl-wrap">
+            <table class="dtbl">
+              <thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Qty</th><th>Price / Trigger</th><th>SL / Target</th><th></th></tr></thead>
+              <tbody id="pt-orders-body"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card mb12" data-fold="history">
+          <div class="pt-section-header">
+            <span class="card-title" style="margin:0"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Trade History">▾</button>Trade History</span>
+            <div class="pt-actions"><button type="button" class="btn btn-ghost btn-sm" id="pt-download" title="Download every closed trade as a CSV file">⬇ Download CSV</button></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="dtbl">
+              <thead>
+                <tr>
+                  <th>Exit Time</th>
+                  <th>Symbol</th>
+                  <th>Type</th>
+                  <th>Qty</th>
+                  <th>Entry</th>
+                  <th>Exit</th>
+                  <th>P&L</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="pt-history-body">
+                <tr>
+                  <td colspan="8" class="empty-cell">No trade history yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pager" id="pt-pager"></div>
+        </div>
+        <div class="card mb12 at-card" data-fold="auto">
+          <div class="pt-section-header">
+            <span class="card-title" style="margin:0"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Auto paper-trading">▾</button>Auto paper-trading <span class="pill">server-side</span></span>
             <label class="at-switch-wrap" title="Turn automatic virtual trading on or off">
               <input type="checkbox" id="at-switch" class="at-toggle" /><span class="at-slider"></span>
             </label>
@@ -1166,6 +1235,18 @@
             </div>
           </div>
         </div>
+        <div class="card mb12 at-card" data-fold="scan">
+          <div class="pt-section-header">
+            <span class="card-title" style="margin:0"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Auto-trade latest scan">▾</button>Auto-trade: latest scan</span>
+            <span class="muted small" id="at-scan-time">No scan yet</span>
+          </div>
+          <div class="tbl-wrap">
+            <table class="dtbl">
+              <thead><tr><th>Symbol</th><th>Call</th><th>Votes</th><th>Result</th><th>Detail</th></tr></thead>
+              <tbody id="at-log-body"><tr><td colspan="5" class="empty-cell">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
         <div class="card mb12" id="oc-card">
           <div class="pt-section-header">
             <span class="card-title" style="margin:0">Outcome log: how the calls actually did</span>
@@ -1179,86 +1260,6 @@
               <tbody id="oc-body"><tr><td colspan="9" class="empty-cell">Loading…</td></tr></tbody>
             </table>
           </div>
-        </div>
-        <div class="card mb12">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0">Active Positions</span>
-            <div class="pt-actions">
-              <button class="btn btn-ghost btn-sm" onclick="refreshPaperTrading()">↺ Refresh</button>
-              <button class="btn btn-danger btn-sm" onclick="resetPaperTrading()">Reset Portfolio</button>
-            </div>
-          </div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead>
-                <tr>
-                  <th>Symbol</th>
-                  <th>Type</th>
-                  <th>Qty</th>
-                  <th>Entry</th>
-                  <th>LTP</th>
-                  <th>SL</th>
-                  <th>Target</th>
-                  <th>Unreal P&L</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="pt-positions-body">
-                <tr>
-                  <td colspan="9" class="empty-cell">No active positions.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card mb12 at-card">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0">Auto-trade: latest scan</span>
-            <span class="muted small" id="at-scan-time">No scan yet</span>
-          </div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead><tr><th>Symbol</th><th>Call</th><th>Votes</th><th>Result</th><th>Detail</th></tr></thead>
-              <tbody id="at-log-body"><tr><td colspan="5" class="empty-cell">Loading…</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card mb12" id="pt-orders-card" style="display:none">
-          <div class="card-title">Pending Orders</div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead><tr><th>Symbol</th><th>Side</th><th>Type</th><th>Qty</th><th>Price / Trigger</th><th>SL / Target</th><th></th></tr></thead>
-              <tbody id="pt-orders-body"></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0">Trade History</span>
-            <div class="pt-actions"><button type="button" class="btn btn-ghost btn-sm" id="pt-download" title="Download every closed trade as a CSV file">⬇ Download CSV</button></div>
-          </div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead>
-                <tr>
-                  <th>Exit Time</th>
-                  <th>Symbol</th>
-                  <th>Type</th>
-                  <th>Qty</th>
-                  <th>Entry</th>
-                  <th>Exit</th>
-                  <th>P&L</th>
-                  <th>Reason</th>
-                </tr>
-              </thead>
-              <tbody id="pt-history-body">
-                <tr>
-                  <td colspan="8" class="empty-cell">No trade history yet.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="pager" id="pt-pager"></div>
         </div>
       </section>
 

@@ -43,6 +43,8 @@ that close ahead of the entry (swing_near()).
 beyond the breakout candle's high / low, enter at the candle after; else enter when a later candle trades beyond that high / low (break_entry(), within rej_wait candles; a close back
 across the VWAP cancels it). simple_gap (0 = off): the day's first candle closing more than this above the CPR top allows only CE, more than this below it only PE, nearer both. No CPR-side check.
 "cpr_vwap_ab" = "cpr_vwap_rules" with entry rules A and B (r2_on, flat_on) always on.
+"vwap_trendline" = VWAP + trendline breakout (trendline_signals()): today's falling line through two swing highs (trend_swing candles each side) is broken by a close above it and
+above the VWAP (CE); the rising line through two swing lows by a close below it and below the VWAP (PE). In at the next open. The Option chain tab offers it.
 "cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP and is green (CE) / red (PE): enter at the candle after (opening_signal()); 2 rules_early: a cross candle
 whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
@@ -143,7 +145,8 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
-    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on)
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
+    trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
     cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
@@ -413,6 +416,33 @@ def simple_signals(today: list, weighted: bool) -> list:
     return out
 
 
+def trendline_signals(today: list, weighted: bool, swing: int = 2) -> list:
+    """VWAP + trendline breakout for one session. CE: the line runs from a swing high through the last swing high, which is lower (a swing: a high not exceeded by `swing`
+    candles each side, known only once those after it have closed), and no close has been above it since the first; the signal candle closes above the line and above the
+    VWAP. PE: the mirror with rising swing lows. A line broken on the wrong side of the VWAP is spent. "line" = [t1, price1, t2, price2] for the chart. 09:30-14:30."""
+    vw, out = _vwap_line(today, weighted), []
+    for i, c in enumerate(today):
+        if not cs.FIRST_MIN <= _minute(c) <= cs.LAST_MIN:
+            continue
+        for d, key in ((1, "h"), (-1, "l")):
+            swings = [j for j in range(swing, i - swing) if all(d * (today[j][key] - today[q][key]) >= 0 for q in range(j - swing, j + swing + 1))]
+            if not swings:
+                continue
+            b = swings[-1]
+            a = next((j for j in reversed(swings[:-1]) if d * (today[j][key] - today[b][key]) > 0), None)
+            if a is None:
+                continue
+            pa, pb = today[a][key], today[b][key]
+            line = lambda x: pa + (pb - pa) * (x - a) / (b - a)
+            if any(d * (today[x]["c"] - line(x)) > 0 for x in range(a + 1, i)):
+                continue
+            if d * (c["c"] - line(i)) > 0 and d * (c["c"] - vw[i]) > 0:
+                since = today[b:i + 1]
+                out.append({"t": c["t"], "dir": d, "extreme": min(x["l"] for x in since) if d > 0 else max(x["h"] for x in since), "close": c["c"], "vwap": round(vw[i], 2),
+                            "breakout_t": c["t"], "how": "trendline", "line": [today[a]["t"], pa, today[b]["t"], pb]})
+    return out
+
+
 def break_entry(today: list, vw: list, sig: dict, wait: int) -> Optional[tuple]:
     """Rule 3: (entry candle, entry price) for the first of the `wait` candles after the signal candle that trades beyond its high (CE) / low (PE): in at that
     level (at the open when it gaps through). A candle that has not broken it and closes back across the VWAP cancels it, as does the 15:15 square-off."""
@@ -561,7 +591,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline")
         simple = cfg.strategy == "vwap_simple"
         rules = cfg.strategy == "cpr_vwap_rules"
         vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple or cfg.flat_on else None
@@ -576,6 +606,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 gap, least = today[0]["c"] - r["levels"]["top"], cfg.simple_gap * scale(und, today[0]["c"], cfg)
                 if abs(gap) > least:
                     sigs = [s for s in sigs if s["dir"] * gap > 0]
+        elif cfg.strategy == "vwap_trendline":
+            sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
             kr = scale(und, today[0]["o"], cfg) if today else 1.0
             sigs = rules_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond", (cfg.rules_early if cfg.rules_early_on else 0) * kr, (cfg.rules_move if cfg.rules_move_on else 0) * kr)
@@ -701,6 +733,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                      "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - stop), 2), "exit_t": exit_c["t"], "exit": round(exit_px, 2), "why": why,
                      "exit_stop": round(cur, 2) if why != "SL (gap)" else round(stop, 2), "points": round(points, 2),
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
+            if "line" in sig:
+                trade["line"] = sig["line"]
             row["trade"] = row["trade"] or trade
             row["trades"].append(trade)
             trades.append(trade)
@@ -786,7 +820,8 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline"] = "cpr"
+    trend_swing: int = Field(default=2, ge=1, le=10)
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
     sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)

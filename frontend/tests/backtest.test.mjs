@@ -242,3 +242,9 @@ test('a buy on a put\'s own chart is labelled PE', () => {
   assert.equal(tradeSide({ dir: -1 }), 'PE');
   assert.equal(tradeSide({ dir: 1 }), 'CE');
 });
+
+test('a trendline trade draws its line on to the signal candle', () => {
+  const candles = [1, 2, 3, 4, 5].map(i => ({ t: i * 300 }));
+  const d = tradeDrawing([{ dir: 1, line: [300, 110, 900, 106], signal_t: 1500, entry_t: 1500, entry: 107, stop: 60, exit_t: 1500, points: 1, why: 'x' }], candles);
+  assert.deepEqual(d.trendlines[0].map(p => p.value), [110, 108, 106, 104, 102]);
+});

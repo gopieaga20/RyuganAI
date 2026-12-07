@@ -702,3 +702,27 @@ def test_the_a_and_b_strategy_is_the_rules_strategy_with_both_on(monkeypatch):
     run = lambda strategy: rules_run(vwap_day(), rules_cfg(strategy=strategy, r2_pts=0))
     assert run("cpr_vwap_rules") and not seen
     assert run("cpr_vwap_ab") == [] and seen
+
+
+def trend_day():
+    """Swing highs 110 (09:25) and 106 (09:45) make a falling line; the 10:00 candle closes above it and above the VWAP."""
+    rows = [(9, 15, 100, 102, 99, 101), (9, 20, 101, 104, 100, 103), (9, 25, 103, 110, 102, 104), (9, 30, 104, 105, 100, 101), (9, 35, 101, 102, 98, 99),
+            (9, 40, 99, 103, 98, 102), (9, 45, 102, 106, 101, 103), (9, 50, 103, 104, 100, 101), (9, 55, 101, 102, 99, 100), (10, 0, 100, 108, 100, 107),
+            (10, 5, 107, 109, 106, 108)]
+    return [bar(3, h, m, *p) for h, m, *p in rows]
+
+
+def test_trendline_signals_a_close_above_a_falling_line_and_the_vwap():
+    d = trend_day()
+    s = cb.trendline_signals(d, weighted=False)
+    assert [(x["t"], x["dir"], x["line"]) for x in s] == [(d[9]["t"], 1, [d[2]["t"], 110, d[6]["t"], 106])]
+    assert s[0]["extreme"] == 99                                                          # the pullback low since the second swing high
+    mirror = [{**c, "o": 200 - c["o"], "h": 200 - c["l"], "l": 200 - c["h"], "c": 200 - c["c"]} for c in d]
+    assert [(x["dir"], x["how"]) for x in cb.trendline_signals(mirror, weighted=False)] == [(-1, "trendline")]
+    assert cb.trendline_signals(d[:9], weighted=False) == []                              # not broken yet
+
+
+def test_trendline_strategy_enters_at_the_next_open_and_keeps_the_line():
+    cfg = cb.Settings(strategy="vwap_trendline", stop_mode="points", stop_pts=50, target_mode="none", room_min=0)
+    t = cb.simulate(session(1) + session(2) + trend_day(), "NIFTY", cfg=cfg)["trades"]
+    assert [(x["dir"], x["entry"], x["line"][1], x["line"][3]) for x in t] == [(1, 107, 110, 106)]

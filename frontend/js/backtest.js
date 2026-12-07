@@ -16,7 +16,7 @@ const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-bu
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
   late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
   rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts', first_entry: 'cbt-first', simple_gap: 'cbt-simple-gap',
-  r2_on: 'cbt-r2-on', r2_pts: 'cbt-r2-pts', flat_on: 'cbt-flat-on', flat_near: 'cbt-flat-near', flat_move: 'cbt-flat-move' };
+  r2_on: 'cbt-r2-on', r2_pts: 'cbt-r2-pts', flat_on: 'cbt-flat-on', flat_near: 'cbt-flat-near', flat_move: 'cbt-flat-move', trend_swing: 'cbt-trend-swing' };
 const getField = (k, id) => typeof SLTP_DEFAULTS[k] === 'boolean' ? $(id).checked : typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
 const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v; else $(id).value = v; };
 
@@ -82,12 +82,14 @@ function showSltp() {
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
   const early = $('cbt-strategy').value === 'vwap_early';           // the early cross has its own options instead of the VWAP entry ones
+  const trend = $('cbt-strategy').value === 'vwap_trendline';       // the breakout itself is the entry: only the swing size
+  for (const e of document.querySelectorAll('.cbt-trend')) e.style.display = trend ? '' : 'none';
   const simple = $('cbt-strategy').value === 'vwap_simple';          // breakout + follow-through: only the wait and the CPR gap
   for (const e of document.querySelectorAll('.cbt-simple')) e.style.display = simple ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
-  const ve = $('cbt-vwap-entry').value, en = early ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
+  const ve = $('cbt-vwap-entry').value, en = early || trend ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
 }
@@ -118,6 +120,9 @@ function showView(next) {
   const show = (sel, on) => { for (const e of document.querySelectorAll(sel)) e.style.display = on ? '' : 'none'; };
   show('.cbt-tab-stocks', !options); show('.cbt-tab-options', options); show('.cbt-m-premium', options && !chart); show('.cbt-m-chart', chart); show('.cbt-not-chart', !chart);
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.style.display = options && +b.dataset.days > 90 ? 'none' : '';
+  const trend = $('cbt-strategy').querySelector('option[value=vwap_trendline]');      // offered on the Option chain tab only
+  trend.hidden = trend.disabled = !options;
+  if (!options && $('cbt-strategy').value === 'vwap_trendline') { $('cbt-strategy').value = 'vwap'; showSltp(); }
   if (options) $('cbt-tf').value = '5';
   $('cbt-tf').disabled = options;
   if (chart !== onChart) {                                    // premium points and prices of the stock are different things: each keeps its own
@@ -186,6 +191,7 @@ async function savePreset() {
 function loadPreset() {
   const p = presets.find(x => x.name === $('cbt-preset').value);
   if (!p) { presetMsg('Nothing saved yet.', true); return; }
+  if (p.settings?.strategy === 'vwap_trendline' && view !== 'options') showView('options');
   const premiums = onChart ? Object.fromEntries(Object.keys(CHART_DISTANCES).map(k => [k, sltp()[k]]).filter(([k]) => !k.endsWith('_mode'))) : null;
   applyState(p.settings || {});
   if (premiums) applySltp(premiums);
@@ -270,7 +276,7 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [

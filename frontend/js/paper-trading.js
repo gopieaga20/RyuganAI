@@ -40,7 +40,7 @@ document.addEventListener('click', e => {
 });
 
 /* ── trade history, one page at a time ── */
-let _histPage = 1, _histSize = 25;
+let _histPage = 1, _histSize = 10;
 
 export async function loadPTHistory(page = _histPage) {
   _histPage = page;

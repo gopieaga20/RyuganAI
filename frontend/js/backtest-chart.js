@@ -29,7 +29,7 @@ export const BacktestChart = (() => {
   }
 
   const line = (color, width, style, title, label = true) => {
-    const s = chart.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: label, title, crosshairMarkerVisible: false });
+    const s = chart.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: title === 'Trendline' ? 0 : 1, priceLineVisible: false, lastValueVisible: label, title, crosshairMarkerVisible: false });
     series.push(s);
     return s;
   };
@@ -57,6 +57,7 @@ export const BacktestChart = (() => {
     line('#ff8a3d', 2, 0, 'VWAP', false).setData(j.vwap.map(x => ({ time: T(x.t), value: x.v })));
     const d = tradeDrawing(trades, cs);
     for (const g of d.segments) line(g.color, 2, g.style, g.title).setData(cs.filter(c => c.t >= g.from && c.t <= g.to).map(c => ({ time: T(c.t), value: g.value })));
+    for (const l of d.trendlines) line('#22d3ee', 2, 0, 'Trendline', false).setData(l.map(x => ({ time: T(x.time), value: x.value })));
     candleS.setMarkers(d.markers.filter(m => m.time != null).map(m => ({ ...m, time: T(m.time) })));
     // the trading day in view, a little of the previous afternoon on the left
     const first = today.length ? Math.max(0, cs.indexOf(today[0]) - Math.round(today.length / 4)) : 0;

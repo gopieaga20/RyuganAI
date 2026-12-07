@@ -17,6 +17,7 @@ import { loadCpr } from './cpr.js';
 import { loadStrategyLive } from './strategy-live.js';
 import { NewsFilter } from './news.js';
 import { initTiles } from './tiles.js';
+import { initFolds } from './fold.js';
 import { initTilt } from './tilt.js';
 import { loadLotSizes } from './lot-sizes.js';
 import {
@@ -109,7 +110,7 @@ window.addEventListener('load', async () => {
   initAutoTrade();
   initLive();
   initScreener();
-  initTiles(); initTilt();
+  initTiles(); initTilt(); initFolds();
   // open the page named in the address (a refresh or a pasted link); an unknown or empty address means the Dashboard
   const first = parseRoute(location.hash);
   try { history.replaceState(null, '', hashFor(first)); } catch { }

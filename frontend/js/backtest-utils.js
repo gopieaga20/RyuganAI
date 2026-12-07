@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2 };
 /** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
 export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, sectors: 'off' };
 /** The option symbols of one chain row: side "CE", "PE" or "both". */
@@ -21,7 +21,7 @@ const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cp
 export function sltpText(p) {
   p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
-  const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple'].includes(p.strategy);
+  const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline'].includes(p.strategy);
   const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
     : `stop beyond the ${vw ? 'signal candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
   const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'no target';
@@ -32,7 +32,8 @@ export function sltpText(p) {
   const side = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes(p.strategy) ? (p.cpr_side === 'vwap' ? ' · CE only with the close and the VWAP above the CPR, PE below' : ' · CE only on a close above the CPR, PE below') : '';
   const early = p.strategy === 'vwap_early' ? ` · enter on the VWAP cross candle (close ≥ ${p.early_cross}${u} beyond, body ≥ half the range, ≤ ${p.early_chop} crosses in 12 candles${p.early_flat > 0 ? `, VWAP moved ≥ ${p.early_flat}${u} in 12 candles from 10:00` : ''})${p.early_reverse === 'off' ? '' : ' · an opposite cross exits and reverses'}` : '';
   const simple = p.strategy === 'vwap_simple' ? ` · a candle closes across the VWAP; enter after the next candle if it is green / red and closes beyond that candle's high / low, else when price breaks it within ${p.rej_wait} candles${p.simple_gap > 0 ? ` · first candle more than ${p.simple_gap}${u} above the CPR top: CE only, below it: PE only` : ''}` : '';
-  const entry = simple ? simple : early || vw ? early || ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
+  const trend = p.strategy === 'vwap_trendline' ? ` · enter after a close beyond a trendline through two swing highs (CE) / lows (PE), ${p.trend_swing} candles each side, on the same side of the VWAP` : '';
+  const entry = trend ? trend : simple ? simple : early || vw ? early || ` · after a VWAP cross: ${vwEntry}${pull}, within ${p.rej_wait} candles${side}` : p.entry === 'rejection' ? ` · enter on a CPR rejection (wick ≥ ${p.rej_wick}× body, within ${p.rej_wait} candles)`
     : p.entry === 'structure' ? ` · enter on a higher low / lower high (within ${p.rej_wait} candles)` : '';
   const late = p.last_signal && p.last_signal !== '14:30' ? ` · no new trades after ${p.last_signal}` : '';
   const names = (p.sector_list && p.sector_list.length ? p.sector_list : ['Financials', 'IT', 'Energy']).join(', ');
@@ -83,7 +84,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
   if (p.stop_mode === 'points' && !(p.stop_pts > 0)) return 'The stop must be more than 0 points.';
-  if (p.stop_mode === 'vwap' && !['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple'].includes(p.strategy)) return 'The VWAP stop is for the VWAP strategies.';
+  if (p.stop_mode === 'vwap' && !['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline'].includes(p.strategy)) return 'The VWAP stop is for the VWAP strategies.';
   if (p.stop_mode === 'vwap' && !(p.vwap_stop > 0)) return 'The distance beyond the VWAP must be more than 0.';
   if (['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_simple'].includes(p.strategy) && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
   if (p.strategy === 'cpr_vwap_rules' && !(p.rules_move >= 0 && p.rules_early >= 0 && p.rules_hammer >= 0)) return 'The rule distances must be 0 or more (0 = rule off).';
@@ -91,6 +92,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.r2_on && !(p.r2_pts >= 0)) return 'Entry rule A: the distance must be 0 or more.';
   if (p.flat_on && !(p.flat_near >= 0 && p.flat_move >= 0)) return 'Entry rule B: the distances must be 0 or more.';
   if (p.near_on && !(p.near_pts >= 0)) return 'The support / resistance distance must be 0 or more.';
+  if (p.strategy === 'vwap_trendline' && p.trend_swing !== undefined && !(Number.isInteger(p.trend_swing) && p.trend_swing >= 1 && p.trend_swing <= 10)) return 'Swing candles: a whole number from 1 to 10.';
   if (p.strategy === 'vwap_simple' && !(p.simple_gap >= 0)) return 'The CPR top distance must be 0 or more (0 = off).';
   if (p.strategy === 'cpr_vwap_late' && !(p.late_move > 0)) return 'The late-entry distance must be more than 0 points.';
   if (p.strategy === 'vwap_early' && !(Number.isInteger(p.early_chop) && p.early_chop >= 1 && p.early_chop <= 12)) return 'Max VWAP crosses: a whole number from 1 to 12.';
@@ -126,7 +128,11 @@ export function tradeDrawing(trades, candles) {
     const sign = tr.points >= 0 ? '+' : '';
     markers.push({ time: to, position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#22c55e' : '#ef5350', text: `${tr.why} ${sign}${fmt(tr.points)} pts` });
   });
-  return { segments, markers: markers.filter(m => m.time != null).sort((a, b) => a.time - b.time) };   // a time before the first candle: no marker
+  const trendlines = trades.filter(tr => tr.line).map(tr => {          // [t1, price1, t2, price2], carried on to the signal candle
+    const [t1, p1, t2, p2] = tr.line, part = candles.filter(c => c.t >= t1 && c.t <= tr.signal_t), n = part.findIndex(c => c.t === t2);
+    return n > 0 ? part.map((c, i) => ({ time: c.t, value: p1 + (p2 - p1) * i / n })) : [];
+  }).filter(l => l.length);
+  return { segments, trendlines, markers: markers.filter(m => m.time != null).sort((a, b) => a.time - b.time) };   // a time before the first candle: no marker
 }
 
 /** Why a saved setting cannot run live, or null (5-minute candles, no sector check). */
