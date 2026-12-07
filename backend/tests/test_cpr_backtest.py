@@ -613,3 +613,24 @@ def test_each_rule_has_its_own_switch_that_keeps_the_number():
     assert rules_run(d1, rules_cfg(rules_hammer=2.0))[0]["stop"] == 99.95                            # rule 4 on
     assert rules_run(d1, rules_cfg(rules_hammer=2.0, rules_hammer_on=False))[0]["stop"] < 80
     assert cb.BacktestReq(symbols=["NIFTY 50"], start=dt.date(2026, 11, 1), end=dt.date(2026, 11, 2)).settings().rules_break_on is True      # all on by default
+
+
+def test_swing_near_finds_only_a_close_level_ahead_of_the_entry():
+    day = [bar(5, 9, 15 + 5 * k, 100, h, h - 1, 100) for k, h in enumerate([100.5, 101, 103, 101, 100.8, 100.6])]     # one swing high at 103
+    assert cb.swing_near(day, 102.0, 1, 1.5) == 103
+    assert cb.swing_near(day, 100.0, 1, 1.5) is None          # too far
+    assert cb.swing_near(day, 103.5, 1, 1.5) is None          # already past it
+    assert cb.swing_near(day[:4], 102.0, 1, 1.5) is None      # not a swing yet: only one candle after it
+    low = [{**c, "h": 200 - c["l"], "l": 200 - c["h"]} for c in day]
+    assert cb.swing_near(low, 98.0, -1, 1.5) == 97
+
+
+def test_near_rule_skips_a_cpr_vwap_entry_just_under_an_earlier_high():
+    d = vwap_day()
+    base = rules_run(d, rules_cfg(strategy="cpr_vwap"))
+    assert len(base) == 1
+    ahead = round(101.0 - base[0]["entry"], 2)               # the earlier sessions' swing high is 101
+    assert ahead > 0
+    assert rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=True, near_pts=ahead + 0.01)) == []
+    assert len(rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=True, near_pts=ahead - 0.01))) == 1
+    assert len(rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=False, near_pts=ahead + 0.01))) == 1

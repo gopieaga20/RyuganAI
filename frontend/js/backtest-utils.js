@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20 };
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
 /** Plain words for the stop / target settings of a run (exported for tests). */
@@ -26,17 +26,18 @@ export function sltpText(p) {
   const sect = { all: ` · sectors ${names} all with the trade since the open`, two: ` · sectors ${names}: all but one with the trade since the open` }[p.sectors] || '';
   const per = p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : '';
   const colour = !vw && p.candle === 'match' ? ' · signal candle red for PE / green for CE' : '';
+  const near = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes(p.strategy) && p.near_on && p.near_pts > 0 ? ` · no entry within ${p.near_pts}${u} of an earlier swing high (CE) / low (PE)` : '';
   const chase = p.strategy === 'cpr_vwap_late' ? ` · no entry if the signal candle already closed ${p.late_move}${u}+ beyond the cross candle's close` : '';
   const rules = p.strategy === 'cpr_vwap_rules' ? [
     p.rules_move_on !== false && p.rules_move > 0 ? ` · first candle of the day moved ${p.rules_move}${u}+ (green above the VWAP / red below it) and the next candle is green / red the same way and closes on the same side: enter at the candle after` : '',
     p.rules_early_on !== false && p.rules_early > 0 ? ` · a signal candle that moved ${p.rules_early}${u}+ (high to low) is entered at the next candle` : '',
     p.rules_break_on !== false && p.rules_break > 0 ? ` · enter when price breaks the signal candle's high (CE) / low (PE) within ${p.rules_break} candles` : '',
     p.rules_hammer_on !== false && p.rules_hammer > 0 ? ` · stop at the low / high of a strong hammer / inverted hammer signal candle (tail ≥ ${p.rules_hammer}× body)` : ''].join('') : '';
-  return `${stop} · ${tgt}${trail}${entry}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  return `${stop} · ${tgt}${trail}${entry}${near}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early'];
+export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);
@@ -59,6 +60,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes(p.strategy) && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
   if (p.strategy === 'cpr_vwap_rules' && !(p.rules_move >= 0 && p.rules_early >= 0 && p.rules_hammer >= 0)) return 'The rule distances must be 0 or more (0 = rule off).';
   if (p.strategy === 'cpr_vwap_rules' && !(Number.isInteger(p.rules_break) && p.rules_break >= 0 && p.rules_break <= 60)) return 'Rule 3: a whole number of candles from 0 to 60 (0 = off).';
+  if (p.near_on && !(p.near_pts >= 0)) return 'The support / resistance distance must be 0 or more.';
   if (p.strategy === 'cpr_vwap_late' && !(p.late_move > 0)) return 'The late-entry distance must be more than 0 points.';
   if (p.strategy === 'vwap_early' && !(Number.isInteger(p.early_chop) && p.early_chop >= 1 && p.early_chop <= 12)) return 'Max VWAP crosses: a whole number from 1 to 12.';
   if (p.strategy === 'vwap_early' && !(p.early_cross >= 0 && p.early_flat >= 0)) return 'The early cross distances must be 0 or more.';
