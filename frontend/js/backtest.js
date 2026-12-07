@@ -3,7 +3,9 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide } from './backtest-utils.js';
+import { ContractPicker } from './backtest-options.js';
+import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
@@ -24,6 +26,9 @@ export const PRESET = [['NIFTY 50', 'Nifty 50', true], ['BANK NIFTY', 'Bank Nift
   ['INFY', 'Infosys'], ['TCS', 'TCS'], ['SBIN', 'SBI'], ['AXISBANK', 'Axis Bank'], ['ITC', 'ITC'], ['LT', 'L&T'], ['BHARTIARTL', 'Bharti Airtel']];
 let last = null, page = 1, timer = null, wired = false, shown = -1;   // shown: index in last.trades of the trade on the chart
 const PAGE = 100;
+let view = 'stocks', onChart = false;                         // the tab, and whether the strategy runs on an option's own chart
+const results = { stocks: null, options: null }, dates = {}, kept = {};     // per tab: its last result and dates; per kind of chart: its settings
+const tabOf = r => (r.params.option_mode ? 'options' : 'stocks');
 const rupees = v => (v < 0 ? '-₹' : '₹') + Math.abs(Math.round(v)).toLocaleString('en-IN');
 const num = (v, d = 2) => (Number.isFinite(+v) ? (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const cls = v => (v > 0 ? 'up' : v < 0 ? 'down' : '');
@@ -93,10 +98,42 @@ function showUnit() {
 let unitNow = null;
 function changeUnit() {                                  // keep the same distances: convert what is in the boxes
   const to = $('cbt-unit').value;
-  if (unitNow && unitNow !== to) for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, to);
+  if (!onChart && unitNow && unitNow !== to) for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, to);
   unitNow = to; showUnit();
 }
+function applySltp(s) {
+  for (const [k, id] of Object.entries(SLTP_IDS)) if (s[k] !== undefined) setField(id, s[k]);
+  unitNow = $('cbt-unit').value; showSltp(); showUnit();
+}
+/** Show the tab and mode picked: its own sections, dates, settings and last result. */
+function showView(next) {
+  if (next !== view) {
+    dates[view] = [$('cbt-from').value, $('cbt-to').value];
+    view = next;
+    if (dates[view]) { [$('cbt-from').value, $('cbt-to').value] = dates[view]; for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.classList.remove('active'); }
+    else range(30);
+  }
+  const options = view === 'options', chart = options && $('cbt-opt-mode').value === 'chart';
+  for (const b of document.querySelectorAll('#cbt-tabs button')) { b.classList.toggle('on', b.dataset.view === view); b.setAttribute('aria-selected', b.dataset.view === view); }
+  const show = (sel, on) => { for (const e of document.querySelectorAll(sel)) e.style.display = on ? '' : 'none'; };
+  show('.cbt-tab-stocks', !options); show('.cbt-tab-options', options); show('.cbt-m-premium', options && !chart); show('.cbt-m-chart', chart); show('.cbt-not-chart', !chart);
+  for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.style.display = options && +b.dataset.days > 90 ? 'none' : '';
+  if (options) $('cbt-tf').value = '5';
+  $('cbt-tf').disabled = options;
+  if (chart !== onChart) {                                    // premium points and prices of the stock are different things: each keeps its own
+    kept[onChart] = sltp();
+    onChart = chart;
+    applySltp(kept[chart] || { ...sltp(), ...CHART_DISTANCES });
+  }
+  $('cbt-sectors').disabled = chart;
+  $('cbt-unit').querySelector('option[value=pct]').textContent = chart ? '% of the premium' : '% of price (any symbol)';
+  $('cbt-unit').querySelector('option[value=pts]').textContent = chart ? 'Premium points' : 'Nifty points';
+  if (chart) ContractPicker.open(PRESET.map(p => p[0]));
+  last = results[view]; page = 1;
+  if (last) render(); else $('cbt-out').style.display = 'none';
+}
 function resetSltp() {                                   // the live rules, shown in the unit picked
+  if (onChart) { applySltp({ ...SLTP_DEFAULTS, ...CHART_DISTANCES }); return; }
   const to = $('cbt-unit').value;
   for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
   showSltp(); showUnit();
@@ -141,6 +178,7 @@ async function loadPresets() {
 }
 async function savePreset() {
   const name = $('cbt-preset-name').value.trim();
+  if (onChart) { presetMsg('These distances are option premiums: save settings from the Stocks tab.', true); return; }
   if (!name) { presetMsg('Type a name to save these settings.', true); return; }
   try { await presetCall('PUT', '', { name, settings: formState() }); showPresets(name); $('cbt-preset-name').value = ''; presetMsg(`Saved "${name}".`); }
   catch (e) { presetMsg('Could not save: ' + e.message, true); }
@@ -148,7 +186,11 @@ async function savePreset() {
 function loadPreset() {
   const p = presets.find(x => x.name === $('cbt-preset').value);
   if (!p) { presetMsg('Nothing saved yet.', true); return; }
-  applyState(p.settings || {}); presetMsg(`Loaded "${p.name}". Pick the dates and run.`);
+  const premiums = onChart ? Object.fromEntries(Object.keys(CHART_DISTANCES).map(k => [k, sltp()[k]]).filter(([k]) => !k.endsWith('_mode'))) : null;
+  applyState(p.settings || {});
+  if (premiums) applySltp(premiums);
+  if (view === 'options') $('cbt-tf').value = '5';
+  presetMsg(`Loaded "${p.name}".${premiums ? ' The distances stay in premium points.' : ''} Pick the dates and run.`);
 }
 async function deletePreset() {
   const name = $('cbt-preset').value;
@@ -160,7 +202,15 @@ async function deletePreset() {
 
 async function run() {
   const body = { ...formState(), start: $('cbt-from').value, end: $('cbt-to').value };
-  const err = formProblem(body);
+  let err = null;
+  if (view === 'options') {
+    Object.assign(body, { option_mode: $('cbt-opt-mode').value, strike_offset: +$('cbt-opt-offset').value, tf: 5 });
+    if (onChart) {
+      Object.assign(body, { symbols: [], sectors: 'off', contracts: ContractPicker.contracts() });
+      if (!body.contracts.length) err = 'Pick a contract (underlying, expiry and strike) first.';
+    }
+  }
+  err ||= formProblem(onChart ? { ...body, symbols: body.contracts } : body);
   if (err) { say(err, true); return; }
   try {
     const r = await fetch(`${base()}/api/cpr/backtest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -196,13 +246,18 @@ async function poll() {
     if (j.running) { say(j.progress || 'Running…'); loading(j.progress, j.started ? j.started * 1000 : 0); timer = setTimeout(poll, 2000); return; }
     $('cbt-run').disabled = false; loaded();
     if (j.error) { say('Backtest failed: ' + j.error, true); return; }
-    if (j.result) { last = j.result; page = 1; render(); say(`Done: ${j.result.summary.n} trades.` + (j.result.missing.length ? ` No candles for ${j.result.missing.join(', ')}.` : '')); }
+    if (j.result) {
+      const tab = tabOf(j.result);
+      results[tab] = j.result;
+      if (tab === view) { last = j.result; page = 1; render(); }
+      say(`Done: ${j.result.summary.n} trades${tab === view ? '' : ` (on the ${tab === 'options' ? 'Option chain' : 'Stocks'} tab)`}.` + (j.result.missing.length ? ` No candles for ${j.result.missing.join(', ')}.` : ''));
+    }
   } catch (e) { $('cbt-run').disabled = false; loaded(); say('Lost the server: ' + e.message, true); }
 }
 
 function table(rows, head) {
   return `<table class="dtbl"><thead><tr><th>${head}</th><th>Trades</th><th>Win</th><th>Avg points</th><th>Avg %</th><th>Option P&amp;L</th><th>Avg / trade</th></tr></thead><tbody>${rows.map(x =>
-    `<tr><td>${DOM.esc(x.key)}</td><td>${x.n}</td><td>${num(x.win, 0)}%</td><td class="${cls(x.avg_points)}">${num(x.avg_points)}</td><td class="${cls(x.avg_pct)}">${num(x.avg_pct, 3)}%</td>
+    `<tr><td>${DOM.esc(contractTitle(x.key))}</td><td>${x.n}</td><td>${num(x.win, 0)}%</td><td class="${cls(x.avg_points)}">${num(x.avg_points)}</td><td class="${cls(x.avg_pct)}">${num(x.avg_pct, 3)}%</td>
       <td class="${cls(x.pnl)}">${rupees(x.pnl)}</td><td class="${cls(x.avg)}">${rupees(x.avg)}</td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -212,16 +267,20 @@ function render() {
   const lots = p.lots || 1, sizes = Object.entries(p.lot_sizes || {}).map(([s, l]) => `${s} ${l}`).join(', ');
   const lotText = `${lots} lot${lots > 1 ? 's' : ''} a trade${sizes ? ` (lot size ${sizes}${p.lot_qty ? ', set by hand' : ''})` : ''}`;
   const tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) + ' candles' : '5-minute candles';
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${p.symbols.join(', ')} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  const mode = p.option_mode || '', o = r.options || {};
+  const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
+  const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
     card('Trades', s.n, '', `${s.stops} stopped · ${s.trails ? s.trails + ' trailed out · ' : ''}${s.targets || 0} at target · ${s.squareoffs} at 15:15`), card('Win rate', num(s.win, 1) + '%'),
-    card('Avg move', num(s.avg_points) + ' pts', cls(s.avg_points), num(s.avg_pct, 3) + '% of price'),
-    card(`Option P&L (${p.lots || 1} lot${(p.lots || 1) > 1 ? 's' : ''} each)`, rupees(s.pnl), cls(s.pnl), 'modelled premium'), card('Avg per trade', rupees(s.avg), cls(s.avg)),
+    card(mode === 'chart' ? 'Avg premium move' : 'Avg move', num(s.avg_points) + ' pts', cls(s.avg_points), num(s.avg_pct, 3) + (mode === 'chart' ? '% of premium' : '% of price')),
+    card(`Option P&L (${p.lots || 1} lot${(p.lots || 1) > 1 ? 's' : ''} each)`, rupees(s.pnl), cls(s.pnl), !mode ? 'modelled premium' : mode === 'chart' ? 'real option prices' : `real option prices · model said ${rupees(o.model_pnl)}`), card('Avg per trade', rupees(s.avg), cls(s.avg)),
     card('Profit factor', s.pf == null ? '∞' : num(s.pf)), card('Max drawdown', rupees(s.max_dd), 'down'),
   ].join('');
-  DOM.setText('cbt-verdict', s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after the modelled costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.');
+  const covers = !mode ? '' : `Option prices exist only for listed contracts${o.from ? `: ${mode === 'chart' ? 'the days tested start on' : 'the first priced trade is on'} ${o.from}` : ''}. ${o.unpriced ? `${o.unpriced} trade${o.unpriced > 1 ? 's' : ''} had no option price and ${o.unpriced > 1 ? 'are' : 'is'} left out. ` : ''}`;
+  DOM.setText('cbt-verdict', covers + (s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.'));
   $('cbt-sym').innerHTML = table(r.by_symbol, 'Symbol');
   $('cbt-side').innerHTML = table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
   $('cbt-month').innerHTML = table([...r.by_month].reverse(), 'Month');
@@ -248,8 +307,8 @@ function trades() {
   const all = [...last.trades].reverse(), pages = Math.max(1, Math.ceil(all.length / PAGE));
   page = Math.min(Math.max(1, page), pages);
   const tm = s => new Date(s * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(t.sym)}</td>
-    <td class="${t.dir > 0 ? 'up' : 'down'}">${t.dir > 0 ? 'BUY CE' : 'BUY PE'}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
+  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(contractTitle(t.sym))}${t.contract ? `<div class="sc-s">${t.contract === t.sym ? '' : `${DOM.esc(contractTitle(t.contract))} · `}₹${num(t.entry_prem)} → ₹${num(t.exit_prem)}</div>` : ''}</td>
+    <td class="${tradeSide(t) === 'CE' ? 'up' : 'down'}">BUY ${tradeSide(t)}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
     <td>${tm(t.exit_t)}</td><td>${num(t.exit)}</td><td>${DOM.esc(t.why)}</td><td class="${cls(t.points)}">${num(t.points)}</td><td class="${cls(t.pnl)}">${rupees(t.pnl)}</td></tr>`).join('')
     || '<tr><td colspan="13" class="empty-cell">No trades</td></tr>';
   DOM.setText('cbt-page', `Page ${page} of ${pages} (newest first)`);
@@ -262,21 +321,21 @@ async function chartTrade(k, scroll = false) {
   shown = k;
   const t = last.trades[k], same = last.trades.filter(x => x.sym === t.sym && x.day === t.day);
   const p = last.params, tf = p.tf && p.tf !== 5 ? (p.tf === 60 ? '1-hour' : `${p.tf}-minute`) : '5-minute';
-  DOM.setText('cbt-ch-title', `${t.sym} · ${t.day} · ${t.dir > 0 ? 'BUY CE' : 'BUY PE'} · ${t.why} ${t.points >= 0 ? '+' : ''}${num(t.points)} pts (${rupees(t.pnl)}) · ${tf} candles · trade ${k + 1} of ${last.trades.length}`);
+  DOM.setText('cbt-ch-title', `${contractTitle(t.sym)} · ${t.day} · BUY ${tradeSide(t)} · ${t.why} ${t.points >= 0 ? '+' : ''}${num(t.points)} pts (${rupees(t.pnl)}) · ${tf} candles · trade ${k + 1} of ${last.trades.length}`);
   for (const r of document.querySelectorAll('#cbt-trades tr[data-k]')) r.classList.toggle('row-on', +r.dataset.k === k);
   if (scroll) $('cbt-chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   DOM.setText('cbt-ch-msg', 'Loading…');
   const err = await BacktestChart.show(t.sym, t.day, same).catch(e => String(e));
-  if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}`);
+  if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}${t.contract && t.contract !== t.sym ? ` · ${contractTitle(t.contract)} bought ₹${num(t.entry_prem)}, sold ₹${num(t.exit_prem)}` : ''}`);
 }
 
 function csv() {
   if (!last) return;
-  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'target', 'last_stop', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl', 'lot', 'lots', 'qty']];
-  for (const t of last.trades) rows.push([t.day, t.sym, t.dir > 0 ? 'CE' : 'PE', new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, t.target ?? '', t.exit_stop ?? '', new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot, t.lots ?? 1, t.qty ?? t.lot]);
+  const rows = [['day', 'symbol', 'side', 'entry_time', 'entry', 'stop', 'target', 'last_stop', 'exit_time', 'exit', 'exit_reason', 'points', 'pct', 'option_pnl', 'lot', 'lots', 'qty', ...(last.params.option_mode ? ['contract', 'entry_premium', 'exit_premium'] : [])]];
+  for (const t of last.trades) rows.push([t.day, t.sym, tradeSide(t), new Date(t.entry_t * 1000).toISOString(), t.entry, t.stop, t.target ?? '', t.exit_stop ?? '', new Date(t.exit_t * 1000).toISOString(), t.exit, t.why, t.points, t.pct, t.pnl, t.lot, t.lots ?? 1, t.qty ?? t.lot, ...(t.contract ? [t.contract, t.entry_prem, t.exit_prem] : [])]);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' }));
-  a.download = `cpr_backtest_${last.params.start}_${last.params.end}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  a.download = `${last.params.option_mode ? 'option' : 'cpr'}_backtest_${last.params.start}_${last.params.end}.csv`; a.click(); URL.revokeObjectURL(a.href);
 }
 
 export function initBacktest() {
@@ -287,6 +346,8 @@ export function initBacktest() {
   $('cbt-add').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addSym(); } });
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.onclick = () => range(+b.dataset.days);
   $('cbt-run').onclick = run;
+  for (const b of document.querySelectorAll('#cbt-tabs button')) b.onclick = () => showView(b.dataset.view);
+  $('cbt-opt-mode').onchange = () => showView(view);
   $('cbt-csv').onclick = csv;
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;

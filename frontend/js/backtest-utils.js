@@ -4,6 +4,15 @@ const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
 export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5 };
+/** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
+export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, sectors: 'off' };
+/** The option symbols of one chain row: side "CE", "PE" or "both". */
+export function contractsFor(rows, strike, side) {
+  const row = (rows || []).find(r => r.strike === strike);
+  return (side === 'both' ? ['ce', 'pe'] : [String(side).toLowerCase()]).map(k => row?.[k]?.symbol).filter(Boolean);
+}
+/** "CE" or "PE": what was bought (on an option's own chart every trade is a buy, so the contract says which). */
+export const tradeSide = t => t.side || (t.dir > 0 ? 'CE' : 'PE');
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
 /** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
@@ -112,7 +121,7 @@ export function tradeDrawing(trades, candles) {
     if (tr.exit_stop != null && Math.abs(tr.exit_stop - tr.stop) > 1e-6) segments.push({ key: `ts${i}`, title: `Last stop${n}`, color: '#f59e0b', style: 2, from, to, value: tr.exit_stop });
     if (tr.breakout_t != null && tr.breakout_t !== tr.signal_t)
       markers.push({ time: startOf(tr.breakout_t), position: ce ? 'belowBar' : 'aboveBar', shape: 'circle', color: '#a78bfa', text: 'Breakout' });
-    markers.push({ time: startOf(tr.signal_t), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#22c55e' : '#ef5350', text: `${ce ? 'CE' : 'PE'} signal${n}` });
+    markers.push({ time: startOf(tr.signal_t), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#22c55e' : '#ef5350', text: `${tradeSide(tr)} signal${n}` });
     markers.push({ time: from, position: ce ? 'belowBar' : 'aboveBar', shape: 'square', color: '#60a5fa', text: `Entry ${fmt(tr.entry)}` });
     const sign = tr.points >= 0 ? '+' : '';
     markers.push({ time: to, position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#22c55e' : '#ef5350', text: `${tr.why} ${sign}${fmt(tr.points)} pts` });

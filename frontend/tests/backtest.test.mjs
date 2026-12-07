@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing } from '../js/backtest-utils.js';
+import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing, contractsFor, tradeSide } from '../js/backtest-utils.js';
 
 const OLD = { ...SLTP_DEFAULTS, buffer: 5, min_risk: 15, max_risk: 150, target_mode: 'none', room_min: 0 };   // the first rules, for the wording tests
 const base = { symbols: ['NIFTY 50'], start: '2026-09-01', end: '2026-12-01', today: new Date('2026-12-05'), ...SLTP_DEFAULTS };
@@ -227,4 +227,18 @@ test('the A & B strategy always describes both rules', () => {
   assert.equal(formProblem(p), null);
   assert.match(sltpText(p), /of R2 \(CE\).*before 12:00 no entry/);
   assert.match(formProblem({ ...p, r2_pts: -1 }), /rule A/);
+});
+
+test('the option chain tab picks the contracts of one strike', () => {
+  const rows = [{ strike: 100, ce: { symbol: 'X100CE' }, pe: { symbol: 'X100PE' } }, { strike: 110, ce: { symbol: 'X110CE' } }];
+  assert.deepEqual(contractsFor(rows, 100, 'CE'), ['X100CE']);
+  assert.deepEqual(contractsFor(rows, 100, 'both'), ['X100CE', 'X100PE']);
+  assert.deepEqual(contractsFor(rows, 110, 'PE'), []);
+  assert.deepEqual(contractsFor([], 100, 'CE'), []);
+});
+
+test('a buy on a put\'s own chart is labelled PE', () => {
+  assert.equal(tradeSide({ dir: 1, side: 'PE' }), 'PE');
+  assert.equal(tradeSide({ dir: -1 }), 'PE');
+  assert.equal(tradeSide({ dir: 1 }), 'CE');
 });

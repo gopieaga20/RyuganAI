@@ -540,11 +540,21 @@
       </section>
 
       <section class="tab-pane" id="tab-backtest">
-        <div class="card mb12">
+         <div class="cbt-tabs mb12" id="cbt-tabs" role="tablist">
+           <button type="button" role="tab" class="on" aria-selected="true" data-view="stocks">Stocks</button>
+           <button type="button" role="tab" aria-selected="false" data-view="options">Option chain</button>
+         </div>
+         <div class="card mb12 cbt-tab-options" style="display:none">
+           <div class="card-title">Option backtest <span class="pill">5-minute candles · real option prices</span></div>
+           <div class="sc-s" style="line-height:1.5">Two ways to test, with the strategy and settings below. <b>Signals on the stock, real premiums</b>: trades are found on the stock or index chart, then bought and sold at the real CE / PE price.
+             <b>Strategy on the option's chart</b>: the same rules run on one contract's own price, buying only, with distances in premium points.
+             Angel One keeps prices only for contracts that are <b>still listed</b> (about one month of 5-minute candles; expired weeks are gone), so treat these results as a short sample. ₹40 brokerage and the spread you set are taken off each trade.</div>
+         </div>
+         <div class="card mb12 cbt-tab-stocks">
           <div class="card-title">CPR sweep backtest <span class="pill">5-minute candles · the installed strategy</span></div>
           <div class="sc-s" style="line-height:1.5">The same rules as the live paper test (backend/cpr_sweep.py): CPR from the previous session, a liquidity sweep of the previous day's low / high or a swing,
             a close beyond the CPR and the VWAP; the day's first signal whose stop fits, entered at the next candle's open; out at the stop, the target or 15:15. The Strategy defaults below are the live rules.
-            Results in underlying points and a <b>modelled</b> option P&amp;L for the lots you set (ATM, delta 0.5, time decay, ₹40 brokerage and the spread you set): no historical option prices exist.</div>
+            Results in underlying points and a <b>modelled</b> option P&amp;L for the lots you set (ATM, delta 0.5, time decay, ₹40 brokerage and the spread you set): for real option prices use the Option chain tab.</div>
         </div>
         <div class="card mb12 bt-settings">
           <div class="card-title">Backtest settings <span class="pill">backtest only · the live paper test keeps its rules</span></div>
@@ -555,7 +565,19 @@
             <div class="fg"><label>Save these settings as</label><input id="cbt-preset-name" class="inp" maxlength="60" placeholder="e.g. CPR+VWAP best"></div>
             <div class="bt-btns"><button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-save">Save</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" title="Put every setting back to the live strategy's rules">Strategy defaults</button><span class="sc-s" id="cbt-preset-msg"></span></div>
           </div></div>
-          <div class="bt-sec"><div class="bt-sec-h">Symbols</div>
+          <div class="bt-sec cbt-tab-options" style="display:none"><div class="bt-sec-h">Option contract</div>
+           <div class="bt-grid">
+             <div class="fg"><label>How to test</label><select id="cbt-opt-mode"><option value="premium">Signals on the stock, real premiums</option><option value="chart">Strategy on the option's chart</option></select></div>
+             <div class="fg cbt-m-premium"><label title="The strike bought for each signal, counted from the one nearest the price at entry: a call above it is out of the money, a put below it">Strike to buy</label><select id="cbt-opt-offset"><option value="-3">3 in the money</option><option value="-2">2 in the money</option><option value="-1">1 in the money</option><option value="0" selected>At the money</option><option value="1">1 out of the money</option><option value="2">2 out of the money</option><option value="3">3 out of the money</option></select></div>
+             <div class="fg cbt-m-chart" style="display:none"><label>Underlying</label><select id="cbt-opt-und"></select></div>
+             <div class="fg cbt-m-chart" style="display:none"><label>Expiry</label><select id="cbt-opt-expiry"></select></div>
+             <div class="fg cbt-m-chart" style="display:none"><label>Strike</label><select id="cbt-opt-strike"></select></div>
+             <div class="fg cbt-m-chart" style="display:none"><label>Contract type</label><select id="cbt-opt-side"><option value="CE">CE (call)</option><option value="PE">PE (put)</option><option value="both">Both, each on its own chart</option></select></div>
+           </div>
+           <div class="sc-s bt-hint cbt-m-premium">The nearest listed expiry with a price at the entry time is used, which for an older day can be a later week than you would have traded. Pick the symbols below.</div>
+           <div class="sc-s bt-hint cbt-m-chart" style="display:none"><span id="cbt-opt-note"></span> A CPR, VWAP or support level here is the option's own. The first two days of a contract's history are used only to set the levels.</div>
+           </div>
+           <div class="bt-sec cbt-not-chart"><div class="bt-sec-h">Symbols</div>
             <div id="cbt-syms" class="bt-chips"></div>
             <div class="bt-addrow"><input id="cbt-add" class="inp" placeholder="Add a stock, e.g. TATAMOTORS"><button type="button" class="btn btn-ghost btn-sm" id="cbt-add-btn">Add</button></div>
           </div>

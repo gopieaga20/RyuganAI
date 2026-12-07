@@ -1,0 +1,151 @@
+"""The Backtest page's "Option chain" tab: trades priced with REAL option candles (Angel One), in two modes.
+
+  "premium": the strategy runs on the stock / index candles exactly as the Stocks tab does; each trade is then bought and sold at the premium of the
+             at-the-money (or chosen) CE / PE of the nearest still-listed expiry that has a price at the entry.
+  "chart":   the strategy's rules run on one option contract's own candles; buy only (a signal for a falling premium is ignored). Distances are premium
+             points (or % of the premium).
+
+Angel serves candles only for contracts that are still listed (about a month of 5-minute data), so an expired week cannot be priced: such trades are
+counted as unpriced, never estimated. Fills: a trade at the underlying candle's open / close takes the option candle's open / close; one inside the candle (a stop,
+a target, a breakout level) is the option's open moved by half the underlying's move, kept within the option candle's range. Costs: Rs 40 and the spread %."""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import re
+from typing import Optional
+
+import autotrader
+import cpr_backtest as cb
+import cpr_sweep as cs
+
+HISTORY_DAYS = 60                          # Angel's intraday history for a contract
+SYMBOL_RE = re.compile(r"^([A-Z0-9][A-Z0-9&-]*?)(\d{2}[A-Z]{3}\d{2})(\d+)(CE|PE)$")
+CHART_UND = "OPTION"                       # cb.scale(): a point is a premium point
+
+
+def _date(expiry: str) -> dt.date:
+    return dt.datetime.strptime(expiry, "%d%b%Y").date()
+
+
+def candidates(contracts: list, spot: float, day: dt.date, kind: str, offset: int = 0, most: int = 3) -> list:
+    """The contracts that could stand for a trade: type `kind`, `offset` strikes out of the money (negative: in the money) from the strike nearest `spot`,
+    one for each of the nearest `most` listed expiries on or after `day`, nearest first."""
+    by: dict = {}
+    for c in contracts:
+        if c["type"] == kind and _date(c["expiry"]) >= day:
+            by.setdefault(c["expiry"], []).append(c)
+    out = []
+    for expiry in sorted(by, key=_date)[:most]:
+        strikes = sorted(by[expiry], key=lambda c: c["strike"])
+        atm = min(range(len(strikes)), key=lambda i: abs(strikes[i]["strike"] - spot))
+        i = atm + (offset if kind == "CE" else -offset)
+        if 0 <= i < len(strikes):
+            out.append(strikes[i])
+    return out
+
+
+def fill(option: dict, under: dict, price: float, d: int) -> float:
+    """The premium when the underlying traded at `price` inside candle `under` (option: the contract's candle of the same time; d: +1 CE, -1 PE)."""
+    if abs(price - under["o"]) < 0.01:
+        return option["o"]
+    if abs(price - under["c"]) < 0.01:
+        return option["c"]
+    return min(option["h"], max(option["l"], option["o"] + cb.DELTA * d * (price - under["o"])))
+
+
+def real_pnl(entry: float, exit_: float, qty: int, spread_pct: float) -> float:
+    return qty * (exit_ - entry) - 40.0 - qty * entry * spread_pct / 100
+
+
+def price_trade(t: dict, under: dict, option: dict) -> Optional[tuple]:
+    """(entry premium, exit premium) of an underlying trade from one contract's candles ({t: candle}), or None when it has no price at the entry."""
+    first = option.get(t["entry_t"])
+    if first is None or t["entry_t"] not in under or t["exit_t"] not in under:
+        return None
+    entry = fill(first, under[t["entry_t"]], t["entry"], t["dir"])
+    if t["exit_t"] in option:
+        return entry, fill(option[t["exit_t"]], under[t["exit_t"]], t["exit"], t["dir"])
+    earlier = [k for k in option if t["entry_t"] <= k <= t["exit_t"]]           # no trade in the contract at that moment: its last price before it
+    return (entry, option[max(earlier)]["c"]) if earlier else None
+
+
+async def _history(symbol: str, cache: dict) -> dict:
+    if symbol not in cache:
+        got = await cb.hooks["history"](symbol, HISTORY_DAYS) or []
+        cache[symbol] = {c["t"]: c for c in got}
+        await asyncio.sleep(1.0)                                                # Angel throttles hard
+    return cache[symbol]
+
+
+def _result(req, trades: list, missing: list, sizes: dict, extra: dict) -> dict:
+    trades.sort(key=lambda t: t["entry_t"])
+    per = {s: cb.summarise([t for t in trades if t["sym"] == s]) for s in dict.fromkeys(t["sym"] for t in trades)}
+    side = lambda t: "BUY " + (t.get("side") or ("CE" if t["dir"] > 0 else "PE"))
+    return {"summary": cb.summarise(trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
+            "by_month": cb.group(trades, lambda t: t["day"][:7]), "by_side": cb.group(trades, side), "by_exit": cb.group(trades, lambda t: t["why"]),
+            "trades": trades, "missing": missing,
+            "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct,
+                       "lots": req.lots, "lot_qty": req.lot_qty, "tf": 5, "lot_sizes": sizes, **vars(req.settings()),
+                       "option_mode": req.option_mode, "strike_offset": req.strike_offset, "contracts": req.contracts},
+            "options": extra}
+
+
+async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
+    today = autotrader.now_ist().date()
+    days = min(HISTORY_DAYS + 15, (today - req.start).days + 7)
+    start = max(req.start, today - dt.timedelta(days=HISTORY_DAYS))
+    out, missing, sizes, cache = [], [], {}, {}
+    unpriced = 0
+    for n, sym in enumerate(req.symbols):
+        und = autotrader.underlying_of(sym) or sym.strip().upper().replace(" ", "")
+        job["progress"] = f"Loading 5-minute candles: {sym} ({n + 1} of {len(req.symbols)})"
+        bars = await cb._candles(sym, days)
+        contracts = cb.hooks["contracts"](und) if cb.hooks.get("contracts") else []
+        if not bars or not contracts:
+            missing.append(sym)
+            continue
+        lot = req.lot_qty or (cb.hooks["lot"](und) if cb.hooks["lot"] else None) or 1
+        qty = lot * req.lots
+        r = await asyncio.to_thread(cb.simulate, bars, und, qty, req.spread_pct, start, req.end, req.settings(), gate)
+        charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": 5}
+        sizes[sym] = lot
+        under = {c["t"]: c for c in bars}
+        for k, t in enumerate(r["trades"]):
+            job["progress"] = f"Loading option prices: {sym}, trade {k + 1} of {len(r['trades'])}"
+            kind = "CE" if t["dir"] > 0 else "PE"
+            for contract in candidates(contracts, t["entry"], dt.date.fromisoformat(t["day"]), kind, req.strike_offset):
+                got = price_trade(t, under, await _history(contract["symbol"], cache))
+                if got:
+                    entry, exit_ = got
+                    out.append({**t, "sym": sym, "lot": lot, "lots": req.lots, "qty": qty, "contract": contract["symbol"], "entry_prem": round(entry, 2),
+                                "exit_prem": round(exit_, 2), "model_pnl": t["pnl"], "pnl": round(real_pnl(entry, exit_, qty, req.spread_pct), 2)})
+                    break
+            else:
+                unpriced += 1
+    return _result(req, out, missing, sizes, {"unpriced": unpriced, "model_pnl": round(sum(t["model_pnl"] for t in out), 2),
+                                              "from": min((t["day"] for t in out), default=None)})
+
+
+async def run_chart(req, job: dict, charts: dict) -> dict:
+    out, missing, sizes = [], [], {}
+    first_day = None
+    for n, symbol in enumerate(req.contracts):
+        job["progress"] = f"Loading 5-minute candles: {symbol} ({n + 1} of {len(req.contracts)})"
+        bars = await cb.hooks["history"](symbol, HISTORY_DAYS) or []
+        if not bars:
+            missing.append(symbol)
+            continue
+        name, kind = SYMBOL_RE.match(symbol).group(1), symbol[-2:]
+        lot = req.lot_qty or (cb.hooks["lot"](name) if cb.hooks["lot"] else None) or 1
+        qty = lot * req.lots
+        r = await asyncio.to_thread(cb.simulate, bars, CHART_UND, qty, req.spread_pct, req.start, req.end, req.settings(), lambda sig: sig["dir"] > 0)
+        charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": 5}
+        sizes[symbol] = lot
+        days = [d["day"] for d in r["days"]]
+        first_day = min([x for x in (first_day, days[0] if days else None) if x], default=None)
+        for t in r["trades"]:
+            out.append({**t, "sym": symbol, "side": kind, "lot": lot, "lots": req.lots, "qty": qty, "contract": symbol, "entry_prem": t["entry"],
+                        "exit_prem": t["exit"], "pnl": round(real_pnl(t["entry"], t["exit"], qty, req.spread_pct), 2)})
+        await asyncio.sleep(1.0)
+    return _result(req, out, missing, sizes, {"unpriced": 0, "from": first_day})

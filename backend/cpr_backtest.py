@@ -76,7 +76,7 @@ import autotrader
 import cpr_sweep as cs
 
 router = APIRouter(prefix="/api/cpr")
-hooks: dict = {"history": None, "lot": None, "active": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
+hooks: dict = {"history": None, "lot": None, "active": None, "contracts": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
 INDEX_PREM, STOCK_PREM, INDEX_THETA, STOCK_THETA, DELTA = 0.0055, 0.02, 0.07, 0.03, 0.5
 ANGEL = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -183,10 +183,10 @@ def trailed(stop: float, entry: float, d: int, best: float, k: float, cfg: Setti
 
 
 def scale(und: str, price: float, cfg: Settings) -> float:
-    """Price units per settings unit: % of the price, or a Nifty point (other symbols: price / 25,000, as the live rules)."""
+    """Price units per settings unit: % of the price, or a Nifty point (other symbols: price / 25,000, as the live rules). An option's own chart: a premium point."""
     if cfg.unit == "pct":
         return price / 100
-    return 1.0 if und == cs.UNDERLYING else price / 25000
+    return 1.0 if und in (cs.UNDERLYING, "OPTION") else price / 25000
 
 
 def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
@@ -760,7 +760,10 @@ async def history(symbol: str, request: Request, days: int = 10):
 
 
 class BacktestReq(BaseModel):
-    symbols: list[str] = Field(min_length=1, max_length=20)
+    symbols: list[str] = Field(default_factory=list, max_length=20)
+    option_mode: Literal["", "premium", "chart"] = ""                         # the Option chain tab (option_backtest.py); "": the Stocks tab
+    strike_offset: int = Field(default=0, ge=-10, le=10)                      # "premium": strikes out of the money (negative: in the money)
+    contracts: list[str] = Field(default_factory=list, max_length=4)          # "chart": the option symbols whose own candles are tested
     start: dt.date
     end: dt.date
     spread_pct: float = Field(default=0.5, ge=0, le=10)
@@ -832,6 +835,10 @@ async def _run(req: BacktestReq) -> None:
         days = min(1500, (today - req.start).days + 7)
         per, all_trades, missing, lots_used = {}, [], [], {}
         charts.clear()
+        if req.option_mode == "chart":
+            job["result"] = await option_backtest.run_chart(req, job, charts)
+            job["progress"] = "done"
+            return
         gate = None
         if req.sectors != "off":
             stocks = {}
@@ -844,6 +851,10 @@ async def _run(req: BacktestReq) -> None:
                     stocks[s] = got
                 await asyncio.sleep(1.0)
             gate = sector_gate(stocks, len(names) if req.sectors == "all" else max(1, len(names) - 1), req.tf * 60, names)
+        if req.option_mode == "premium":
+            job["result"] = await option_backtest.run_premium(req, job, charts, gate)
+            job["progress"] = "done"
+            return
         for k, sym in enumerate(req.symbols):
             fine = req.tf in (1, 3)                                             # Angel's own 1 / 3-minute candles (the rest are built from 5-minute ones)
             job["progress"] = f"Loading {req.tf if fine else 5}-minute candles: {sym} ({k + 1} of {len(req.symbols)}){', long ranges take about a minute each' if days > 90 else ''}"
@@ -882,6 +893,13 @@ async def _run(req: BacktestReq) -> None:
 async def backtest(req: BacktestReq):
     if job["running"]:
         raise HTTPException(status_code=409, detail="A backtest is already running.")
+    if req.option_mode == "chart":
+        if not req.contracts or not all(option_backtest.SYMBOL_RE.match(c) for c in req.contracts):
+            raise HTTPException(status_code=422, detail="Pick an option contract (expiry, strike, CE or PE).")
+    elif not req.symbols:
+        raise HTTPException(status_code=422, detail="Add at least one symbol.")
+    if req.option_mode and req.tf != 5:
+        raise HTTPException(status_code=422, detail="The option backtest uses 5-minute candles.")
     if any(n not in SECTORS for n in req.sector_list):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
@@ -1003,3 +1021,6 @@ async def delete_preset(name: str, request: Request):
     out = [p for p in await _presets(pool, user) if p.get("name") != name]
     await auth.set_setting(pool, _preset_key(user), json.dumps(out))
     return {"presets": out}
+
+
+import option_backtest  # noqa: E402  (at the end: it imports this module)
