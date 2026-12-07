@@ -4,12 +4,13 @@
    the last (trailed) stop and the exit. */
 import { CONFIG } from './config.js';
 import { tradeDrawing } from './backtest-utils.js';
+import { attachDrawing } from './draw-tools.js';
 
 const IST_SHIFT = 19800;                   // lightweight-charts draws UTC: shift so the axis reads IST
 const css = (n, f) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || f;
 
 export const BacktestChart = (() => {
-  let chart = null, el = null, candleS = null, series = [], seq = 0;
+  let chart = null, el = null, candleS = null, series = [], seq = 0, drawing = null;
 
   function make() {
     if (chart || !window.LightweightCharts) return !!chart;
@@ -25,6 +26,7 @@ export const BacktestChart = (() => {
     const up = css('--up', '#26a69a'), down = css('--down', '#ef5350');
     candleS = chart.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth })).observe(el);
+    drawing = attachDrawing(chart, candleS, el);
     return true;
   }
 
@@ -47,6 +49,7 @@ export const BacktestChart = (() => {
     series = [];
     const cs = j.candles;
     candleS.setData(cs.map(c => ({ time: T(c.t), open: c.o, high: c.h, low: c.l, close: c.c })));
+    drawing.setSymbol(sym);
     const today = cs.filter(c => c.t >= (j.vwap[0]?.t ?? Infinity));
     const L = j.levels;
     if (L && today.length) {

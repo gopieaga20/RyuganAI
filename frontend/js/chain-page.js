@@ -6,6 +6,7 @@ import { DOM } from './dom-utils.js';
 import { Scanner } from './scanner.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
 import { computeChainStats } from './option-chain.js';
+import { attachDrawing } from './draw-tools.js';
 import { chainList, atmStrike, contractTitle } from './chain-utils.js';
 
 const $ = id => document.getElementById(id);
@@ -94,13 +95,13 @@ function makeChart(side) {
   chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
-  return { chart, candle, vol, vwap, symbol: null };
+  return { chart, candle, vol, vwap, draw: attachDrawing(chart, candle, el), symbol: null };
 }
 
 function clearChart(side, text) {
   candleSeq[side]++;
   const c = charts[side];
-  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.symbol = null; }
+  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; }
   DOM.setText(`och-title-${side.toLowerCase()}`, side);
   DOM.setText(`och-note-${side.toLowerCase()}`, text);
 }
@@ -125,6 +126,7 @@ async function loadChart(side, symbol, quiet) {
   c.vol.setData(candles.map(x => ({ time: t(x), value: x.v || 0, color: x.c >= x.o ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)' })));
   const v = state.tf === '1d' ? [] : vwapIst(candles);
   c.vwap.setData(v.length ? candles.map((x, i) => (Number.isFinite(v[i]) ? { time: t(x), value: v[i] } : { time: t(x) })) : []);
+  c.draw.setSymbol(symbol);
   c.symbol = key;
   if (!same) c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - 120), to: candles.length + 4 });
   const last = candles[candles.length - 1];

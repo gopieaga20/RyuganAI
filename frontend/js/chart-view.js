@@ -7,6 +7,7 @@ import { subscribeLivePrices } from './ws-prices.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
 import { CONFIG } from './config.js';
 import { CHART_TF } from './timeframes.js';
+import { attachDrawing } from './draw-tools.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
@@ -22,7 +23,7 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 
 export const ChartView = (() => {
   let main = null, el = null;
-  let candleS = null, volS = null;
+  let candleS = null, volS = null, drawing = null;
   let lv = {};                   // CPR level line series (step lines, one value per session)
   let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
   let unsub = null, loadSeq = 0, onData = null;
@@ -53,12 +54,13 @@ export const ChartView = (() => {
     legendEl = document.createElement('div');
     legendEl.className = 'ch-legend';
     el.appendChild(legendEl);
+    drawing = attachDrawing(main, candleS, el);
     main.subscribeCrosshairMove(param => {
       const i = param && param.time != null ? idxByTime.get(param.time) : undefined;
       updateLegend(i ?? cur().length - 1);
     });
     main.subscribeClick(param => {
-      if (!replay.on || param.time == null) return;
+      if (!replay.on || param.time == null || drawing.active) return;
       const i = state.candles.findIndex(c => t(c) === param.time);
       if (i >= 30) { playReplay(false); setReplayIdx(i); }
     });
@@ -184,6 +186,7 @@ export const ChartView = (() => {
     if (!main) return;
     stopReplay(false);
     state.sym = sym; state.candles = []; state.loading = true;
+    drawing.setSymbol(sym);
     clearAll();
     if (unsub) { unsub(); unsub = null; }
   }

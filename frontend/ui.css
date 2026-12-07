@@ -1138,3 +1138,16 @@ table.scan-table td:nth-child(5) { white-space: normal; text-align: right; }
 [data-fold].folded .fold-btn { transform: rotate(-90deg); }
 [data-fold].folded > :not(:first-child) { display: none !important; }
 [data-fold].folded > :first-child { margin-bottom: 0; }
+
+/* Chart drawing tools (js/draw-tools.js): a pencil button on the chart that opens the tool list */
+.draw-bar { position: absolute; left: 6px; top: 40px; z-index: 7; display: flex; flex-direction: column; gap: 3px; }
+.draw-list { display: none; flex-direction: column; gap: 3px; }
+.draw-bar.open .draw-list { display: flex; }
+.draw-bar button { width: 26px; height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface-2); color: var(--tx-2); cursor: pointer; }
+.draw-bar button:hover { color: var(--tx); }
+.draw-bar button.on, .draw-bar.open .draw-open { background: var(--accent); border-color: var(--accent); color: #111; }
+.drawing canvas { cursor: crosshair !important; }
+@media (max-width: 700px) { .draw-bar { top: 30px; } }
+/* short charts: the tools in two columns so none falls off the bottom */
+.och-chart .draw-bar.open .draw-list { display: grid; grid-template-columns: repeat(2, 26px); }
+@media (max-width: 700px) { .draw-bar.open .draw-list { display: grid; grid-template-columns: repeat(2, 26px); } }
