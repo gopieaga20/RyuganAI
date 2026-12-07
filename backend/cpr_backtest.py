@@ -36,6 +36,9 @@ use the signal candle's low / high as the extreme. Sectors (any strategy): "all"
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
 near_on / near_pts (the three CPR + VWAP strategies, off by default): no entry when an earlier swing high (CE) / low (PE) of today or the previous session is
 that close ahead of the entry (swing_near()).
+"vwap_simple" = VWAP breakout (simple_signals()): the breakout candle closes across the VWAP (above = CE, below = PE). If the next candle is green (CE) / red (PE) and closes
+beyond the breakout candle's high / low, enter at the candle after; else enter when a later candle trades beyond that high / low (break_entry(), within rej_wait candles; a close back
+across the VWAP cancels it). simple_gap (0 = off): the day's first candle closing more than this above the CPR top allows only CE, more than this below it only PE, nearer both. No CPR-side check.
 "cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP and is green (CE) / red (PE): enter at the candle after (opening_signal()); 2 rules_early: a cross candle
 whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
@@ -136,7 +139,7 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
-    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules)
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through)
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
     cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
@@ -150,6 +153,7 @@ class Settings:
     first_entry: str = "09:30"        # any strategy: no entry candle starting before this (IST). The signal candles already start at 09:30; only rule 1 can enter earlier
     near_on: bool = False             # CPR + VWAP strategies: no entry when an earlier swing high (CE) / low (PE) is near_pts or less ahead of the entry
     near_pts: float = 20.0
+    simple_gap: float = 50.0          # vwap_simple: first candle's close this far above / below the CPR top = CE only / PE only (0 = off)
     rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side and is green (CE) / red (PE): enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
     rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle (the signal candle) whose high-to-low move is at least this is entered at the next candle, no retest (0 = off)
     rules_break: int = 3              # cpr_vwap_rules, rule 3: enter when price trades beyond the signal candle's high (CE) / low (PE) within this many candles (0 = off: next open)
@@ -383,13 +387,30 @@ def rules_signals(today: list, weighted: bool, mode: str, wick: float, wait: int
     return sorted([s for s in base if s["breakout_t"] not in early or s.get("how") == "open"] + [e for e in early.values() if not opening or e["t"] != opening[0]["t"]], key=lambda s: s["t"])
 
 
+def simple_signals(today: list, weighted: bool) -> list:
+    """VWAP breakout: candle B closes across the VWAP; the signal is the next candle N (not one that closed back across). N green (CE) / red (PE) and closed beyond B's
+    high / low: how "close" (in at the next open). Otherwise how "break": in when a later candle trades beyond B's high / low ("level"). B starts 09:30 or later, N by 14:30."""
+    vw = _vwap_line(today, weighted)
+    out = []
+    for i in range(1, len(today) - 1):
+        p, b, n = today[i - 1], today[i], today[i + 1]
+        d = 1 if p["c"] <= vw[i - 1] and b["c"] > vw[i] else -1 if p["c"] >= vw[i - 1] and b["c"] < vw[i] else 0
+        if not d or _minute(b) < cs.FIRST_MIN or _minute(n) > cs.LAST_MIN or d * (n["c"] - vw[i + 1]) <= 0:
+            continue
+        level = b["h"] if d > 0 else b["l"]
+        confirmed = d * (n["c"] - n["o"]) > 0 and d * (n["c"] - level) > 0
+        out.append({"t": n["t"], "dir": d, "extreme": b["l"] if d > 0 else b["h"], "close": n["c"], "vwap": round(vw[i + 1], 2),
+                    "breakout_t": b["t"], "how": "close" if confirmed else "break", "level": level})
+    return out
+
+
 def break_entry(today: list, vw: list, sig: dict, wait: int) -> Optional[tuple]:
     """Rule 3: (entry candle, entry price) for the first of the `wait` candles after the signal candle that trades beyond its high (CE) / low (PE): in at that
     level (at the open when it gaps through). A candle that has not broken it and closes back across the VWAP cancels it, as does the 15:15 square-off."""
     d = sig["dir"]
     i0 = next(i for i, c in enumerate(today) if c["t"] == sig["t"])
     sc = today[i0]
-    level = sc["h"] if d > 0 else sc["l"]
+    level = sig.get("level", sc["h"] if d > 0 else sc["l"])                  # vwap_simple waits for the breakout candle's level
     for i in range(i0 + 1, min(len(today), i0 + 1 + wait)):
         c = today[i]
         if _minute(c) >= cs.EXIT_MIN:
@@ -520,14 +541,21 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple")
+        simple = cfg.strategy == "vwap_simple"
         rules = cfg.strategy == "cpr_vwap_rules"
-        vwl = _vwap_line(today, und != cs.UNDERLYING) if rules else None
+        vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple else None
         last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
         first_min = int(cfg.first_entry[:2]) * 60 + int(cfg.first_entry[3:])
         if cfg.strategy == "vwap_early":
             ke = scale(und, today[0]["o"], cfg) if today else 1.0
             sigs = early_signals(today, und != cs.UNDERLYING, cfg.early_cross * ke, cfg.early_chop, cfg.early_flat * ke)
+        elif simple:
+            sigs = simple_signals(today, und != cs.UNDERLYING)
+            if cfg.simple_gap > 0 and r["levels"] and today:                      # the first candle closed well above / below the CPR top: that side only
+                gap, least = today[0]["c"] - r["levels"]["top"], cfg.simple_gap * scale(und, today[0]["c"], cfg)
+                if abs(gap) > least:
+                    sigs = [s for s in sigs if s["dir"] * gap > 0]
         elif rules:
             kr = scale(und, today[0]["o"], cfg) if today else 1.0
             sigs = rules_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond", (cfg.rules_early if cfg.rules_early_on else 0) * kr, (cfg.rules_move if cfg.rules_move_on else 0) * kr)
@@ -577,8 +605,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 continue
             nxt = [c for c in today if c["t"] > sig["t"]]
             entry = None
-            if rules and cfg.rules_break_on and cfg.rules_break > 0 and sig.get("how") not in ("early", "open") and nxt:              # rule 3: in when price breaks the signal candle, not at the next open
-                brk = break_entry(today, vwl, sig, cfg.rules_break)
+            wait_break = cfg.rules_break if rules and cfg.rules_break_on and sig.get("how") not in ("early", "open") else cfg.rej_wait if simple and sig.get("how") == "break" else 0
+            if wait_break > 0 and nxt:                                            # rule 3 / vwap_simple: in when price breaks the level, not at the next open
+                brk = break_entry(today, vwl, sig, wait_break)
                 if brk is None:
                     row["skipped"] += 1
                     continue
@@ -726,7 +755,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple"] = "cpr"
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
     sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)
@@ -742,6 +771,7 @@ class BacktestReq(BaseModel):
     first_entry: str = Field(default="09:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     near_on: bool = False
     near_pts: float = Field(default=20.0, ge=0, le=2000)
+    simple_gap: float = Field(default=50.0, ge=0, le=2000)
     rules_move: float = Field(default=50.0, ge=0, le=2000)
     rules_early: float = Field(default=30.0, ge=0, le=2000)
     rules_break: int = Field(default=3, ge=0, le=60)

@@ -642,3 +642,37 @@ def test_trade_start_time_blocks_an_earlier_entry():
     assert cb.Settings().first_entry == "09:30"
     assert rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:25"), tail)[0]["entry_t"] == d[2]["t"]
     assert all(t["entry_t"] != d[2]["t"] for t in rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:30"), tail))
+
+
+# VWAP breakout (simple): the 09:30 candle closes above the VWAP; what the next candle does decides how it is entered.
+def simple_day(nxt, tail):
+    rows = [(9, 15, 100, 101, 99, 100), (9, 20, 100, 100, 97, 98), (9, 25, 98, 99, 96, 97), (9, 30, 97, 106, 97, 105)]
+    return [bar(3, h, m, *p) for h, m, *p in rows + [(9, 35, *nxt)] + tail]
+
+
+def simple_run(nxt, tail, **kw):
+    cfg = cb.Settings(strategy="vwap_simple", stop_mode="points", stop_pts=50, target_mode="none", room_min=0, **{"simple_gap": 0, **kw})
+    return cb.simulate(session(1) + session(2) + simple_day(nxt, tail), "NIFTY", cfg=cfg)["trades"]
+
+
+def test_simple_enters_at_the_next_open_after_a_green_close_above_the_breakout_high():
+    t = simple_run((105, 109, 104, 108), [(9, 40, 108, 110, 107, 109)])
+    assert [(x["dir"], x["entry"], x["entry_t"]) for x in t] == [(1, 108, bar(3, 9, 40, 0, 0, 0, 0)["t"])]
+
+
+def test_simple_otherwise_waits_for_a_later_candle_to_trade_above_the_breakout_high():
+    t = simple_run((105, 107, 103, 104), [(9, 40, 104, 105, 103, 105), (9, 45, 105, 108, 104, 107)])
+    assert [(x["entry"], x["entry_t"]) for x in t] == [(106, bar(3, 9, 45, 0, 0, 0, 0)["t"])]
+
+
+def test_simple_wait_is_cancelled_by_a_close_back_below_the_vwap():
+    assert simple_run((105, 105, 103, 104), [(9, 40, 104, 104, 90, 91), (9, 45, 91, 108, 91, 92)]) == []
+
+
+def test_simple_first_candle_far_from_the_cpr_top_allows_one_side_only():
+    day = simple_day((105, 109, 104, 108), [(9, 40, 108, 110, 107, 109)])            # a CE day; the CPR top is 100
+    cfg = lambda gap: cb.Settings(strategy="vwap_simple", stop_mode="points", stop_pts=50, target_mode="none", room_min=0, simple_gap=gap)
+    dirs = lambda off, gap: [x["dir"] for x in cb.simulate(session(1) + session(2) + [{**c, **{k: c[k] + off for k in "ohlc"}} for c in day], "NIFTY", cfg=cfg(gap))["trades"]]
+    assert dirs(200, 50) == [1]                     # first candle 200 above the top: CE allowed
+    assert dirs(-200, 50) == []                     # 200 below it: PE only, so the CE is dropped
+    assert dirs(-200, 250) == dirs(-200, 0) == [1]  # within the distance, or the rule off: both sides

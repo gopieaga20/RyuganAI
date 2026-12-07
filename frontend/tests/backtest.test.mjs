@@ -204,3 +204,11 @@ test('each CPR + VWAP rule has a switch that hides it from the description', () 
   assert.doesNotMatch(sltpText({ ...v, rules_hammer_on: false }), /hammer/);
   assert.doesNotMatch(sltpText({ ...v, rules_move_on: false, rules_early_on: false, rules_break_on: false, rules_hammer_on: false }), /first candle of the day|entered at the next candle|breaks the signal|hammer/);
 });
+
+test('the simple VWAP breakout says its entry and CPR side rule', () => {
+  const p = { ...base, strategy: 'vwap_simple', stop_mode: 'vwap' };
+  assert.equal(formProblem(p), null);
+  assert.match(formProblem({ ...p, simple_gap: -1 }), /CPR top/);
+  assert.match(sltpText(p), /closes across the VWAP.*within 12 candles.*more than 50 pts above the CPR top: CE only/);
+  assert.doesNotMatch(sltpText({ ...p, simple_gap: 0 }), /CE only/);
+});
