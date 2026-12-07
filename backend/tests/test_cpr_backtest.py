@@ -642,27 +642,3 @@ def test_trade_start_time_blocks_an_earlier_entry():
     assert cb.Settings().first_entry == "09:30"
     assert rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:25"), tail)[0]["entry_t"] == d[2]["t"]
     assert all(t["entry_t"] != d[2]["t"] for t in rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:30"), tail))
-
-
-def test_day_break_waits_for_a_close_beyond_the_days_high():
-    d = [bar(5, 9, 15, 100, 102.0, 99.5, 101), bar(5, 9, 20, 101, 101.2, 100.8, 101), bar(5, 9, 25, 101, 101.5, 100.9, 101.4),
-         bar(5, 9, 30, 101.4, 102.4, 101.3, 101.9), bar(5, 9, 35, 101.9, 102.6, 101.8, 102.3)]
-    vw = [100.0] * 5
-    sig = {"t": d[2]["t"], "dir": 1, "close": 101.4, "vwap": 100.0, "extreme": 100.9, "how": "hl"}
-    got = cb.day_break(d, vw, sig, 12)                                      # a high above 102 is not enough: the 09:35 candle is the first to close above it
-    assert got["t"] == d[4]["t"] and got["close"] == 102.3 and got["extreme"] == 101.8 and got["how"] == "hl"
-    assert cb.day_break(d, vw, sig, 1) is None                              # not within the wait
-    assert cb.day_break(d, [100.0, 100.0, 100.0, 102.0, 100.0], sig, 12) is None    # closed back under the VWAP first
-    assert cb.day_break(d, vw, {**sig, "t": d[4]["t"]}, 12) is None               # 102.3 is under the 102.4 high made before it
-    assert cb.day_break(d, vw, {**sig, "t": d[0]["t"]}, 12)["t"] == d[0]["t"]     # the first candle has no earlier high
-
-
-def test_the_day_break_strategy_enters_after_the_confirming_close():
-    d = vwap_day()                                                          # 09:40 signal closes 100.85; the day's high before it is 100.8
-    t = rules_run(d, rules_cfg(strategy="cpr_vwap_sr"))
-    assert len(t) == 1 and t[0]["signal_t"] == d[5]["t"]                    # already a close above the day's high: no wait
-    under = [{**d[0], "h": 100.95}] + d[1:]                                 # a higher morning high: wait for a close above it
-    flat = [bar(5, (585 + 5 * k) // 60, (585 + 5 * k) % 60, 100.9, 101.2, 100.85, 100.9 if k < 2 else 101.1) for k in range(60)]
-    late = rules_run(under, rules_cfg(strategy="cpr_vwap_sr"), flat)
-    assert len(late) == 1 and late[0]["signal_t"] == flat[2]["t"] and late[0]["entry_t"] == flat[3]["t"]
-    assert rules_run(under, rules_cfg(strategy="cpr_vwap_sr", sr_wait=2), flat) == []
