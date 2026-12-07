@@ -13,7 +13,7 @@ const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-bu
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
   late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
-  rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts' };
+  rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts', first_entry: 'cbt-first' };
 const getField = (k, id) => typeof SLTP_DEFAULTS[k] === 'boolean' ? $(id).checked : typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
 const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v; else $(id).value = v; };
 

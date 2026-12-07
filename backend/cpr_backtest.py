@@ -147,6 +147,7 @@ class Settings:
     early_chop: int = 2               # vwap_early: at most this many VWAP crosses in the last 12 candles (this one included)
     early_flat: float = 8.0           # vwap_early: from 10:00, skip when the VWAP moved less than this over the last 12 candles (0 = off)
     late_move: float = 40.0           # cpr_vwap_late: skip the signal when its candle closed this far or more beyond the cross candle's close
+    first_entry: str = "09:30"        # any strategy: no entry candle starting before this (IST). The signal candles already start at 09:30; only rule 1 can enter earlier
     near_on: bool = False             # CPR + VWAP strategies: no entry when an earlier swing high (CE) / low (PE) is near_pts or less ahead of the entry
     near_pts: float = 20.0
     rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side and is green (CE) / red (PE): enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
@@ -523,6 +524,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         rules = cfg.strategy == "cpr_vwap_rules"
         vwl = _vwap_line(today, und != cs.UNDERLYING) if rules else None
         last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
+        first_min = int(cfg.first_entry[:2]) * 60 + int(cfg.first_entry[3:])
         if cfg.strategy == "vwap_early":
             ke = scale(und, today[0]["o"], cfg) if today else 1.0
             sigs = early_signals(today, und != cs.UNDERLYING, cfg.early_cross * ke, cfg.early_chop, cfg.early_flat * ke)
@@ -588,6 +590,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             if entry is None:
                 entry_c = nxt[0]
                 entry = entry_c["o"]
+            if _minute(entry_c) < first_min:                                       # earlier than the trade start time
+                row["skipped"] += 1
+                continue
             stop = p["stop"] if cfg.stop_mode in ("sweep", "vwap") else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
             if rules and cfg.rules_hammer_on and cfg.rules_hammer > 0 and sig.get("how") not in ("early", "open"):                      # rule 4: a strong hammer / inverted hammer signal candle: the stop is its low / high
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
@@ -734,6 +739,7 @@ class BacktestReq(BaseModel):
     early_flat: float = Field(default=8.0, ge=0, le=2000)
     early_reverse: Literal["on", "off"] = "on"
     late_move: float = Field(default=40.0, gt=0, le=2000)
+    first_entry: str = Field(default="09:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     near_on: bool = False
     near_pts: float = Field(default=20.0, ge=0, le=2000)
     rules_move: float = Field(default=50.0, ge=0, le=2000)

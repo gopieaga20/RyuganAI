@@ -503,7 +503,7 @@ def test_one_and_three_minute_runs_must_start_within_the_days_angel_keeps():
 def rules_cfg(**kw):
     """CPR + VWAP + rules with every rule off unless a test turns one on."""
     return S(**{**dict(strategy="cpr_vwap_rules", vwap_entry="hl", stop_mode="vwap", vwap_stop=25, unit="pts", room_min=0, cpr_side="close",
-                       rules_move=0, rules_early=0, rules_break=0, rules_hammer=0), **kw})
+                       rules_move=0, rules_early=0, rules_break=0, rules_hammer=0, first_entry="09:15"), **kw})
 
 
 def rules_run(day, cfg, tail=None):
@@ -634,3 +634,11 @@ def test_near_rule_skips_a_cpr_vwap_entry_just_under_an_earlier_high():
     assert rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=True, near_pts=ahead + 0.01)) == []
     assert len(rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=True, near_pts=ahead - 0.01))) == 1
     assert len(rules_run(d, rules_cfg(strategy="cpr_vwap", near_on=False, near_pts=ahead + 0.01))) == 1
+
+
+def test_trade_start_time_blocks_an_earlier_entry():
+    d = vwap_day()                                                          # rule 1 enters at the 09:25 candle
+    tail = [bar(5, (585 + 5 * k) // 60, (585 + 5 * k) % 60, 99.0, 99.1, 98.9, 99.0) for k in range(80)]
+    assert cb.Settings().first_entry == "09:30"
+    assert rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:25"), tail)[0]["entry_t"] == d[2]["t"]
+    assert all(t["entry_t"] != d[2]["t"] for t in rules_run(d, rules_cfg(rules_move=1.0, first_entry="09:30"), tail))
