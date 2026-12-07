@@ -136,6 +136,9 @@
         <button class="nav-btn" onclick="switchTab('fo')" data-tab="fo">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span><span class="nav-label">F&amp;O</span>
         </button>
+        <button class="nav-btn" onclick="switchTab('chain')" data-tab="chain">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span><span class="nav-label">Chain</span>
+        </button>
         <button class="nav-btn" onclick="switchTab('sectors')" data-tab="sectors">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg></span><span class="nav-label">Sectors</span>
         </button>
@@ -517,6 +520,25 @@
       </section>
 
       <!-- ══════ TAB: SCREENER ══════ -->
+      <section class="tab-pane" id="tab-chain">
+        <div class="card mb12">
+          <div class="card-title">Option chain <span class="pill">your watchlist</span></div>
+          <div id="och-syms" class="och-syms"></div>
+          <div class="och-bar">
+            <label>Expiry <select id="och-expiry" class="mini-select"></select></label>
+            <label>Strikes each side <select id="och-depth" class="mini-select"><option>8</option><option selected>12</option><option>20</option></select></label>
+            <div id="och-tf" class="och-tf"><button type="button" data-tf="1m">1m</button><button type="button" data-tf="5m" class="on">5m</button><button type="button" data-tf="15m">15m</button><button type="button" data-tf="1h">1H</button><button type="button" data-tf="1d">D</button></div>
+            <button type="button" class="btn btn-ghost btn-sm" id="och-refresh">↺ Refresh</button>
+            <span id="och-head" class="och-head"></span>
+          </div>
+        </div>
+        <div class="och-charts mb12">
+          <div class="card"><div class="och-title"><b id="och-title-ce" class="up">CE</b><span id="och-note-ce" class="muted small"></span></div><div id="och-chart-ce" class="och-chart"></div></div>
+          <div class="card"><div class="och-title"><b id="och-title-pe" class="down">PE</b><span id="och-note-pe" class="muted small"></span></div><div id="och-chart-pe" class="och-chart"></div></div>
+        </div>
+        <div class="card"><p class="muted small" style="margin:0 0 8px">Click a strike to chart its CE and PE. The highlighted row is at the money.</p><div id="och-table" class="och-scroll"></div></div>
+      </section>
+
       <section class="tab-pane" id="tab-backtest">
         <div class="card mb12">
           <div class="card-title">CPR sweep backtest <span class="pill">5-minute candles · the installed strategy</span></div>
@@ -539,7 +561,7 @@
           </div>
           <div class="bt-sec"><div class="bt-sec-h">Strategy and period</div>
           <div class="bt-grid">
-            <div class="fg"><label title="CPR sweep: the installed strategy. VWAP cross: after a close across the VWAP, a higher low and a breakout of the previous high, or a rejection candle then a green one (mirror for PE)">Strategy</label><select id="cbt-strategy"> <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP cross</option><option value="cpr_vwap">CPR + VWAP</option><option value="cpr_vwap_late">CPR + VWAP + no late entry</option><option value="cpr_vwap_rules">CPR + VWAP + entry &amp; hammer rules</option><option value="vwap_early">VWAP early cross</option><option value="vwap_simple">VWAP breakout (simple)</option></select></div>
+            <div class="fg"><label title="CPR sweep: the installed strategy. VWAP cross: after a close across the VWAP, a higher low and a breakout of the previous high, or a rejection candle then a green one (mirror for PE)">Strategy</label><select id="cbt-strategy"> <option value="cpr">CPR sweep (installed)</option><option value="vwap">VWAP cross</option><option value="cpr_vwap">CPR + VWAP</option><option value="cpr_vwap_late">CPR + VWAP + no late entry</option><option value="cpr_vwap_rules">CPR + VWAP + entry &amp; hammer rules</option><option value="vwap_early">VWAP early cross</option><option value="vwap_simple">VWAP breakout (simple)</option><option value="cpr_vwap_ab">CPR + VWAP + rules + A &amp; B</option></select></div>
             <div class="fg"><label>From</label><input type="date" id="cbt-from"></div>
             <div class="fg"><label>To</label><input type="date" id="cbt-to"></div>
             <div class="fg"><label title="1 and 3 minutes are Angel's own candles, available for only the last 7 months (1 min) and 18 months (3 min). 10 to 60 minutes are built from the 5-minute candles. The live strategy uses 5 minutes">Candles</label><select id="cbt-tf"> <option value="1">1 min (last 7 months)</option><option value="3">3 min (last 18 months)</option><option value="5" selected>5 min (strategy)</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></div>

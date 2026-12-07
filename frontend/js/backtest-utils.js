@@ -6,8 +6,11 @@ const iso = d => d.toISOString().slice(0, 10);
 export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5 };
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
+/** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
+const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cpr_vwap_rules', r2_on: true, flat_on: true } : p;
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
+  p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
   const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple'].includes(p.strategy);
   const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
@@ -60,6 +63,7 @@ export function convertDistance(v, to) {
 
 /** Pure checks on the form (exported for tests). */
 export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
+  p = withFixedRules(p);
   if (!symbols.length) return 'Pick at least one symbol.';
   if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';

@@ -2033,6 +2033,9 @@ async def get_option_chain(underlying: str, expiry: Optional[str] = None, strike
     # Spot price, to center the strike window on the ATM strike.
     spot = None
     spot_info = _angel_broker._master_lookup.get(key) or _angel_broker._master_lookup.get(key + "-EQ")
+    if not spot_info and key in _angel_broker._INDEX_TOKENS:                  # the Sensex index sits on BSE, outside the lookup
+        exch_, token_ = _angel_broker._INDEX_TOKENS[key]
+        spot_info = {"exch": exch_, "token": token_}
     if spot_info:
         try:
             res = await asyncio.to_thread(
@@ -2063,7 +2066,7 @@ async def get_option_chain(underlying: str, expiry: Optional[str] = None, strike
     for i in range(0, len(tokens), 50):  # Angel caps tokens per request
         batch = tokens[i:i + 50]
         try:
-            res = await asyncio.to_thread(_angel_broker.call_angel, "getMarketData", mode="FULL", exchangeTokens={"NFO": batch})
+            res = await asyncio.to_thread(_angel_broker.call_angel, "getMarketData", mode="FULL", exchangeTokens={exp_contracts[0].get("exch", "NFO"): batch})
             for item in (res or {}).get("data", {}).get("fetched") or []:
                 quotes[item["symbolToken"]] = item
         except Exception as e:

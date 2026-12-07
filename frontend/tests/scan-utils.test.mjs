@@ -22,7 +22,7 @@ test('IST day/minute parts', () => {
 test('underlying mapping for news and option chain', () => {
   assert.deepEqual(underlyingOf('NIFTY 50'), { news: 'NIFTY', chain: 'NIFTY' });
   assert.deepEqual(underlyingOf('bank nifty'), { news: 'BANKNIFTY', chain: 'BANKNIFTY' });
-  assert.equal(underlyingOf('SENSEX').chain, null);
+  assert.equal(underlyingOf('SENSEX').chain, 'SENSEX');
   assert.deepEqual(underlyingOf('HDFCBANK.NS'), { news: 'HDFCBANK', chain: 'HDFCBANK' });
 });
 

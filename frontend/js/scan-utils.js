@@ -7,7 +7,7 @@ export function underlyingOf(sym) {
   const s = sym.toUpperCase().replace(/\.NS$/, '').trim();
   if (s === 'NIFTY 50' || s === 'NIFTY' || s === '^NSEI') return { news: 'NIFTY', chain: 'NIFTY' };
   if (s === 'BANK NIFTY' || s === 'BANKNIFTY' || s === '^NSEBANK') return { news: 'BANKNIFTY', chain: 'BANKNIFTY' };
-  if (s === 'SENSEX' || s === '^BSESN') return { news: 'SENSEX', chain: null };   // BSE contracts are not in the NSE master
+  if (s === 'SENSEX' || s === '^BSESN') return { news: 'SENSEX', chain: 'SENSEX' };   // BSE contracts (the server loads them from the BFO list)
   return { news: s.replace(/\s+/g, ''), chain: s.replace(/\s+/g, '') };
 }
 

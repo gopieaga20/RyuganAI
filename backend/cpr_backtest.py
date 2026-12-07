@@ -42,6 +42,7 @@ that close ahead of the entry (swing_near()).
 "vwap_simple" = VWAP breakout (simple_signals()): the breakout candle closes across the VWAP (above = CE, below = PE). If the next candle is green (CE) / red (PE) and closes
 beyond the breakout candle's high / low, enter at the candle after; else enter when a later candle trades beyond that high / low (break_entry(), within rej_wait candles; a close back
 across the VWAP cancels it). simple_gap (0 = off): the day's first candle closing more than this above the CPR top allows only CE, more than this below it only PE, nearer both. No CPR-side check.
+"cpr_vwap_ab" = "cpr_vwap_rules" with entry rules A and B (r2_on, flat_on) always on.
 "cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP and is green (CE) / red (PE): enter at the candle after (opening_signal()); 2 rules_early: a cross candle
 whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
@@ -64,7 +65,7 @@ import bisect
 import datetime as dt
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -142,7 +143,7 @@ class Settings:
     rej_wick: float = 1.0
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
-    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through)
+    strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on)
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
     cpr_side: str = "close"           # cpr_vwap: close (the signal candle closes beyond the CPR) | vwap (the VWAP is beyond it too)
@@ -548,6 +549,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
     days = sorted(by)
     is_index = und in ("NIFTY", "BANKNIFTY", "SENSEX")
     cfg = cfg or Settings()
+    if cfg.strategy == "cpr_vwap_ab":                                           # the entry & hammer rules with A and B always on
+        cfg = replace(cfg, strategy="cpr_vwap_rules", r2_on=True, flat_on=True)
     out_days, trades = [], []
     for k, day in enumerate(days):
         k_day = k                                                             # (k is reused below for the unit scale)
@@ -780,7 +783,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab"] = "cpr"
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
     sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)

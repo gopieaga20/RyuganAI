@@ -1,0 +1,175 @@
+'use strict';
+/* Option chain page: pick a watchlist symbol, expiry and strike; the CE and PE of that strike are charted side by side above the chain.
+   Chain from /api/fo/option-chain, candles from /api/yahoo-chart/<contract> (both Angel One; nothing here places an order). */
+import { CONFIG } from './config.js';
+import { DOM } from './dom-utils.js';
+import { Scanner } from './scanner.js';
+import { toCandles, vwapIst, istParts } from './candles.js';
+import { computeChainStats } from './option-chain.js';
+import { chainList, atmStrike, contractTitle } from './chain-utils.js';
+
+const $ = id => document.getElementById(id);
+const base = () => CONFIG.PROXY_BASE || '';
+const IST_SHIFT = 19800;
+const TF = { '1m': '5d', '5m': '5d', '15m': '1mo', '1h': '3mo', '1d': '6mo' };
+const REFRESH_MS = 30000;
+const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+const num = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
+const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '--');
+
+const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null };
+const charts = {};            // { CE: {chart, candle, vol, vwap, symbol}, PE: {...} }
+let started = false, chainSeq = 0;
+const candleSeq = { CE: 0, PE: 0 };
+
+function drawSymbols() {
+  const list = chainList(Scanner.getUniverse());
+  if (!list.some(x => x.und === state.und)) list.unshift({ name: state.und, und: state.und });
+  $('och-syms').innerHTML = list.map(x => `<button type="button" class="och-sym${x.und === state.und ? ' on' : ''}" data-und="${DOM.esc(x.und)}">${DOM.esc(x.name)}</button>`).join('');
+}
+
+function pick(und) {
+  if (und === state.und) return;
+  Object.assign(state, { und, expiry: null, strike: null, data: null });
+  drawSymbols();
+  loadChain();
+}
+
+async function loadChain(quiet = false) {
+  const seq = ++chainSeq;
+  if (!quiet) { $('och-table').innerHTML = '<div class="empty-state"><span class="spinr"></span> Loading option chain…</div>'; $('och-head').textContent = ''; }
+  let url = `${base()}/api/fo/option-chain?underlying=${encodeURIComponent(state.und)}&strikes=${$('och-depth').value}`;
+  if (state.expiry) url += `&expiry=${encodeURIComponent(state.expiry)}`;
+  let data = null, error = '';
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) data = j; else error = j.detail || `Option chain unavailable (${r.status}).`;
+  } catch { error = 'Could not reach the backend.'; }
+  if (seq !== chainSeq) return;                    // another symbol or expiry was picked meanwhile
+  if (!data) {
+    if (quiet && state.data) return;
+    $('och-table').innerHTML = `<div class="empty-state">${DOM.esc(error)}</div>`;
+    $('och-expiry').innerHTML = '';
+    for (const side of ['CE', 'PE']) clearChart(side, 'No contract');
+    return;
+  }
+  state.data = data;
+  state.expiry = data.expiry;
+  if (!data.rows.some(r => r.strike === state.strike)) state.strike = atmStrike(data.rows, data.spot);
+  $('och-expiry').innerHTML = data.expiries.map(e => `<option${e === data.expiry ? ' selected' : ''}>${DOM.esc(e)}</option>`).join('');
+  drawTable();
+  loadCharts(quiet);
+}
+
+function drawTable() {
+  const d = state.data, rows = d.rows, st = computeChainStats(rows), atm = atmStrike(rows, d.spot);
+  $('och-head').innerHTML = `<b>${DOM.esc(d.underlying)}</b> spot <b>${num(d.spot)}</b>${st ? ` · PCR <b>${st.pcr.toFixed(2)}</b> · Max pain <b>${num(st.maxPain, 0)}</b>` : ''}`;
+  const oi = v => (v ? num(v, 0) : '--');
+  const leg = (l, cls) => `<td class="${cls}">${l?.ltp ?? '--'}</td><td class="${l?.change_pct > 0 ? 'up' : l?.change_pct < 0 ? 'down' : ''}">${pct(l?.change_pct)}</td>`;
+  $('och-table').innerHTML = `<table class="och-table keep-table"><thead>
+    <tr><th colspan="4" class="up">CALLS (CE)</th><th></th><th colspan="4" class="down">PUTS (PE)</th></tr>
+    <tr><th>OI</th><th>Volume</th><th>LTP</th><th>Chg</th><th>Strike</th><th>LTP</th><th>Chg</th><th>Volume</th><th>OI</th></tr></thead><tbody>
+    ${rows.map(r => `<tr data-strike="${r.strike}" class="${r.strike === state.strike ? 'sel' : ''}${r.strike === atm ? ' atm' : ''}">
+      <td>${oi(r.ce?.oi)}</td><td>${oi(r.ce?.volume)}</td>${leg(r.ce, 'ltp')}
+      <td class="strike">${num(r.strike, 0)}</td>
+      ${leg(r.pe, 'ltp')}<td>${oi(r.pe?.volume)}</td><td>${oi(r.pe?.oi)}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+
+function makeChart(side) {
+  const el = $(`och-chart-${side.toLowerCase()}`);
+  if (!window.LightweightCharts) { el.innerHTML = '<div class="empty-state">Chart library failed to load.</div>'; return null; }
+  const grid = css('--chart-grid', 'rgba(255,255,255,.05)'), up = css('--up', '#26a69a'), down = css('--down', '#ef5350');
+  const chart = LightweightCharts.createChart(el, {
+    width: el.clientWidth, height: el.clientHeight,
+    layout: { background: { type: 'solid', color: css('--chart-bg', '#0b0f14') }, textColor: css('--chart-text', '#9aa7b4'), fontSize: 11 },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: grid, scaleMargins: { top: 0.08, bottom: 0.22 } },
+    timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false, rightOffset: 4 },
+    crosshair: { mode: 0 },
+  });
+  const candle = chart.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
+  const vol = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
+  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
+  return { chart, candle, vol, vwap, symbol: null };
+}
+
+function clearChart(side, text) {
+  candleSeq[side]++;
+  const c = charts[side];
+  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.symbol = null; }
+  DOM.setText(`och-title-${side.toLowerCase()}`, side);
+  DOM.setText(`och-note-${side.toLowerCase()}`, text);
+}
+
+async function loadChart(side, symbol, quiet) {
+  const c = (charts[side] ||= makeChart(side));
+  if (!c) return;
+  const id = side.toLowerCase(), key = `${symbol}|${state.tf}`, same = c.symbol === key;
+  if (!same) clearChart(side, 'Loading…');
+  const seq = ++candleSeq[side];
+  DOM.setText(`och-title-${id}`, contractTitle(symbol));
+  let candles = [], error = '';
+  try {
+    const r = await fetch(`${base()}/api/yahoo-chart/${encodeURIComponent(symbol)}?interval=${state.tf}&range=${TF[state.tf]}`, { cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) candles = toCandles(j); else error = j.detail || `No candles (${r.status}).`;
+  } catch { error = 'Could not reach the backend.'; }
+  if (seq !== candleSeq[side]) return;
+  if (!candles.length) { if (!(quiet && same)) DOM.setText(`och-note-${id}`, error || 'No candles for this contract yet.'); return; }
+  const t = x => x.ts / 1000 + IST_SHIFT;
+  c.candle.setData(candles.map(x => ({ time: t(x), open: x.o, high: x.h, low: x.l, close: x.c })));
+  c.vol.setData(candles.map(x => ({ time: t(x), value: x.v || 0, color: x.c >= x.o ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)' })));
+  const v = state.tf === '1d' ? [] : vwapIst(candles);
+  c.vwap.setData(v.length ? candles.map((x, i) => (Number.isFinite(v[i]) ? { time: t(x), value: v[i] } : { time: t(x) })) : []);
+  c.symbol = key;
+  if (!same) c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - 120), to: candles.length + 4 });
+  const last = candles[candles.length - 1];
+  DOM.setText(`och-note-${id}`, `${num(last.c)} · ${istParts(last.ts).day}`);
+}
+
+function loadCharts(quiet = false) {
+  const row = state.data?.rows.find(r => r.strike === state.strike);
+  for (const side of ['CE', 'PE']) {
+    const leg = row?.[side.toLowerCase()];
+    if (leg?.symbol) loadChart(side, leg.symbol, quiet);
+    else clearChart(side, 'No quote for this contract');
+  }
+}
+
+/** Refresh while the page is on screen, on weekdays from 09:15 to 15:30 India time. */
+function tick() {
+  if (document.hidden || !$('tab-chain')?.classList.contains('active')) return;
+  const now = new Date(Date.now() + IST_SHIFT * 1000), min = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (now.getUTCDay() % 6 !== 0 && min >= 555 && min <= 930) loadChain(true);
+}
+
+export function openChainPage() {
+  drawSymbols();
+  if (!started) {
+    started = true;
+    $('och-syms').onclick = e => { const b = e.target.closest('.och-sym'); if (b) pick(b.dataset.und); };
+    $('och-expiry').onchange = () => { state.expiry = $('och-expiry').value; state.strike = null; loadChain(); };
+    $('och-depth').onchange = () => loadChain();
+    $('och-refresh').onclick = () => loadChain(true);
+    $('och-tf').onclick = e => {
+      const b = e.target.closest('button[data-tf]');
+      if (!b) return;
+      state.tf = b.dataset.tf;
+      for (const x of $('och-tf').children) x.classList.toggle('on', x === b);
+      loadCharts();
+    };
+    $('och-table').onclick = e => {
+      const tr = e.target.closest('tr[data-strike]');
+      if (!tr) return;
+      state.strike = Number(tr.dataset.strike);
+      for (const x of tr.parentElement.children) x.classList.toggle('sel', x === tr);
+      loadCharts();
+    };
+    setInterval(tick, REFRESH_MS);
+    loadChain();
+  } else if (!state.data) loadChain();
+}

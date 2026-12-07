@@ -221,3 +221,10 @@ test('entry rules A and B are described and checked only when ticked', () => {
   assert.match(formProblem({ ...p, r2_pts: -1 }), /rule A/);
   assert.match(formProblem({ ...p, flat_move: -1 }), /rule B/);
 });
+
+test('the A & B strategy always describes both rules', () => {
+  const p = { ...base, strategy: 'cpr_vwap_ab', stop_mode: 'vwap', r2_on: false, flat_on: false };
+  assert.equal(formProblem(p), null);
+  assert.match(sltpText(p), /of R2 \(CE\).*before 12:00 no entry/);
+  assert.match(formProblem({ ...p, r2_pts: -1 }), /rule A/);
+});

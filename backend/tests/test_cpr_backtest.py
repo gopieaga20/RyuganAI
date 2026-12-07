@@ -694,3 +694,11 @@ def test_rule_a_skips_an_entry_just_under_r2():
     n = lambda **kw: len(cb.simulate(data, "NIFTY", cfg=cb.Settings(**base, **kw))["trades"])
     assert n() == 1
     assert n(r2_on=True, r2_pts=abs(ahead) + 1) == (0 if ahead >= 0 else 1)
+
+
+def test_the_a_and_b_strategy_is_the_rules_strategy_with_both_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cb, "flat_vwap_stall", lambda *a: seen.append(a) or True)    # rule B always says "stalled"
+    run = lambda strategy: rules_run(vwap_day(), rules_cfg(strategy=strategy, r2_pts=0))
+    assert run("cpr_vwap_rules") and not seen
+    assert run("cpr_vwap_ab") == [] and seen

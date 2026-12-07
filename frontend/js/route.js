@@ -1,9 +1,9 @@
 /* Page addresses: every page has its own URL, like https://host/#/paper, so a refresh, a bookmark or the Back button keeps the page.
    Pure functions (no DOM), so they are unit-tested. */
-export const PAGES = ['dash', 'live', 'nifty', 'morning', 'fo', 'sectors', 'analyst', 'backtest', 'screener', 'paper', 'profile'];
+export const PAGES = ['dash', 'live', 'nifty', 'morning', 'fo', 'chain', 'sectors', 'analyst', 'backtest', 'screener', 'paper', 'profile'];
 
 export const TITLES = {
-  dash: 'Dashboard', live: 'Live Trading', nifty: 'Nifty', morning: 'Morning Brief', fo: 'Options',
+  dash: 'Dashboard', live: 'Live Trading', nifty: 'Nifty', morning: 'Morning Brief', fo: 'Options', chain: 'Option chain',
   sectors: 'Sectors', analyst: 'AI Analyst', backtest: 'Backtest', screener: 'Screener', paper: 'Paper Trading', profile: 'Profile',
 };
 

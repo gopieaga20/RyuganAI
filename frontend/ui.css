@@ -1096,3 +1096,33 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 @keyframes bt-sweep { from { left: -35%; } to { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .bt-bar.sweep i { animation: none; left: 0; width: 100%; opacity: .55; } }
 @media (max-width: 700px) { .bt-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .bt-run { position: static; } }
+
+/* ═══ Auto-Scanner tiles and switches ═══ */
+.at-switch-wrap { flex: none; }                       /* a flex row must not squash the switch */
+table.scan-table tbody tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "sym price chg" "call conf conf"; }   /* a long note must not squeeze the name away */
+table.scan-table td:nth-child(5) { white-space: normal; text-align: right; }
+
+/* ═══ Option chain page ═══ */
+.och-syms { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.och-sym, .och-tf button { border: 1px solid var(--line-2); background: var(--surface-2); color: var(--tx-2); border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.och-sym.on, .och-tf button.on { background: var(--accent); border-color: var(--accent); color: #111; }
+.och-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; font-size: 12px; color: var(--tx-3); }
+.och-bar label { display: flex; align-items: center; gap: 6px; white-space: nowrap; margin: 0; }
+.och-bar select { width: auto; }
+.och-tf { display: flex; gap: 4px; }
+.och-head { color: var(--tx-2); font-family: var(--font-mono); font-size: 12px; }
+.och-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
+.och-title { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 13px; }
+.och-chart { height: 340px; }
+.och-scroll { overflow-x: auto; }
+.och-table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; }
+.och-table th { font-size: 10.5px; color: var(--tx-3); padding: 5px 8px; border-bottom: 1px solid var(--line-2); text-align: right; }
+.och-table th.up { color: var(--up); } .och-table th.down { color: var(--down); }
+.och-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.och-table td.ltp { font-weight: 700; }
+.och-table td.strike, .och-table thead tr:last-child th:nth-child(5) { text-align: center; font-weight: 700; background: var(--surface-3); }
+.och-table tbody tr { cursor: pointer; }
+.och-table tbody tr:hover td { background: var(--surface-2); }
+.och-table tbody tr.atm td { background: rgba(245, 197, 66, .10); }
+.och-table tbody tr.sel td { box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); background: rgba(245, 197, 66, .18); }
+@media (max-width: 700px) { .och-charts { grid-template-columns: 1fr; } .och-chart { height: 260px; } }

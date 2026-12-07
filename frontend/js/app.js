@@ -26,6 +26,7 @@ import {
 } from './paper-trading.js';
 import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
 import { loadOptionChain, runFoAnalysis } from './option-chain.js';
+import { openChainPage } from './chain-page.js';
 import { initDash, onThemeChange } from './dash.js';
 import { initAutoTrade, refreshAutoTrade } from './autotrade.js';
 import { initLive, refreshAll as refreshLive } from './live.js';
@@ -92,6 +93,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
   if (t === 'backtest') initBacktest();
+  if (t === 'chain') openChainPage();
 }
 
 

@@ -293,11 +293,10 @@ def _load_master_contract_locked(force: bool = False):
         equities = []
         options = {}
         lot_sizes = {}
-        # Build lookup keyed by symbol string (uppercase), only NSE/NFO
+        # Build lookup keyed by symbol string (uppercase): NSE, NFO and the BSE index options
         for item in data:
             exch = item.get("exch_seg", "")
-            # BSE index derivatives (Sensex, Bankex): only their lot sizes are needed, so don't
-            # pull the ~40k BSE contracts into the symbol lookup. NSE/NFO values take priority.
+            # BSE index derivatives: the Sensex and Bankex options (exchange BFO) and their lot sizes; the rest of BSE stays out.
             if exch == "BFO" and item.get("instrumenttype") in ("OPTIDX", "FUTIDX"):
                 try:
                     bse_lot = int(float(item.get("lotsize", 0)))
@@ -305,6 +304,11 @@ def _load_master_contract_locked(force: bool = False):
                     bse_lot = 0
                 if bse_lot > 0:
                     lot_sizes.setdefault(item.get("name", ""), bse_lot)
+                bse = _bse_option(item)
+                if bse:
+                    symbol, contract = bse
+                    lookup[symbol] = {"exch": "BFO", "token": contract["token"], "name": item["name"], "tradingsymbol": contract["bse_symbol"]}
+                    options.setdefault(item["name"], []).append(contract)
                 continue
             if exch in ("NSE", "NFO"):
                 sym = str(item.get("symbol", "")).strip()
@@ -351,6 +355,25 @@ def _load_master_contract_locked(force: bool = False):
     except Exception as e:
         _next_attempt = time.monotonic() + _RETRY_AFTER
         print(f"Failed to load Angel Scrip Master: {e!r} (retrying in {_RETRY_AFTER}s)")
+
+
+_BSE_OPTION_NAMES = ("SENSEX", "BANKEX")
+
+
+def _bse_option(item: dict):
+    """(symbol, contract) for a Sensex / Bankex option row of the master, else None. BSE writes its symbols differently (SENSEX26D1077000CE weekly,
+    SENSEX26DEC77000CE monthly), so the app names them like the NSE ones (SENSEX10DEC2677000CE); BSE's own symbol is kept for the price call."""
+    name, sym, expiry = item.get("name", ""), str(item.get("symbol", "")).strip(), str(item.get("expiry", ""))
+    if item.get("instrumenttype") != "OPTIDX" or name not in _BSE_OPTION_NAMES or sym[-2:] not in ("CE", "PE") or len(expiry) != 9:
+        return None
+    try:
+        strike = float(item.get("strike", "-1")) / 100.0
+    except (TypeError, ValueError):
+        return None
+    if strike <= 0:
+        return None
+    symbol = f"{name}{expiry[:5]}{expiry[7:]}{strike:g}{sym[-2:]}"
+    return symbol, {"symbol": symbol, "token": str(item.get("token", "")), "expiry": expiry, "strike": strike, "type": sym[-2:], "exch": "BFO", "bse_symbol": sym}
 
 
 def get_nse_equities():
@@ -530,7 +553,7 @@ def get_quote(symbol: str):
         return None
 
     try:
-        res = call_angel("ltpData", exchange=info["exch"], tradingsymbol=mapped_sym, symboltoken=info["token"])
+        res = call_angel("ltpData", exchange=info["exch"], tradingsymbol=info.get("tradingsymbol", mapped_sym), symboltoken=info["token"])
         if not (res and res.get("status") and res.get("data")):
             return None
 
