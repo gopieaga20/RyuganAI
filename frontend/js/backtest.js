@@ -13,7 +13,8 @@ const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-bu
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
   late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
-  rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts', first_entry: 'cbt-first', simple_gap: 'cbt-simple-gap' };
+  rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts', first_entry: 'cbt-first', simple_gap: 'cbt-simple-gap',
+  r2_on: 'cbt-r2-on', r2_pts: 'cbt-r2-pts', flat_on: 'cbt-flat-on', flat_near: 'cbt-flat-near', flat_move: 'cbt-flat-move' };
 const getField = (k, id) => typeof SLTP_DEFAULTS[k] === 'boolean' ? $(id).checked : typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
 const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v; else $(id).value = v; };
 
@@ -67,6 +68,8 @@ function showSltp() {
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}`).disabled = !$(`cbt-rules-${r}-on`).checked;       // an off rule keeps its number but ignores it
   for (const e of document.querySelectorAll('.cbt-near')) e.style.display = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes($('cbt-strategy').value) ? '' : 'none';
   $('cbt-near-pts').disabled = !$('cbt-near-on').checked;
+  $('cbt-r2-pts').disabled = !$('cbt-r2-on').checked;
+  for (const id of ['cbt-flat-near', 'cbt-flat-move']) $(id).disabled = !$('cbt-flat-on').checked;
   for (const e of document.querySelectorAll('.cbt-late')) e.style.display = $('cbt-strategy').value === 'cpr_vwap_late' ? '' : 'none';
   $('cbt-entry').disabled = vw; $('cbt-candle').disabled = vw;
   $('cbt-stop-mode').querySelector('option[value=vwap]').disabled = !vw;
@@ -285,6 +288,7 @@ export function initBacktest() {
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;
   $('cbt-near-on').onchange = showSltp;
+  $('cbt-r2-on').onchange = $('cbt-flat-on').onchange = showSltp;
   $('cbt-strategy').onchange = () => {                            // the VWAP strategy starts with its own stop, the CPR sweep with the sweep's
     const vw = $('cbt-strategy').value !== 'cpr';
     if (vw && $('cbt-stop-mode').value === 'sweep') $('cbt-stop-mode').value = 'vwap';

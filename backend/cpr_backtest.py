@@ -34,6 +34,9 @@ green candle closing above the previous high (CE), or a rejection candle then th
 and wick from rej_wait / rej_wick). Stop "vwap": vwap_stop beyond the VWAP at the signal candle (no least / widest limit); the other stop modes
 use the signal candle's low / high as the extreme. Sectors (any strategy): "all" / "two" keeps a signal only when all / all but one of the chosen sectors (sector_list from SECTORS, default the
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
+Entry rules (any strategy, off by default): r2_on / r2_pts (rule A): no entry when R2 (CE) / S2 (PE) is that far or less ahead of the entry. flat_on / flat_near / flat_move (rule B,
+flat_vwap_stall()): for an entry before 12:00, no entry when the day's high (CE) / low (PE) up to the signal candle is flat_near or more beyond the entry and the VWAP moved less than
+flat_move the trade's way over the 30 minutes to the signal candle.
 near_on / near_pts (the three CPR + VWAP strategies, off by default): no entry when an earlier swing high (CE) / low (PE) of today or the previous session is
 that close ahead of the entry (swing_near()).
 "vwap_simple" = VWAP breakout (simple_signals()): the breakout candle closes across the VWAP (above = CE, below = PE). If the next candle is green (CE) / red (PE) and closes
@@ -153,6 +156,11 @@ class Settings:
     first_entry: str = "09:30"        # any strategy: no entry candle starting before this (IST). The signal candles already start at 09:30; only rule 1 can enter earlier
     near_on: bool = False             # CPR + VWAP strategies: no entry when an earlier swing high (CE) / low (PE) is near_pts or less ahead of the entry
     near_pts: float = 20.0
+    r2_on: bool = False               # rule A: no entry when R2 (CE) / S2 (PE) is r2_pts or less ahead
+    r2_pts: float = 25.0
+    flat_on: bool = False             # rule B: before 12:00, no entry under the day's high (CE) / over its low (PE) with a flat VWAP
+    flat_near: float = 15.0           # the day's high / low is at least this far beyond the entry
+    flat_move: float = 5.0            # and the VWAP moved less than this the trade's way in 30 minutes
     simple_gap: float = 50.0          # vwap_simple: first candle's close this far above / below the CPR top = CE only / PE only (0 = off)
     rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side and is green (CE) / red (PE): enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
     rules_early: float = 30.0         # cpr_vwap_rules, rule 2: a cross candle (the signal candle) whose high-to-low move is at least this is entered at the next candle, no retest (0 = off)
@@ -433,6 +441,15 @@ def swing_near(recent: list, entry: float, d: int, dist: float) -> Optional[floa
     return near
 
 
+def flat_vwap_stall(today: list, vw: list, sig_t: int, entry: float, d: int, near: float, move: float) -> bool:
+    """Rule B: the day's high (CE) / low (PE) up to the signal candle is `near` or more beyond the entry, and the VWAP moved less than `move` the trade's way over
+    the 30 minutes ending with the signal candle (from the day's first candle when the day is younger than that)."""
+    i = next(i for i, c in enumerate(today) if c["t"] == sig_t)
+    back = max((j for j in range(i + 1) if today[j]["t"] <= sig_t - 1800), default=0)
+    extreme = max(c["h"] for c in today[:i + 1]) if d > 0 else min(c["l"] for c in today[:i + 1])
+    return d * (extreme - entry) >= near and d * (vw[i] - vw[back]) < move
+
+
 def strong_hammer(c: dict, d: int, wick: float) -> bool:
     """Rule 4: a hammer (CE: a long lower tail) / inverted hammer (PE: a long upper tail): the tail is at least `wick` x the body and 60% of the range."""
     rng, body = c["h"] - c["l"], abs(c["c"] - c["o"])
@@ -544,7 +561,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple")
         simple = cfg.strategy == "vwap_simple"
         rules = cfg.strategy == "cpr_vwap_rules"
-        vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple else None
+        vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple or cfg.flat_on else None
         last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
         first_min = int(cfg.first_entry[:2]) * 60 + int(cfg.first_entry[3:])
         if cfg.strategy == "vwap_early":
@@ -633,6 +650,14 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 if swing_near(before, entry, d, cfg.near_pts * k) is not None:
                     row["skipped"] += 1
                     continue
+            if cfg.r2_on and r["levels"]:                                           # rule A: R2 / S2 just ahead
+                lv = r["levels"]
+                if 0 <= d * (lv["pivot"] + d * (lv["pdh"] - lv["pdl"]) - entry) <= cfg.r2_pts * k:
+                    row["skipped"] += 1
+                    continue
+            if cfg.flat_on and _minute(entry_c) < 12 * 60 and flat_vwap_stall(today, vwl, sig["t"], entry, d, cfg.flat_near * k, cfg.flat_move * k):
+                row["skipped"] += 1                                                 # rule B: stalled under the day's high / over its low
+                continue
             if cfg.room_min > 0 and r["levels"]:
                 room = cs.room(entry, d, r["levels"])
                 if room is not None and room < cfg.room_min * k:                     # too close to the next level: no trade today
@@ -771,6 +796,11 @@ class BacktestReq(BaseModel):
     first_entry: str = Field(default="09:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     near_on: bool = False
     near_pts: float = Field(default=20.0, ge=0, le=2000)
+    r2_on: bool = False
+    r2_pts: float = Field(default=25.0, ge=0, le=2000)
+    flat_on: bool = False
+    flat_near: float = Field(default=15.0, ge=0, le=2000)
+    flat_move: float = Field(default=5.0, ge=0, le=2000)
     simple_gap: float = Field(default=50.0, ge=0, le=2000)
     rules_move: float = Field(default=50.0, ge=0, le=2000)
     rules_early: float = Field(default=30.0, ge=0, le=2000)

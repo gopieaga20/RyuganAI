@@ -212,3 +212,12 @@ test('the simple VWAP breakout says its entry and CPR side rule', () => {
   assert.match(sltpText(p), /closes across the VWAP.*within 12 candles.*more than 50 pts above the CPR top: CE only/);
   assert.doesNotMatch(sltpText({ ...p, simple_gap: 0 }), /CE only/);
 });
+
+test('entry rules A and B are described and checked only when ticked', () => {
+  assert.doesNotMatch(sltpText(base), /of R2|before 12:00/);
+  const p = { ...base, r2_on: true, flat_on: true };
+  assert.equal(formProblem(p), null);
+  assert.match(sltpText(p), /within 25 pts of R2.*day's high \/ low 15 pts\+ ahead.*under 5 pts/);
+  assert.match(formProblem({ ...p, r2_pts: -1 }), /rule A/);
+  assert.match(formProblem({ ...p, flat_move: -1 }), /rule B/);
+});

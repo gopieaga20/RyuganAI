@@ -676,3 +676,21 @@ def test_simple_first_candle_far_from_the_cpr_top_allows_one_side_only():
     assert dirs(200, 50) == [1]                     # first candle 200 above the top: CE allowed
     assert dirs(-200, 50) == []                     # 200 below it: PE only, so the CE is dropped
     assert dirs(-200, 250) == dirs(-200, 0) == [1]  # within the distance, or the rule off: both sides
+
+
+def test_rule_b_stall_needs_the_day_high_ahead_and_a_flat_vwap():
+    day = [bar(3, 9, m, 100, h, 99, 100) for m, h in ((15, 130), (20, 101), (25, 101))]
+    t, vw = day[-1]["t"], [100, 101, 102]
+    assert cb.flat_vwap_stall(day, vw, t, 105, 1, 15, 5)           # high 130 is 25 ahead, VWAP +2
+    assert not cb.flat_vwap_stall(day, vw, t, 120, 1, 15, 5)       # the high is only 10 ahead
+    assert not cb.flat_vwap_stall(day, vw, t, 105, 1, 15, 2)       # the VWAP moved enough
+
+
+def test_rule_a_skips_an_entry_just_under_r2():
+    data = session(1) + session(2) + simple_day((105, 109, 104, 108), [(9, 40, 108, 110, 107, 109)])
+    lv = cb.simulate(data, "NIFTY")["days"][-1]["levels"]
+    ahead = lv["pivot"] + lv["pdh"] - lv["pdl"] - 108                # R2 from the entry at 108
+    base = dict(strategy="vwap_simple", stop_mode="points", stop_pts=50, target_mode="none", room_min=0, simple_gap=0)
+    n = lambda **kw: len(cb.simulate(data, "NIFTY", cfg=cb.Settings(**base, **kw))["trades"])
+    assert n() == 1
+    assert n(r2_on=True, r2_pts=abs(ahead) + 1) == (0 if ahead >= 0 else 1)
