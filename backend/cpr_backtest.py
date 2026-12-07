@@ -36,6 +36,8 @@ use the signal candle's low / high as the extreme. Sectors (any strategy): "all"
 top 3: Financials, IT, Energy; each the weighted move of its heavyweights since today's open, from 5-minute candles completed by the signal candle's close) are with the trade.
 near_on / near_pts (the three CPR + VWAP strategies, off by default): no entry when an earlier swing high (CE) / low (PE) of today or the previous session is
 that close ahead of the entry (swing_near()).
+"cpr_vwap_sr" = "cpr_vwap_rules" (same four rules and switches) plus: the entry waits for a candle that closes above the day's high so far (CE) / below the
+day's low (PE), up to sr_wait candles, cancelled by a close back across the VWAP (day_break()); rules 3 and 4 then apply to that candle.
 "cpr_vwap_rules" = CPR + VWAP with four rules (each has its own switch, rules_*_on, and 0 = off too): 1 rules_move: the day's first candle moved that many points (high to low), green and above the VWAP (CE) / red and below it (PE), and the next candle closes on the same side of the VWAP and is green (CE) / red (PE): enter at the candle after (opening_signal()); 2 rules_early: a cross candle
 whose high-to-low move is that many points is entered at the next candle (no retest; rules_signals()); 3 rules_break: the entry waits for price to trade beyond the signal candle's high (CE) / low (PE) within that many
 candles (break_entry(): in at that level, or the open on a gap; a close back across the VWAP first cancels it); 4 rules_hammer: when the signal candle is a strong hammer (CE) / inverted hammer (PE)
@@ -148,6 +150,7 @@ class Settings:
     early_flat: float = 8.0           # vwap_early: from 10:00, skip when the VWAP moved less than this over the last 12 candles (0 = off)
     late_move: float = 40.0           # cpr_vwap_late: skip the signal when its candle closed this far or more beyond the cross candle's close
     first_entry: str = "09:30"        # any strategy: no entry candle starting before this (IST). The signal candles already start at 09:30; only rule 1 can enter earlier
+    sr_wait: int = 12                 # "cpr_vwap_sr": candles to wait for a close beyond the day's high (CE) / low (PE)
     near_on: bool = False             # CPR + VWAP strategies: no entry when an earlier swing high (CE) / low (PE) is near_pts or less ahead of the entry
     near_pts: float = 20.0
     rules_move: float = 50.0          # cpr_vwap_rules, rule 1: the first candle of the day moved this far (high to low), green above the VWAP / red below it, and the next candle closes on the same side and is green (CE) / red (PE): enter at the one after (0 = off). Was: skip the signal when its candle closed this far or more beyond the cross candle's close (0 = off)
@@ -412,6 +415,23 @@ def swing_near(recent: list, entry: float, d: int, dist: float) -> Optional[floa
     return near
 
 
+def day_break(today: list, vw: list, sig: dict, wait: int) -> Optional[dict]:
+    """"cpr_vwap_sr": the signal moved to the first candle (the signal candle or one of the `wait` after it) that CLOSES above the day's high so far before
+    the signal (CE) / below the day's low (PE). None when no candle does, or one closes back across the VWAP first."""
+    d = sig["dir"]
+    i0 = next(i for i, c in enumerate(today) if c["t"] == sig["t"])
+    if i0 == 0:
+        return sig
+    level = max(c["h"] for c in today[:i0]) if d > 0 else min(c["l"] for c in today[:i0])
+    for i in range(i0, min(len(today), i0 + 1 + wait)):
+        c = today[i]
+        if d * (c["c"] - level) > 0:
+            return sig if i == i0 else {**sig, "t": c["t"], "close": c["c"], "vwap": round(vw[i], 2), "extreme": c["l"] if d > 0 else c["h"]}
+        if i > i0 and d * (c["c"] - vw[i]) <= 0:
+            return None
+    return None
+
+
 def strong_hammer(c: dict, d: int, wick: float) -> bool:
     """Rule 4: a hammer (CE: a long lower tail) / inverted hammer (PE: a long upper tail): the tail is at least `wick` x the body and 60% of the range."""
     rng, body = c["h"] - c["l"], abs(c["c"] - c["o"])
@@ -520,8 +540,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early")
-        rules = cfg.strategy == "cpr_vwap_rules"
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "cpr_vwap_sr", "vwap_early")
+        rules = cfg.strategy in ("cpr_vwap_rules", "cpr_vwap_sr")
         vwl = _vwap_line(today, und != cs.UNDERLYING) if rules else None
         last_min = int(cfg.last_signal[:2]) * 60 + int(cfg.last_signal[3:])
         first_min = int(cfg.first_entry[:2]) * 60 + int(cfg.first_entry[3:])
@@ -533,11 +553,15 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             sigs = rules_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond", (cfg.rules_early if cfg.rules_early_on else 0) * kr, (cfg.rules_move if cfg.rules_move_on else 0) * kr)
         else:
             sigs = vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]
+        if cfg.strategy == "cpr_vwap_sr":                                      # wait for a close beyond the day's high / low
+            moved = [day_break(today, vwl, s, cfg.sr_wait) for s in sigs]
+            row["skipped"] += sum(1 for s in moved if s is None)
+            sigs = sorted({(s["t"], s["dir"]): s for s in moved if s}.values(), key=lambda s: s["t"])
         flips = {s["t"]: s["dir"] for s in sigs} if cfg.strategy == "vwap_early" and cfg.early_reverse == "on" else {}
         for sig in sigs:
             if sig["t"] < free_from:
                 continue
-            if cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules") and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
+            if cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "cpr_vwap_sr") and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
                 row["skipped"] += 1
                 continue
             if cfg.strategy == "cpr_vwap_late":                                  # price already ran from the cross candle's close: do not chase it
@@ -599,7 +623,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 if sc is not None and strong_hammer(sc, d, cfg.rules_hammer) and d * (entry - (sc["l"] if d > 0 else sc["h"])) > 0:
                     stop = sc["l"] if d > 0 else sc["h"]
             k = scale(und, entry, cfg)
-            if cfg.near_on and cfg.near_pts > 0 and cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules"):    # right under resistance / over support
+            if cfg.near_on and cfg.near_pts > 0 and cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "cpr_vwap_sr"):    # right under resistance / over support
                 before = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]]
                 if swing_near(before, entry, d, cfg.near_pts * k) is not None:
                     row["skipped"] += 1
@@ -726,7 +750,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "cpr_vwap_sr", "vwap_early"] = "cpr"
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
     sector_list: list[str] = Field(default_factory=lambda: list(TOP3), min_length=1, max_length=8)
@@ -740,6 +764,7 @@ class BacktestReq(BaseModel):
     early_reverse: Literal["on", "off"] = "on"
     late_move: float = Field(default=40.0, gt=0, le=2000)
     first_entry: str = Field(default="09:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    sr_wait: int = Field(default=12, ge=1, le=60)
     near_on: bool = False
     near_pts: float = Field(default=20.0, ge=0, le=2000)
     rules_move: float = Field(default=50.0, ge=0, le=2000)
