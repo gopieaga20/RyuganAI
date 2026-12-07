@@ -36,6 +36,17 @@ export function sltpText(p) {
   return `${stop} · ${tgt}${trail}${entry}${near}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
 }
 
+/** How full the loading bar is (0-100) from the server's progress text "… (2 of 5)", or null when there is nothing to count (one symbol). */
+export function progressPct(text) {
+  const m = /\((\d+) of (\d+)\)/.exec(text || '');
+  return m && +m[2] > 1 ? Math.round((+m[1] - 1) / +m[2] * 100) : null;
+}
+/** Seconds since a run started, as "42s" or "2m 05s". */
+export function elapsedText(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+}
+
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
 export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts'];
 export function convertDistance(v, to) {

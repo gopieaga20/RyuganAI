@@ -3,7 +3,7 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText } from './backtest-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
@@ -158,19 +158,38 @@ async function run() {
     const r = await fetch(`${base()}/api/cpr/backtest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.map(x => x.msg).join('; ') : d.detail || `HTTP ${r.status}`);
-    $('cbt-run').disabled = true; say('Started…'); poll();
+    $('cbt-run').disabled = true; say('Started…'); loading('', Date.now()); poll();
   } catch (e) { say('Could not start: ' + e.message, true); }
+}
+
+let loadFrom = 0, loadTimer = null;
+/** Show the loading bar. It fills by symbols done when there are several; with one (no steps to count) it sweeps. `from`: when the run began. */
+function loading(progress, from) {
+  if (from) loadFrom = from;
+  loadFrom ||= Date.now();
+  const pct = progressPct(progress), bar = $('cbt-bar');
+  $('cbt-load').style.display = '';
+  bar.classList.toggle('sweep', pct === null);
+  $('cbt-bar-fill').style.width = pct === null ? '' : `${pct}%`;
+  if (pct === null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', pct);
+  const tick = () => { $('cbt-load-time').textContent = elapsedText((Date.now() - loadFrom) / 1000); };
+  tick();
+  loadTimer ||= setInterval(tick, 1000);
+}
+function loaded() {
+  clearInterval(loadTimer); loadTimer = null; loadFrom = 0;
+  $('cbt-load').style.display = 'none';
 }
 
 async function poll() {
   clearTimeout(timer);
   try {
     const j = await fetch(`${base()}/api/cpr/backtest/status`, { cache: 'no-store' }).then(r => r.json());
-    if (j.running) { say(j.progress || 'Running…'); timer = setTimeout(poll, 2000); return; }
-    $('cbt-run').disabled = false;
+    if (j.running) { say(j.progress || 'Running…'); loading(j.progress, j.started ? j.started * 1000 : 0); timer = setTimeout(poll, 2000); return; }
+    $('cbt-run').disabled = false; loaded();
     if (j.error) { say('Backtest failed: ' + j.error, true); return; }
     if (j.result) { last = j.result; page = 1; render(); say(`Done: ${j.result.summary.n} trades.` + (j.result.missing.length ? ` No candles for ${j.result.missing.join(', ')}.` : '')); }
-  } catch (e) { $('cbt-run').disabled = false; say('Lost the server: ' + e.message, true); }
+  } catch (e) { $('cbt-run').disabled = false; loaded(); say('Lost the server: ' + e.message, true); }
 }
 
 function table(rows, head) {
