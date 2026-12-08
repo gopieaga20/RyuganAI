@@ -63,6 +63,7 @@ import premarket
 import trend
 import cpr_sweep
 import strategy_live
+import vwap_sr
 import cpr_backtest
 import crypto
 import ai_providers
@@ -112,9 +113,10 @@ async def lifespan(app: FastAPI):
     trend_task = asyncio.create_task(trend.trend_loop(pool))
     cpr_task = asyncio.create_task(cpr_sweep.cpr_loop(pool))
     strat_task = asyncio.create_task(strategy_live.strat_loop(pool))
+    vwap_sr_task = asyncio.create_task(vwap_sr.loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task):
         task.cancel()
         try:
             await task
@@ -173,25 +175,28 @@ _cpr_cache: dict = {}                    # price symbol -> (5-minute bucket, can
 _cpr_gate = asyncio.Semaphore(2)         # Angel limits candle requests; the scanner and the auto-trader ask for many symbols at once
 
 
+async def _scan_candles(symbol: str) -> list:
+    """About 10 days of 5-minute candles of a scanned symbol, asked once per candle and shared by the strategies."""
+    price_sym = _to_price_symbol(symbol)
+    bucket = int(time.time()) // 300
+    hit = _cpr_cache.get(price_sym)
+    if hit and hit[0] == bucket and hit[1][-1]["t"] >= bucket * 300 - 300:         # already holds the candle that just closed
+        return hit[1]
+    async with _cpr_gate:
+        candles = await asyncio.to_thread(get_angel_historical, price_sym, "5m", 10)
+        await asyncio.sleep(0.35)
+    if candles:
+        _cpr_cache[price_sym] = (bucket, candles)
+    return candles
+
+
+vwap_sr.hooks["candles"] = _scan_candles
+
+
 async def _cpr_signal(symbol: str) -> dict:
     """The CPR sweep answer for any scanned symbol ("NIFTY 50", "BANK NIFTY", "SENSEX", a stock)."""
-    price_sym = _to_price_symbol(symbol)
-
-    async def fetch():
-        now = time.time()
-        bucket = int(now) // 300
-        hit = _cpr_cache.get(price_sym)
-        if hit and hit[0] == bucket and hit[1][-1]["t"] >= bucket * 300 - 300:     # already holds the candle that just closed
-            return hit[1]
-        async with _cpr_gate:
-            candles = await asyncio.to_thread(get_angel_historical, price_sym, "5m", 10)
-            await asyncio.sleep(0.35)
-        if candles:
-            _cpr_cache[price_sym] = (bucket, candles)
-        return candles
-
     try:
-        return await cpr_sweep.signal(symbol, autotrader.underlying_of(symbol), fetch=fetch)
+        return await cpr_sweep.signal(symbol, autotrader.underlying_of(symbol), fetch=lambda: _scan_candles(symbol))
     except Exception as e:
         return {"sym": symbol, "ok": False, "rule": "cpr", "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}
 
@@ -1144,6 +1149,11 @@ class NotifySettings(BaseModel):
     paper: bool = True
     calls: bool = True
     positions: bool = True
+    screener: bool = True
+    premarket: bool = True
+    week52: bool = True
+    trend: bool = True
+    vwap_sr: bool = True
     loss_alert_pct: float = Field(default=5, ge=1, le=90)
     near_pct: float = Field(default=80, ge=50, le=99)
     call_min_confidence: float = Field(default=80, ge=1, le=100)

@@ -214,7 +214,7 @@ function addSymbol() {
 }
 
 /* ───────────── Telegram alerts ───────────── */
-const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend'];
+const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr'];
 
 async function loadAlerts() {
   try {

@@ -1,0 +1,121 @@
+"""VWAP + support / resistance alerts (vwap_sr.py): the two rules, their mirrors, the messages and the sending."""
+import asyncio
+import datetime as dt
+
+import autotrader
+import notify
+import vwap_sr as v
+
+YESTERDAY, TODAY = dt.date(2026, 12, 7), dt.date(2026, 12, 8)
+
+
+def day(date, rows):
+    """rows of (open, high, low, close) -> 5-minute candles from 09:15 IST."""
+    start = dt.datetime(date.year, date.month, date.day, 9, 15, tzinfo=autotrader.IST).timestamp()
+    return [{"t": int(start) + 300 * i, "o": o, "h": h, "l": l, "c": c, "v": 0} for i, (o, h, l, c) in enumerate(rows)]
+
+
+PREV = day(YESTERDAY, [(24900, 24910, 24890, 24900)] * 20)
+
+# above VWAP from the open, three candles stop at 25,050, break, come back to it and turn up
+RETEST = [(25000, 25012, 24995, 25010), (25010, 25022, 25008, 25020), (25020, 25032, 25018, 25030),
+          (25030, 25050, 25028, 25040), (25040, 25049, 25030, 25036), (25036, 25050, 25032, 25042),
+          (25042, 25068, 25040, 25065),                      # closes above 25,050
+          (25058, 25075, 25052, 25070)]                      # back to the level, closes up
+
+# a rally with one higher low (25,050), HH1 25,200, pullback to 25,150, a sweep to 25,212 that fails, then 25,150 breaks
+SWEEP = [(25000, 25030, 24995, 25025), (25025, 25065, 25020, 25060), (25060, 25105, 25058, 25100),
+         (25100, 25102, 25050, 25098), (25128, 25165, 25120, 25160), (25160, 25190, 25150, 25185),
+         (25185, 25200, 25175, 25190),                       # HH1
+         (25190, 25192, 25170, 25175), (25175, 25178, 25155, 25160), (25160, 25165, 25150, 25158), (25158, 25180, 25156, 25178),
+         (25178, 25212, 25176, 25188),                       # sweeps HH1, closes back under it
+         (25188, 25190, 25160, 25165), (25165, 25168, 25130, 25135)]      # closes under the pullback low
+
+
+def flip(rows, about=25000):
+    return [(2 * about - o, 2 * about - l, 2 * about - h, 2 * about - c) for o, h, l, c in rows]
+
+
+def run(rows, rule, prev=PREV):
+    return [s for s in v.signals(prev + day(TODAY, rows), "NIFTY") if s["rule"] == rule]
+
+
+def test_a_price_several_candles_stopped_at_is_a_level():
+    assert 25050 in v.levels(day(TODAY, RETEST[:6]), PREV, 1.0)
+
+
+def test_rule_1_buys_ce_on_the_retest_of_the_broken_resistance():
+    (s,) = run(RETEST, 1)
+    assert (s["dir"], s["level"], s["entry"]) == (1, 25050, 25070)
+    assert s["t"] == day(TODAY, RETEST)[7]["t"]
+    assert s["stop"] == s["vwap"] - v.VWAP_STOP and s["stop"] < s["entry"]
+    assert run(RETEST[:7], 1) == []                          # the breakout alone is not an entry
+
+
+def test_rule_1_waits_for_a_close_above_a_retest_candle_that_did_not_turn_up():
+    weak = RETEST[:7] + [(25062, 25064, 25048, 25052)]
+    assert run(weak, 1) == []
+    (s,) = run(weak + [(25052, 25080, 25050, 25076)], 1)
+    assert s["entry"] == 25076
+
+
+def test_rule_1_mirrored_buys_pe_below_vwap():
+    prev = day(YESTERDAY, flip([(24900, 24910, 24890, 24900)] * 20))
+    (s,) = run(flip(RETEST), 1, prev)
+    assert (s["dir"], s["level"], s["entry"]) == (-1, 24950, 24930)
+    assert s["stop"] == s["vwap"] + v.VWAP_STOP > s["entry"]
+
+
+def test_rule_2_buys_pe_after_the_sweep_of_the_days_high():
+    (s,) = run(SWEEP, 2)
+    assert (s["dir"], s["entry"], s["level"], s["stop"]) == (-1, 25135, 25200, 25200)
+    assert (s["pullback"], s["sweep"], s["target"]) == (25150, 25212, 25050)
+    assert run(SWEEP[:-1], 2) == []                          # nothing until the pullback low breaks
+
+
+def test_rule_2_mirrored_buys_ce_from_the_days_low():
+    (s,) = run(flip(SWEEP), 2)
+    assert (s["dir"], s["entry"], s["stop"], s["target"]) == (1, 24865, 24800, 24950)
+
+
+def test_a_real_breakout_is_not_a_sweep():
+    run_on = SWEEP[:11] + [(25178, 25215, 25176, 25210)] + [(25210, 25220, 25205, 25214)] * v.SWEEP + SWEEP[12:]
+    assert run(run_on, 2) == []
+
+
+def test_each_rule_has_its_own_heading():
+    one, two = v.message("NIFTY 50", run(RETEST, 1)[0]), v.message("RELIANCE", run(SWEEP, 2)[0])
+    assert one.startswith("RULE 1: VWAP OPENING + RETEST BREAKOUT\nBUY CE · NIFTY 50")
+    assert two.startswith("RULE 2: LIQUIDITY SWEEP REVERSAL\nBUY PE · RELIANCE")
+    assert "Stop 25,200.00 (HH1 resistance)" in two and "Target 25,050.00" in two and "Nothing was ordered" in two
+
+
+def test_scan_sends_a_fresh_signal_once_and_skips_old_ones(monkeypatch):
+    sent = []
+
+    async def send(pool, kind, text, key=None):
+        if key in [k for _, _, k in sent]:
+            return False
+        sent.append((kind, text, key))
+        return True
+
+    async def candles(symbol):
+        if symbol == "BROKEN":
+            raise RuntimeError("no data")
+        return PREV + day(TODAY, RETEST)
+
+    monkeypatch.setattr(notify, "notify", send)
+    monkeypatch.setitem(v.hooks, "candles", candles)
+    closed = dt.datetime.fromtimestamp(day(TODAY, RETEST)[-1]["t"] + 308, autotrader.IST)
+    assert len(asyncio.run(v.scan(None, ["BROKEN", "NIFTY 50"], closed))) == 1
+    assert asyncio.run(v.scan(None, ["NIFTY 50"], closed)) == []
+    sent.clear()
+    assert asyncio.run(v.scan(None, ["NIFTY 50"], closed + dt.timedelta(minutes=30))) == []
+    assert sent == []
+
+
+def test_the_alert_switches_can_be_turned_off():
+    import main
+    body = main.NotifySettings(enabled=True, vwap_sr=False, trend=False, premarket=False)
+    cfg = notify.clean_settings(body.model_dump())
+    assert (cfg["vwap_sr"], cfg["trend"], cfg["premarket"]) == (False, False, False)
