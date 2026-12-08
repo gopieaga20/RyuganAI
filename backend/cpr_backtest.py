@@ -127,7 +127,7 @@ def option_pnl(points: float, entry: float, held_days: float, is_index: bool, lo
 @dataclass
 class Settings:
     unit: str = "pts"                 # pts (Nifty points) | pct (% of the symbol's price)
-    stop_mode: str = "sweep"          # sweep | points | vwap (VWAP strategy: beyond the VWAP by vwap_stop)
+    stop_mode: str = "sweep"          # sweep | points | vwap (VWAP strategy: beyond the VWAP by vwap_stop) | rule (vwap_sr: the rule's own)
     buffer: float = cs.BUFFER
     min_risk: float = cs.MIN_RISK
     max_risk: float = cs.MAX_RISK
@@ -146,6 +146,7 @@ class Settings:
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
+    sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; its stop and target are "rule"
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -198,6 +199,9 @@ def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
     k = scale(und, price, cfg)
     if cfg.stop_mode == "day":                                            # an option's own chart: the stop is set from the day's low at the fill
         return {"stop": price, "risk": 0.0}
+    if "rule_stop" in sig and cfg.stop_mode in ("rule", "sweep"):         # vwap_sr: the stop its rule gives
+        stop = sig["rule_stop"]
+        return {"stop": stop, "risk": d * (price - stop)} if d * (price - stop) > 0 else None
     if cfg.stop_mode == "vwap":
         stop = sig["vwap"] - d * cfg.vwap_stop * k
         return {"stop": stop, "risk": d * (price - stop)} if d * (price - stop) > 0 else None
@@ -593,7 +597,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr")
+        sr = cfg.strategy == "vwap_sr"
         simple = cfg.strategy == "vwap_simple"
         rules = cfg.strategy == "cpr_vwap_rules"
         vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple or cfg.flat_on else None
@@ -608,6 +613,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 gap, least = today[0]["c"] - r["levels"]["top"], cfg.simple_gap * scale(und, today[0]["c"], cfg)
                 if abs(gap) > least:
                     sigs = [s for s in sigs if s["dir"] * gap > 0]
+        elif sr:
+            import vwap_sr                                                        # it imports this module
+            recent5 = [c for d in days[max(0, k - vwap_sr.DAYS + 1): k + 1] for c in by[d]]
+            sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
+                    for s in vwap_sr.signals(recent5, und) if cfg.sr_rules in ("both", str(s["rule"]))]
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -676,7 +686,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             if _minute(entry_c) < first_min:                                       # earlier than the trade start time
                 row["skipped"] += 1
                 continue
-            stop = p["stop"] if cfg.stop_mode in ("sweep", "vwap") else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
+            stop = p["stop"] if cfg.stop_mode in ("sweep", "vwap", "rule") else entry - d * p["risk"]       # a fixed-points stop is measured from the fill
             if rules and cfg.rules_hammer_on and cfg.rules_hammer > 0 and sig.get("how") not in ("early", "open"):                      # rule 4: a strong hammer / inverted hammer signal candle: the stop is its low / high
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
                 if sc is not None and strong_hammer(sc, d, cfg.rules_hammer) and d * (entry - (sc["l"] if d > 0 else sc["h"])) > 0:
@@ -694,15 +704,15 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 if swing_near(before, entry, d, cfg.near_pts * k) is not None:
                     row["skipped"] += 1
                     continue
-            if cfg.r2_on and r["levels"]:                                           # rule A: R2 / S2 just ahead
+            if cfg.r2_on and r["levels"] and not sr:                                           # rule A: R2 / S2 just ahead
                 lv = r["levels"]
                 if 0 <= d * (lv["pivot"] + d * (lv["pdh"] - lv["pdl"]) - entry) <= cfg.r2_pts * k:
                     row["skipped"] += 1
                     continue
-            if cfg.flat_on and _minute(entry_c) < 12 * 60 and flat_vwap_stall(today, vwl, sig["t"], entry, d, cfg.flat_near * k, cfg.flat_move * k):
+            if cfg.flat_on and not sr and _minute(entry_c) < 12 * 60 and flat_vwap_stall(today, vwl, sig["t"], entry, d, cfg.flat_near * k, cfg.flat_move * k):
                 row["skipped"] += 1                                                 # rule B: stalled under the day's high / over its low
                 continue
-            if cfg.room_min > 0 and r["levels"]:
+            if cfg.room_min > 0 and r["levels"] and not sr:
                 room = cs.room(entry, d, r["levels"])
                 if room is not None and room < cfg.room_min * k:                     # too close to the next level: no trade today
                     row["skipped"] += 1
@@ -710,7 +720,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                         break
                     continue
             recent = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]] if cfg.target_mode == "sr" else None
-            tgt = day_lv["target"] if day_lv else target(entry, d, stop, und, r["levels"], cfg, recent)
+            tgt = day_lv["target"] if day_lv else sig.get("rule_target") if cfg.target_mode == "rule" else target(entry, d, stop, und, r["levels"], cfg, recent)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
@@ -744,6 +754,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
             if "line" in sig:
                 trade["line"] = sig["line"]
+            if "sr_rule" in sig:
+                trade["rule"] = sig["sr_rule"]
             row["trade"] = row["trade"] or trade
             row["trades"].append(trade)
             trades.append(trade)
@@ -779,6 +791,11 @@ def group(trades: list, key: Callable) -> list:
     return [{"key": k, **summarise(v)} for k, v in sorted(m.items())]
 
 
+def by_rule(trades: list) -> list:
+    """vwap_sr: Rule 1 and Rule 2 apart (empty for the other strategies)."""
+    return group([t for t in trades if t.get("rule")], lambda t: f"Rule {t['rule']}")
+
+
 # ───────────── endpoints ─────────────
 async def _candles(sym: str, days: int, interval: str = "5m") -> list:
     if not hooks["history"]:
@@ -811,13 +828,13 @@ class BacktestReq(BaseModel):
     end: dt.date
     spread_pct: float = Field(default=0.5, ge=0, le=10)
     unit: Literal["pts", "pct"] = "pts"
-    stop_mode: Literal["sweep", "points", "vwap"] = "sweep"
+    stop_mode: Literal["sweep", "points", "vwap", "rule"] = "sweep"
     exit_levels: Literal["strategy", "option_day"] = "strategy"              # Option chain tab: option_day = the option's own day low / high (option_backtest.py)
     buffer: float = Field(default=cs.BUFFER, ge=0, le=200)
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level", "sr"] = "points" if cs.TARGET_PTS else "none"
+    target_mode: Literal["none", "points", "rr", "level", "sr", "rule"] = "points" if cs.TARGET_PTS else "none"
     target_min: float = Field(default=30.0, gt=0, le=5000)
     target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
@@ -830,7 +847,8 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr"] = "cpr"
+    sr_rules: Literal["both", "1", "2"] = "both"
     trend_swing: int = Field(default=2, ge=1, le=10)
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"
@@ -922,7 +940,7 @@ async def _run(req: BacktestReq) -> None:
         all_trades.sort(key=lambda t: t["entry_t"])
         job["result"] = {"summary": summarise(all_trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
-                         "by_exit": group(all_trades, lambda t: t["why"]), "trades": all_trades, "missing": missing,
+                         "by_exit": group(all_trades, lambda t: t["why"]), "by_rule": by_rule(all_trades), "trades": all_trades, "missing": missing,
                          "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty, "tf": req.tf,
                                     "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, **vars(req.settings())}}
         job["progress"] = "done"
@@ -949,6 +967,8 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
         raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
+    if "rule" in (req.stop_mode, req.target_mode) and req.strategy != "vwap_sr":
+        raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
     if req.start > req.end:

@@ -255,3 +255,13 @@ test('option day high / low exits are described, and draw no underlying stop lin
   const d = tradeDrawing([{ dir: 1, signal_t: 1000, entry_t: 1300, entry: 100, stop: null, target: null, exit_stop: null, exit_t: 1600, points: 5, why: '15:15' }], candles);
   assert.deepEqual(d.segments.map(s => s.title), ['Entry']);
 });
+
+test('VWAP + support / resistance: its own words, time limit and VWAP stop', async () => {
+  const u = await import('../js/backtest-utils.js');
+  const p = { ...u.SLTP_DEFAULTS, ...u.SR_SETTINGS, strategy: 'vwap_sr', symbols: ['NIFTY 50'], start: '2026-12-01', end: '2026-12-08', today: new Date('2026-12-08') };
+  assert.equal(u.formProblem(p), null);
+  assert.match(u.formProblem({ ...p, strategy: 'cpr', stop_mode: 'sweep' }), /09:30 to 14:30/);
+  assert.equal(u.formProblem({ ...p, stop_mode: 'vwap' }), null);
+  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · the rule's stop · the rule's target · up to 10 trades a day, one open at a time · no new trades after 15:00");
+  assert.match(u.sltpText({ ...p, sr_rules: '2', target_mode: 'none' }), /^Rule 2 only .* no target/);
+});

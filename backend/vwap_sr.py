@@ -1,4 +1,4 @@
-"""VWAP + support / resistance signals, sent to Telegram. SIGNALS ONLY: nothing here places an order, paper or live.
+"""VWAP + support / resistance signals, sent to Telegram (the alerts place no order). The Backtest page runs the same rules (strategy "vwap_sr").
 
 On the 5-minute candles of every symbol in the auto-trader's scan list. Both rules are written for one direction and mirrored for the other.
 
@@ -60,30 +60,43 @@ def _swings(candles: list, key: str, span: int) -> list:
             if candles[j][key] == pick(x[key] for x in candles[j - span:j + span + 1])]
 
 
-def _tested(before: list, k: float) -> list:
-    """Prices where candles kept stopping: the top (and bottom) of RANGE candles that TESTS of them reached, with no close past it.
-    The first value found is kept, so a level does not creep along with a slow climb."""
+def _tested(candles: list, k: float) -> list:
+    """[(candles needed, price)] where candles kept stopping: the top (and bottom) of RANGE candles that TESTS of them reached, with no
+    close past it. The first value found is kept, so a level does not creep along with a slow climb."""
     out: list = []
-    for end in range(TESTS, len(before) + 1):
-        part = before[max(0, end - RANGE):end]
+    for end in range(TESTS, len(candles) + 1):
+        part = candles[max(0, end - RANGE):end]
         for sign, key in ((1, "h"), (-1, "l")):
             edge = sign * max(sign * c[key] for c in part)
             hits = sum(1 for c in part if sign * (edge - c[key]) <= TOUCH * k)
-            if hits >= TESTS and all(sign * (edge - c["c"]) > 0 for c in part) and not any(abs(edge - x) <= MERGE * k for x in out):
-                out.append(edge)
+            if hits >= TESTS and all(sign * (edge - c["c"]) > 0 for c in part) and not any(abs(edge - x) <= MERGE * k for _, x in out):
+                out.append((end, edge))
     return out
+
+
+class Levels:
+    """The levels of one series of candles (the last sessions, then today), as they were known after any number of them."""
+
+    def __init__(self, candles: list, prev_day: list, k: float):
+        self.k = k
+        self.tested = _tested(candles, k)
+        self.swings = _swings(candles, "h", SWING) + _swings(candles, "l", SWING)
+        self.prev = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)] if prev_day else []
+        self.seen: dict = {}
+
+    def after(self, n: int) -> list:
+        if n not in self.seen:
+            out = [p for end, p in self.tested if end <= n]
+            for p in sorted([p for j, p in self.swings if j + SWING < n] + self.prev, reverse=True):
+                if not any(abs(p - x) <= MERGE * self.k for x in out):
+                    out.append(p)
+            self.seen[n] = sorted(out)
+        return self.seen[n]
 
 
 def levels(before: list, prev_day: list, k: float) -> list:
     """Level prices known from `before` (the last sessions' candles up to now) and the previous day's high / low, merged."""
-    out = _tested(before, k)
-    others = [x for _, x in _swings(before, "h", SWING)] + [x for _, x in _swings(before, "l", SWING)]
-    if prev_day:
-        others += [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)]
-    for p in sorted(others, reverse=True):
-        if not any(abs(p - x) <= MERGE * k for x in out):
-            out.append(p)
-    return sorted(out)
+    return Levels(before, prev_day, k).after(len(before))
 
 
 def _rule1_up(today: list, vw: list, level_at, k: float) -> list:
@@ -156,18 +169,18 @@ def signals(candles: list, und: Optional[str]) -> list:
     history = [c for d in dates[-DAYS:-1] for c in days[d]]
     weighted = und not in ("NIFTY", "BANKNIFTY", None) and any(c.get("v") for c in today)
     vw = cb._vwap_line(today, weighted)
-    k = 1.0 if und == "NIFTY" else today[0]["o"] / 25000
+    k = 1.0 if und in ("NIFTY", "OPTION") else today[0]["o"] / 25000
 
-    out, seen = [], {}
+    out = []
     for flip in (False, True):                                                    # once as written, once upside down
         turn = _mirror if flip else (lambda c: c)
         bars, hist, prev = [turn(c) for c in today], [turn(c) for c in history], [turn(c) for c in prev_day]
         line = [-v for v in vw] if flip else vw
 
-        def level_at(i, bars=bars, hist=hist, prev=prev, seen=seen):
-            if (flip, i) not in seen:
-                seen[(flip, i)] = levels(hist + bars[:i], prev, k)
-            return seen[(flip, i)]
+        known = Levels(hist + bars, prev, k)
+
+        def level_at(i, known=known, base=len(hist)):
+            return known.after(base + i)
 
         for rule, direction in ((_rule1_up, 1), (_rule2_down, -1)):              # as written: Rule 1 buys CE, Rule 2 buys PE
             for s in rule(bars, line, level_at, k):

@@ -3,13 +3,13 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide, SR_SETTINGS } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { sr_rules: 'cbt-sr-rules', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -86,10 +86,14 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-trend')) e.style.display = trend ? '' : 'none';
   const simple = $('cbt-strategy').value === 'vwap_simple';          // breakout + follow-through: only the wait and the CPR gap
   for (const e of document.querySelectorAll('.cbt-simple')) e.style.display = simple ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend && $('cbt-strategy').value !== 'vwap_sr' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
-  const ve = $('cbt-vwap-entry').value, en = early || trend ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
+  const sr = $('cbt-strategy').value === 'vwap_sr';                  // its two rules: no entry options of the other strategies
+  for (const e of document.querySelectorAll('.cbt-sr')) e.style.display = sr ? '' : 'none';
+  for (const id of ['cbt-stop-mode', 'cbt-target-mode']) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !sr; }
+  for (const id of ['cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room']) $(id).closest('.fg').style.display = sr ? 'none' : '';
+  const ve = $('cbt-vwap-entry').value, en = early || trend || sr ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
 }
@@ -141,7 +145,22 @@ function resetSltp() {                                   // the live rules, show
   if (onChart) { applySltp({ ...SLTP_DEFAULTS, ...CHART_DISTANCES }); return; }
   const to = $('cbt-unit').value;
   for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
-  showSltp(); showUnit();
+  srSettings(); showSltp(); showUnit();
+}
+let wasSr = false;
+/** Picking VWAP + support / resistance sets its own stop, target, trades a day and last time; leaving it puts the usual ones back. */
+function srSettings() {
+  const sr = $('cbt-strategy').value === 'vwap_sr';
+  if (sr) {
+    for (const [k, v] of Object.entries(SR_SETTINGS)) setField(SLTP_IDS[k], v);
+    $('cbt-opt-exits').value = 'strategy';
+  } else if (wasSr) {
+    const vw = $('cbt-strategy').value !== 'cpr';
+    setField('cbt-stop-mode', vw ? 'vwap' : 'sweep'); setField('cbt-target-mode', SLTP_DEFAULTS.target_mode);
+    setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-last', SLTP_DEFAULTS.last_signal);
+    $('cbt-opt-exits').value = 'option_day';
+  }
+  wasSr = sr;
 }
 function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
 
@@ -163,6 +182,7 @@ function applyState(s) {
   put('cbt-spread', s.spread_pct); put('cbt-lots', s.lots); put('cbt-lot-qty', s.lot_qty); put('cbt-tf', s.tf); put('cbt-strategy', s.strategy);
   for (const [k, id] of Object.entries(SLTP_IDS)) put(id, s[k]);                 // the unit too: the numbers were saved in that unit
   unitNow = $('cbt-unit').value;
+  wasSr = $('cbt-strategy').value === 'vwap_sr';
   showSltp(); showUnit();
 }
 let presets = [];
@@ -277,7 +297,7 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
@@ -289,7 +309,7 @@ function render() {
   const covers = !mode ? '' : `Option prices exist only for listed contracts${o.from ? `: ${mode === 'chart' ? 'the days tested start on' : 'the first priced trade is on'} ${o.from}` : ''}. ${o.unpriced ? `${o.unpriced} trade${o.unpriced > 1 ? 's' : ''} had no option price and ${o.unpriced > 1 ? 'are' : 'is'} left out. ` : ''}${o.no_levels ? `${o.no_levels} not taken: no day low below the option's entry price. ` : ''}${o.overlap ? `${o.overlap} signal${o.overlap > 1 ? 's' : ''} skipped while an option trade was open. ` : ''}`;
   DOM.setText('cbt-verdict', covers + (s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.'));
   $('cbt-sym').innerHTML = table(r.by_symbol, 'Symbol');
-  $('cbt-side').innerHTML = table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
+  $('cbt-side').innerHTML = (r.by_rule?.length ? table(r.by_rule, 'Rule') : '') + table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
   $('cbt-month').innerHTML = table([...r.by_month].reverse(), 'Month');
   equity(); trades();
   shown = -1; chartTrade(r.trades.length - 1);                       // the newest trade
@@ -315,7 +335,7 @@ function trades() {
   page = Math.min(Math.max(1, page), pages);
   const tm = s => new Date(s * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
   $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(contractTitle(t.sym))}${t.contract ? `<div class="sc-s">${t.contract === t.sym ? '' : `${DOM.esc(contractTitle(t.contract))} · `}₹${num(t.entry_prem)} → ₹${num(t.exit_prem)}${t.opt_stop != null ? ` · stop ₹${num(t.opt_stop)}, target ${t.opt_target == null ? 'none' : `₹${num(t.opt_target)}`}` : ''}</div>` : ''}</td>
-    <td class="${tradeSide(t) === 'CE' ? 'up' : 'down'}">BUY ${tradeSide(t)}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${t.stop == null ? '--' : num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
+    <td class="${tradeSide(t) === 'CE' ? 'up' : 'down'}">BUY ${tradeSide(t)}${t.rule ? `<div class="sc-s">Rule ${t.rule}</div>` : ''}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${t.stop == null ? '--' : num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
     <td>${tm(t.exit_t)}</td><td>${num(t.exit)}</td><td>${DOM.esc(t.why)}</td><td class="${cls(t.points)}">${num(t.points)}</td><td class="${cls(t.pnl)}">${rupees(t.pnl)}</td></tr>`).join('')
     || '<tr><td colspan="13" class="empty-cell">No trades</td></tr>';
   DOM.setText('cbt-page', `Page ${page} of ${pages} (newest first)`);
@@ -362,6 +382,7 @@ export function initBacktest() {
   $('cbt-r2-on').onchange = $('cbt-flat-on').onchange = showSltp;
   $('cbt-strategy').onchange = () => {                            // the VWAP strategy starts with its own stop, the CPR sweep with the sweep's
     const vw = $('cbt-strategy').value !== 'cpr';
+    srSettings();
     if (vw && $('cbt-stop-mode').value === 'sweep') $('cbt-stop-mode').value = 'vwap';
     if (!vw && $('cbt-stop-mode').value === 'vwap') $('cbt-stop-mode').value = 'sweep';
     showSltp();

@@ -119,3 +119,37 @@ def test_the_alert_switches_can_be_turned_off():
     body = main.NotifySettings(enabled=True, vwap_sr=False, trend=False, premarket=False)
     cfg = notify.clean_settings(body.model_dump())
     assert (cfg["vwap_sr"], cfg["trend"], cfg["premarket"]) == (False, False, False)
+
+
+# ───── the Backtest page runs the same rules ─────
+def backtest(rows, **settings):
+    import cpr_backtest as cb
+    two_days = day(dt.date(2026, 12, 4), [(24900, 24910, 24890, 24900)] * 20) + PREV
+    cfg = cb.Settings(strategy="vwap_sr", stop_mode="rule", target_mode="rule", max_trades=10, last_signal="15:00", room_min=10, **settings)
+    return cb.simulate(two_days + day(TODAY, rows), "NIFTY", 65, 0.5, TODAY, TODAY, cfg)["trades"]
+
+
+def test_backtest_enters_at_the_next_open_with_the_rules_stop_and_target():
+    rows = SWEEP + [(25134, 25136, 25100, 25105), (25105, 25106, 25040, 25045)]
+    t = [x for x in backtest(rows) if x["rule"] == 2][0]
+    assert (t["dir"], t["entry"], t["stop"], t["target"]) == (-1, 25134, 25200, 25050)
+    assert (t["why"], t["exit"], t["points"]) == ("Target", 25050, 84)
+
+
+def test_backtest_can_run_one_rule_and_swap_the_stop():
+    rows = RETEST + [(25071, 25075, 25000, 25005)]
+    assert [t["rule"] for t in backtest(rows)] == [1]
+    assert backtest(rows, sr_rules="2") == []
+    import cpr_backtest as cb
+    cfg = cb.Settings(strategy="vwap_sr", stop_mode="points", stop_pts=15, target_mode="none", max_trades=10)
+    two_days = day(dt.date(2026, 12, 4), [(24900, 24910, 24890, 24900)] * 20) + PREV
+    (t,) = cb.simulate(two_days + day(TODAY, rows), "NIFTY", 65, 0.5, TODAY, TODAY, cfg)["trades"]
+    assert (t["stop"], t["target"]) == (25071 - 15, None)
+
+
+def test_the_rules_own_stop_is_refused_for_other_strategies():
+    import main
+    from fastapi.testclient import TestClient
+    body = {"symbols": ["NIFTY 50"], "start": "2026-12-01", "end": "2026-12-08", "strategy": "cpr", "stop_mode": "rule"}
+    r = TestClient(main.app).post("/api/cpr/backtest", json=body)
+    assert r.status_code == 422 and "support / resistance" in r.json()["detail"]

@@ -109,7 +109,7 @@ def _result(req, trades: list, missing: list, sizes: dict, extra: dict) -> dict:
     per = {s: cb.summarise([t for t in trades if t["sym"] == s]) for s in dict.fromkeys(t["sym"] for t in trades)}
     side = lambda t: "BUY " + (t.get("side") or ("CE" if t["dir"] > 0 else "PE"))
     return {"summary": cb.summarise(trades), "by_symbol": [{"key": s, **v} for s, v in per.items()],
-            "by_month": cb.group(trades, lambda t: t["day"][:7]), "by_side": cb.group(trades, side), "by_exit": cb.group(trades, lambda t: t["why"]),
+            "by_month": cb.group(trades, lambda t: t["day"][:7]), "by_side": cb.group(trades, side), "by_exit": cb.group(trades, lambda t: t["why"]), "by_rule": cb.by_rule(trades),
             "trades": trades, "missing": missing,
             "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct,
                        "lots": req.lots, "lot_qty": req.lot_qty, "tf": 5, "lot_sizes": sizes, **vars(req.settings()),
