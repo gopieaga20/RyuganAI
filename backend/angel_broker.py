@@ -603,8 +603,29 @@ _CHUNK_DAYS = {
     "ONE_HOUR": 360, "ONE_DAY": 1800, "ONE_WEEK": 1800,
 }
 _CALL_GAP_S = 3.0          # pause between calls (Angel throttles hard, even at ~1 call per second)
-_THROTTLE_WAIT_S = 10.0    # wait after an "exceeding access rate" reply (grows with each retry)
-_THROTTLE_RETRIES = 4
+_THROTTLE_WAIT_S = 2.0     # wait after an "exceeding access rate" reply, doubled each retry (2, 4, 8, 16, 32 s)
+_THROTTLE_RETRIES = 5
+_MIN_GAP_S = 0.4           # between any two candle calls of the whole app (Angel allows 3 a second, 180 a minute)
+_pace_lock = threading.Lock()
+_next_call_at = 0.0
+_nap = time.sleep          # bound here so the tests' fake sleep only records the waits above
+
+
+def _pace():
+    """Hold a candle call until its turn: the scanner, charts and strategies ask at the same moment and Angel refuses a burst."""
+    global _next_call_at
+    with _pace_lock:
+        now = time.monotonic()
+        turn = max(now, _next_call_at)
+        _next_call_at = turn + _MIN_GAP_S
+    if turn > now:
+        _nap(turn - now)
+
+
+def _refused(info, attempt):
+    wait = _THROTTLE_WAIT_S * 2 ** attempt
+    print(f"Angel candle call refused (rate limit): token {info['token']}, try {attempt + 1}, again in {wait:.0f}s", flush=True)
+    time.sleep(wait)
 
 
 def _parse_candle_rows(rows):
@@ -625,12 +646,13 @@ def _fetch_window(client, info, angel_interval, start, end):
               "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
     last = None
     for attempt in range(_THROTTLE_RETRIES + 1):
+        _pace()
         try:
             res = call_angel("getCandleData", historicDataParams=params)
         except Exception as e:
             last = str(e)
             if "access rate" in last.lower() or "exceeding" in last.lower():
-                time.sleep(_THROTTLE_WAIT_S * (attempt + 1))
+                _refused(info, attempt)
                 continue
             return None, last
         if res and res.get("status"):
@@ -640,7 +662,7 @@ def _fetch_window(client, info, angel_interval, start, end):
             invalidate_session()
             return None, last
         if "access rate" in last.lower() or "exceeding" in last.lower():
-            time.sleep(_THROTTLE_WAIT_S * (attempt + 1))
+            _refused(info, attempt)
             continue
         return [], last            # e.g. "no data" for this window: treat as empty, keep going
     return None, last

@@ -2313,6 +2313,43 @@ _OPTION_CHART_DAYS = {
 _ANGEL_INTRADAY = {"1m", "5m", "15m", "30m", "1h"}
 
 
+# Candles shown on option charts are remembered, so a contract looked at before appears at once and Angel is asked less. Only the charts use this:
+# strategies and the auto-trader always fetch their own.
+_CHART_FRESH_S = 20.0          # served as they are
+_CHART_STALE_S = 600.0         # served at once, refreshed behind the page (live prices keep the last candle moving meanwhile)
+_CHART_KEEP = 150
+_chart_store: dict = {}        # (symbol, interval, days) -> (stored_at, candles)
+_chart_fetching: dict = {}     # the same key -> the one request in progress
+
+
+async def _chart_candles(symbol: str, interval: str, days: int) -> Optional[list]:
+    key = (symbol, interval, days)
+    hit = _chart_store.get(key)
+    age = time.monotonic() - hit[0] if hit else None
+    if hit and age < _CHART_FRESH_S:
+        return hit[1]
+
+    async def fetch():
+        try:
+            got = await asyncio.to_thread(get_angel_historical, symbol, interval, days)
+            if got:
+                _chart_store.pop(key, None)
+                _chart_store[key] = (time.monotonic(), got)
+                while len(_chart_store) > _CHART_KEEP:
+                    _chart_store.pop(next(iter(_chart_store)))
+            return got
+        except Exception as e:
+            print(f"[WARN] chart candles {symbol}: {e}")
+            return None
+        finally:
+            _chart_fetching.pop(key, None)
+
+    task = _chart_fetching.get(key) or _chart_fetching.setdefault(key, asyncio.create_task(fetch()))
+    if hit and age < _CHART_STALE_S:
+        return hit[1]
+    return await asyncio.shield(task) or (hit[1] if hit else None)        # refused: older candles beat none
+
+
 async def _option_chart(symbol: str, interval: str, range_: str) -> dict:
     """Candles for a real option contract from Angel, shaped like Yahoo's chart JSON.
     Angel has no weekly/monthly history for contracts (and they only live weeks anyway),
@@ -2322,7 +2359,7 @@ async def _option_chart(symbol: str, interval: str, range_: str) -> dict:
     days = _OPTION_CHART_DAYS.get(range_, 30)
     if interval in _ANGEL_INTRADAY:
         days = min(days, 60)  # keep within Angel's intraday history limits
-    candles = await asyncio.to_thread(get_angel_historical, symbol, interval, days)
+    candles = await _chart_candles(symbol, interval, days)
     if not candles:
         raise HTTPException(
             status_code=503,

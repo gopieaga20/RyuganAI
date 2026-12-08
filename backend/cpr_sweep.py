@@ -244,6 +244,9 @@ async def record_auto(pool, und: str, result: dict, contract: str, position_id: 
 
 
 # ───────────── one answer per symbol: Dashboard, scanner, auto-trader ─────────────
+NIFTY_ONLY = "The CPR sweep runs on the Nifty only"
+
+
 def describe(sym: str, und: str, candles: list, now: dt.datetime) -> dict:
     """What the rules say about one symbol now. `call` is BUY CE / BUY PE only while the signal candle is the one that just closed;
     afterwards the day's signal is described in `note`. candles: completed 5-minute candles, several sessions."""
@@ -251,7 +254,7 @@ def describe(sym: str, und: str, candles: list, now: dt.datetime) -> dict:
     if not candles:
         return base
     if und != UNDERLYING:                                              # Nifty only: no stock / other index calls
-        return {**base, "ok": True, "price": candles[-1]["c"], "candle_ts": candles[-1]["t"] * 1000, "note": "The CPR sweep runs on the Nifty only"}
+        return {**base, "ok": True, "price": candles[-1]["c"], "candle_ts": candles[-1]["t"] * 1000, "note": NIFTY_ONLY}
     today = now.date()
     day = today if _ist(candles[-1]).date() == today else _ist(candles[-1]).date()
     r = evaluate(candles, day, weighted=und != UNDERLYING)
@@ -287,6 +290,8 @@ def describe(sym: str, und: str, candles: list, now: dt.datetime) -> dict:
 
 
 async def signal(sym: str, und: Optional[str], now: Optional[dt.datetime] = None, fetch: Optional[Callable] = None) -> dict:
+    if (und or sym) != UNDERLYING:          # nothing to work out, so no candle request: the broker limits them and the watchlist is long
+        return {"sym": sym, "ok": True, "rule": "cpr", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None, "note": NIFTY_ONLY}
     now = now or autotrader.now_ist()
     candles = await _latest_candles(now.timestamp(), fetch) if autotrader.market_open(now) else completed(await fetch() or [], now.timestamp())
     return describe(sym, und or sym, candles, now)

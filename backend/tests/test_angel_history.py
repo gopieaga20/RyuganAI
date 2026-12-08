@@ -93,3 +93,15 @@ def test_index_symbols_use_the_built_in_index_tokens(setup, monkeypatch):
     c.calls.clear()
     assert ab.get_historical("^BSESN", "15m", days=30)
     assert c.calls[0]["symboltoken"] == "99919000" and c.calls[0]["exchange"] == "BSE"
+
+
+def test_candle_calls_of_the_whole_app_are_spaced(monkeypatch):
+    clock, naps = {"t": 100.0}, []
+    monkeypatch.setattr(ab.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(ab, "_nap", naps.append)
+    monkeypatch.setattr(ab, "_next_call_at", 0.0)
+    ab._pace(); ab._pace(); ab._pace()                        # three callers at the same moment
+    assert [round(n, 2) for n in naps] == [ab._MIN_GAP_S, 2 * ab._MIN_GAP_S]
+    clock["t"] += 5
+    ab._pace()
+    assert len(naps) == 2                                     # quiet since: no wait

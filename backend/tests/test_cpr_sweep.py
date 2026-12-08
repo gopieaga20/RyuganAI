@@ -303,3 +303,11 @@ def test_the_nifty_paper_trade_can_use_the_options_own_day_low_and_high(monkeypa
     monkeypatch.setattr(cs, "_by_option", yes)
     assert asyncio.run(cs.check(None, now)) == "opened"
     assert opened[0][3:] == (90, 150, "Option day low 90.00, target 150.00") and rows[D2]["opt_exit"] is True
+
+
+def test_other_symbols_are_answered_without_asking_the_broker_for_candles():
+    async def fetch():
+        raise AssertionError("no candle request for a symbol the rule does not run on")
+    for sym, und in (("RELIANCE", "RELIANCE"), ("BANK NIFTY", "BANKNIFTY"), ("INDIA VIX", None)):
+        r = asyncio.run(cs.signal(sym, und, fetch=fetch))
+        assert (r["ok"], r["call"], r["note"]) == (True, "WAIT", cs.NIFTY_ONLY)
