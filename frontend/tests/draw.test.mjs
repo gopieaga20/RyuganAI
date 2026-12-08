@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeToLogical, logicalToTime, distanceTo, moved } from '../js/draw-utils.js';
+import { timeToLogical, logicalToTime, distanceTo, moved, barOf, endsOf, coordinateAt } from '../js/draw-utils.js';
 
 const times = [0, 300, 600, 900, 90000];                       // a night between the last two bars
 
@@ -30,4 +30,38 @@ test('moving a drawing shifts both ends by bars and price', () => {
   const s = moved({ id: '1', type: 'trend', a: { time: 0, price: 10 }, b: { time: 300, price: 20 } }, times, 1, 5);
   assert.deepEqual([s.a, s.b], [{ time: 300, price: 15 }, { time: 600, price: 25 }]);
   assert.equal(moved({ type: 'hline', a: { time: 0, price: 10 } }, times, 0, -1).b, undefined);
+});
+
+// chart times are India time, so Date.UTC reads as the clock on the axis
+const at = (day, h, m = 0) => Date.UTC(2026, 11, day, h, m) / 1000;                 // 7 Dec 2026 is a Monday
+const five = [at(7, 15, 20), at(7, 15, 25), at(8, 9, 15), at(8, 9, 20), at(8, 9, 25)];
+
+test('a point sits on the candle that contains its time', () => {
+  assert.equal(barOf(five, at(8, 9, 20)), 3);
+  assert.equal(barOf(five, at(8, 9, 24)), 3);                       // a 1-minute point inside the 09:20 candle
+  assert.equal(barOf(five, at(7, 15, 29)), 1);                      // the day's last candle, not the next morning's
+  assert.equal(barOf(five, at(8, 0, 0)), 2);                        // a daily chart's stamp: that date's first candle
+  const daily = [at(4, 9, 15), at(7, 9, 15), at(8, 9, 15)];
+  assert.equal(barOf(daily, at(7, 14, 37)), 1);                     // Monday afternoon is Monday's candle
+  assert.equal(barOf([], 5), null);
+});
+
+test('two ends in one candle keep their places inside it', () => {
+  assert.deepEqual(endsOf(five, { time: at(8, 9, 16) }, { time: at(8, 9, 22) }), [2, 3]);
+  const [a, b] = endsOf(five, { time: at(8, 9, 21) }, { time: at(8, 9, 24) });
+  assert.ok(a > 3 && b > a && b < 4);
+});
+
+test('the library places whole bars only, so a fraction is worked out between two', () => {
+  const whole = i => (Number.isInteger(i) ? 100 + i * 10 : 0);      // as lightweight-charts 4.2 answers
+  assert.equal(coordinateAt(3, whole), 130);
+  assert.equal(coordinateAt(3.4, whole), 134);
+  assert.equal(coordinateAt(-1.5, whole), 85);
+});
+
+test('older than the loaded bars, nights and weekends are not counted', () => {
+  assert.equal(timeToLogical(five, at(7, 15, 0)), -4);              // 20 minutes before the first candle
+  assert.equal(timeToLogical(five, at(4, 15, 20)), -75);            // Friday, same time: one session of 75 candles, not a weekend of them
+  assert.equal(logicalToTime(five, -75), at(4, 15, 20));
+  assert.equal(timeToLogical(five, logicalToTime(five, 80)), 80);   // and past the last candle
 });

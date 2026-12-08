@@ -3,7 +3,7 @@
    Pick a tool and click (twice for two-point shapes); click a drawing to select it, drag it or its ends to move it, Delete removes it.
    Drawings are kept in this browser per symbol, so the same symbol shows them on every chart and timeframe. Drawn as a series primitive,
    so they follow every scroll and zoom. Nothing here touches orders or strategies. */
-import { ONE_POINT, FIB_LEVELS, timeToLogical, logicalToTime, distanceTo, moved } from './draw-utils.js';
+import { ONE_POINT, FIB_LEVELS, logicalToTime, distanceTo, moved, endsOf, coordinateAt } from './draw-utils.js';
 
 const KEY = 'ui.draw.', COLOR = '#3b82f6', PICKED = '#f59e0b', NEAR = 7;
 const svg = body => `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${body}</svg>`;
@@ -35,11 +35,14 @@ export function attachDrawing(chart, series, el) {
   };
 
   /* pixels <-> time and price */
-  const toXY = (pt, all) => {
-    const logical = timeToLogical(all, pt.time);
-    const x = logical == null ? null : chart.timeScale().logicalToCoordinate(logical);
+  const toXY = (pt, logical) => {
+    const x = logical == null ? null : coordinateAt(logical, i => chart.timeScale().logicalToCoordinate(i));
     const y = series.priceToCoordinate(pt.price);
     return x == null || y == null ? null : { x, y };
+  };
+  const ends = (s, all) => {                                   // [a, b] of a drawing in pixels
+    const [la, lb] = endsOf(all, s.a, s.b);
+    return [toXY(s.a, la), s.b ? toXY(s.b, lb) : null];
   };
   const toPoint = p => {
     const logical = chart.timeScale().coordinateToLogical(p.x), price = series.coordinateToPrice(p.y);
@@ -48,7 +51,7 @@ export function attachDrawing(chart, series, el) {
   function hit(p) {
     const all = times();
     for (const s of [...shapes].reverse()) {
-      const a = toXY(s.a, all), b = s.b ? toXY(s.b, all) : null;
+      const [a, b] = ends(s, all);
       if (!a || (s.b && !b)) continue;
       const end = [['a', a], ['b', b]].find(([, q]) => q && Math.hypot(p.x - q.x, p.y - q.y) <= NEAR);
       if (end && !ONE_POINT.has(s.type)) return { shape: s, end: end[0] };
@@ -64,7 +67,7 @@ export function attachDrawing(chart, series, el) {
     const list = [...shapes];
     if (first && hover) list.push({ id: 'preview', type: tool, a: first, b: hover });
     for (const s of list) {
-      const a = toXY(s.a, all), b = s.b ? toXY(s.b, all) : null;
+      const [a, b] = ends(s, all);
       if (!a || (s.b && !b)) continue;
       const on = s.id === picked;
       g.strokeStyle = g.fillStyle = on ? PICKED : COLOR;
