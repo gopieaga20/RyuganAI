@@ -257,3 +257,49 @@ def test_nifty_only_other_symbols_get_no_call(first_rules):
     for sym, und in (("RELIANCE", "RELIANCE"), ("BANK NIFTY", "BANKNIFTY")):
         d = cs.describe(sym, und, m, now)                                    # the same candles that give the Nifty a call
         assert d["call"] == "WAIT" and d["ok"] is True and "Nifty only" in d["note"] and d["price"] == m[-1]["c"]
+
+
+def test_the_auto_trader_can_use_the_options_own_day_low_and_high():
+    recorded = []
+    now = dt.datetime(2026, 12, 8, 10, 0, tzinfo=IST)
+    earlier = int(now.timestamp()) - 600
+
+    async def sig(sym):
+        return {"sym": sym, "ok": True, "rule": "cpr", "call": "BUY CE", "confidence": 0, "score": None, "price": 1000.0, "stop": 995.0, "risk": 5.0, "candle_ts": 1}
+
+    async def ltp(sym):
+        return 20.0
+
+    async def record(*a, **k):
+        recorded.append(k)
+    candles = [{"t": earlier, "o": 18, "h": 26, "l": 15, "c": 19}]
+
+    async def option_candles(sym):
+        return candles
+    deps = at.Deps(fetch_candles=None, fetch_headlines=None, fetch_ltp=ltp, get_lot_size=lambda u: 500, signal=sig, record_signal_trade=record, option_candles=option_candles,
+                   get_contracts=lambda u: [{"symbol": f"{u}29DEC261000CE", "strike": 1000, "type": "CE", "expiry": "29DEC2026"}])
+    cfg = {**at.merge_settings(None), "universe": ["RELIANCE"], "auto_stocks": True}
+    store = RuleStore()
+    asyncio.run(at.run_cycle(store, cfg, deps, now=now))
+    assert store.placed[0][3:] == (15, 26, "MIS", "Option day low 15.00, target 26.00") and recorded == [{"by_option": True}]
+    candles.clear()                                                          # no option candles: no order
+    store = RuleStore()
+    out = asyncio.run(at.run_cycle(store, cfg, deps, now=now))
+    assert store.placed == [] and "no day low" in out[0]["detail"]
+
+
+def test_the_nifty_paper_trade_can_use_the_options_own_day_low_and_high(monkeypatch, first_rules):
+    rows, opened, m = {}, [], market()
+    fake_store(monkeypatch, rows)
+    hooks(monkeypatch, opened, m)
+    now = dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST)
+
+    async def option_candles(sym):
+        return [{"t": int(now.timestamp()) - 900, "o": 110, "h": 150, "l": 90, "c": 115}]
+
+    async def yes(pool):
+        return True
+    monkeypatch.setitem(cs.hooks, "option_candles", option_candles)
+    monkeypatch.setattr(cs, "_by_option", yes)
+    assert asyncio.run(cs.check(None, now)) == "opened"
+    assert opened[0][3:] == (90, 150, "Option day low 90.00, target 150.00") and rows[D2]["opt_exit"] is True

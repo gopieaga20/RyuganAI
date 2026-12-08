@@ -51,7 +51,8 @@ def run(monkeypatch, fn, history, **req):
         pass
 
     monkeypatch.setattr(asyncio, "sleep", no_wait)
-    monkeypatch.setattr(autotrader, "now_ist", lambda: dt.datetime(2026, 11, 10, 12, 0, tzinfo=IST))
+    real = autotrader.now_ist
+    monkeypatch.setattr(autotrader, "now_ist", lambda ts=None: dt.datetime(2026, 11, 10, 12, 0, tzinfo=IST) if ts is None else real(ts))
     monkeypatch.setattr(cb, "hooks", {"history": hist, "lot": lambda u: 65, "active": None, "contracts": lambda u: CHAIN})
     req = cb.BacktestReq(start=dt.date(2026, 11, 1), end=dt.date(2026, 11, 10), strategy="vwap_simple", stop_mode="points", stop_pts=50, target_mode="none",
                          room_min=0, simple_gap=0, spread_pct=0, **req)
@@ -84,3 +85,44 @@ def test_chart_mode_buys_a_rising_premium_only(monkeypatch):
 def test_a_point_on_an_option_chart_is_a_premium_point():
     assert cb.scale("OPTION", 250.0, cb.Settings()) == 1.0
     assert cb.scale("OPTION", 250.0, cb.Settings(unit="pct")) == 2.5
+
+
+def opt(hh, mm, o, h, l, c):
+    return bar(3, hh, mm, o, h, l, c)
+
+
+def walk(*after):
+    """A contract that traded 8..14 before a 10:00 entry at 10, then `after`."""
+    candles = [opt(9, 15, 10, 14, 9, 11), opt(9, 55, 11, 11, 8, 10), *after]
+    return ob.exit_on_option({c["t"]: c for c in candles}, opt(10, 0, 0, 0, 0, 0)["t"], 10.0)
+
+
+def test_option_levels_are_the_day_low_and_high_before_the_entry():
+    t = opt(10, 0, 0, 0, 0, 0)["t"]
+    earlier = [bar(2, 15, 0, 5, 40, 1, 5), opt(9, 15, 10, 14, 9, 11), opt(9, 55, 11, 11, 8, 10), opt(10, 0, 10, 30, 2, 12)]
+    assert autotrader.option_exit_levels(earlier, t, 10.0) == {"stop": 8, "target": 14}       # neither yesterday nor the entry candle counts
+    assert autotrader.option_exit_levels(earlier, t, 14.0) == {"stop": 8, "target": None}     # already at the high
+    assert autotrader.option_exit_levels(earlier, t, 8.0) is None                              # at the low: no room for a stop
+    assert autotrader.option_exit_levels(earlier[:1], t, 10.0) is None                         # nothing traded earlier today
+
+
+def test_an_option_trade_ends_at_its_own_stop_target_or_1515():
+    assert walk(opt(10, 0, 10, 12, 9, 11), opt(10, 5, 11, 15, 10, 14))["why"] == "Target"
+    assert walk(opt(10, 0, 10, 15, 7, 11)) | {"exit_t": 0} == {"stop": 8, "target": 14, "exit": 8, "exit_t": 0, "why": "SL"}      # both touched: the stop
+    assert walk(opt(10, 0, 7, 7, 6, 6))["exit"] == 7                                           # opened below the stop: filled at the open
+    x = walk(opt(10, 0, 10, 12, 9, 11), opt(15, 15, 12, 13, 11, 12))
+    assert (x["why"], x["exit"]) == ("15:15", 12)
+
+
+def test_premium_mode_can_exit_on_the_options_own_levels(monkeypatch):
+    option = [{**c, "o": c["o"] / 10, "h": c["h"] / 10, "l": c["l"] / 10, "c": c["c"] / 10} for c in CANDLES]
+    r = run(monkeypatch, ob.run_premium, lambda s: option if s.endswith("CE") else CANDLES, symbols=["NIFTY 50"], option_mode="premium", exit_levels="option_day")
+    t = r["trades"][0]
+    assert (t["opt_stop"], t["opt_target"], t["stop"]) == (9.6, 10.9, None)                    # the 09:35 candle's high; the underlying's own stop is gone
+    assert r["params"]["exit_levels"] == "option_day" and r["options"]["no_levels"] == 0
+
+
+def test_chart_mode_can_exit_on_the_options_own_levels(monkeypatch):
+    r = run(monkeypatch, ob.run_chart, lambda s: CANDLES, contracts=["NIFTY08DEC26100CE"], option_mode="chart", exit_levels="option_day")
+    t = r["trades"][0]
+    assert (t["entry"], t["stop"], t["target"]) == (108, 96, 109)

@@ -59,6 +59,7 @@ DEFAULTS = {
     "entry_to_min": 14 * 60 + 30,
     "min_days_to_expiry": 1,         # skip contracts that expire today
     "universe": DEFAULT_UNIVERSE,
+    "exit_levels": "option_day",     # a rule call's exits: option_day = the option's own day low (stop) and day high (target); strategy = the underlying's levels
     "symbols": {},                   # per-underlying overrides, e.g. {"RELIANCE": {"sl_pct": .2, "tp_pct": .4, "lots": 2, "enabled": true}}
 }
 
@@ -78,7 +79,7 @@ def default_enabled(cfg: dict, und) -> bool:
 # What the user can change (Paper Trading page -> Settings). Everything else always comes from the code defaults above.
 USER_KEYS = {"enabled", "min_confidence", "max_positions", "max_trades_per_day", "universe", "sl_pct", "tp_pct", "lots", "symbols",
              "nifty_max_per_day", "stock_max_per_day", "product", "max_same_direction", "max_stops_per_day", "nifty_agree",
-             "premium_per_trade", "sl_cooldown_min", "auto_stocks"}
+             "premium_per_trade", "sl_cooldown_min", "auto_stocks", "exit_levels"}
 PRODUCTS = ("INTRADAY", "CARRYFORWARD")
 SQUAREOFF_MIN = 15 * 60 + 15      # INTRADAY auto positions are closed from 15:15 IST
 # The first version of the settings row saved the WHOLE config (including old stop/target values), so when it is migrated
@@ -201,6 +202,19 @@ def pick_contract(contracts: list, spot: float, today: dt.date, opt_type: str, m
     return min(pool, key=lambda c: (abs(c["strike"] - spot), c["strike"]))
 
 
+def option_exit_levels(candles: list, before_t: int, entry: float) -> Optional[dict]:
+    """Stop and target for a bought option from its own 5-minute candles {t, o, h, l, c}: the lowest low and the highest high of the entry's day in the candles
+    before `before_t`. target None when the entry is already at or above that high. None (no trade) with no earlier candle that day, or an entry at or below the low."""
+    day = now_ist(before_t).date()
+    earlier = [c for c in candles if c["t"] < before_t and now_ist(c["t"]).date() == day]
+    if not earlier:
+        return None
+    low, high = min(c["l"] for c in earlier), max(c["h"] for c in earlier)
+    if low >= entry:
+        return None
+    return {"stop": round(low, 2), "target": round(high, 2) if high > entry else None}
+
+
 def direction_of_contract(symbol: str) -> int:
     """+1 for a call option (bets up), -1 for a put (bets down), 0 if unknown."""
     s = (symbol or "").upper()
@@ -279,7 +293,8 @@ class Deps:
     call_rule: str = "checklist"                                          # 'checklist' (default), 'all' = every switched-on part agrees, 'score' = sum of votes +-3
     fetch_pcr: Optional[Callable[[str], Awaitable[Optional[float]]]] = None   # underlying -> live open-interest PCR (None: the PCR part is left out)
     signal: Optional[Callable[[str], Awaitable[dict]]] = None                 # symbol -> the installed rule's answer (cpr_sweep); None: the vote slot
-    record_signal_trade: Optional[Callable[..., Awaitable[None]]] = None       # (und, result, contract, position id, qty, premium) after an order on it
+    record_signal_trade: Optional[Callable[..., Awaitable[None]]] = None       # (und, result, contract, position id, qty, premium[, by_option]) after an order on it
+    option_candles: Optional[Callable[[str], Awaitable[list]]] = None          # contract -> its recent 5-minute candles (exit_levels "option_day")
 
 
 class Store:
@@ -468,7 +483,15 @@ async def _order(store: Store, cfg: dict, deps: Deps, r: dict, now: dt.datetime,
     qty = order_qty(und, lot, cfg, ltp)
     sp = symbol_params(cfg, und)
     rule = r.get("rule") == "cpr"
-    if rule:            # exits follow the underlying (cpr_sweep.watch): the premium stop and target are placed where they cannot fire; same day only
+    by_option = rule and cfg.get("exit_levels") == "option_day" and deps.option_candles is not None
+    if by_option:       # exits on the option's own price: its day low and high so far (the premium watcher closes it; 15:15 at the latest)
+        lv = option_exit_levels(await deps.option_candles(contract["symbol"]) or [], int(now.timestamp()) // 300 * 300, ltp)
+        if not lv:
+            return {"action": "SKIP", "detail": f"no day low below {ltp:.2f} for {contract['symbol']} (no candles yet, or it is at the low)"}
+        sl, tp = lv["stop"], lv["target"] or round(ltp * 50, 2)
+        words = f"target {lv['target']:.2f}" if lv["target"] is not None else "no target (already at the day's high)"
+        product, extra, terms = "MIS", {"setup": f"Option day low {sl:.2f}, {words}"}, f"SL {sl} (day low), {words}, else exit 15:15"
+    elif rule:          # exits follow the underlying (cpr_sweep.watch): the premium stop and target are placed where they cannot fire; same day only
         tgt = f", target {r['target']:,.2f}" if r.get("target") is not None else ""
         sl, tp, product, extra = 0.05, round(ltp * 50, 2), "MIS", {"setup": f"{und} stop {r['stop']:,.2f}{tgt}"}
         terms = f"{und} stop {r['stop']:,.2f}{tgt}, else exit 15:15"
@@ -482,7 +505,7 @@ async def _order(store: Store, cfg: dict, deps: Deps, r: dict, now: dt.datetime,
     except Exception as e:
         return {"action": "SKIP", "detail": f"order refused: {getattr(e, 'detail', e)}"}
     if rule and deps.record_signal_trade:
-        await deps.record_signal_trade(und, r, contract["symbol"], pid, qty, ltp)
+        await deps.record_signal_trade(und, r, contract["symbol"], pid, qty, ltp, **({"by_option": True} if by_option else {}))
     return {"action": "ORDER", "detail": f"{contract['symbol']} x{qty} @ {ltp:.2f} ({terms}, margin {margin:,.0f})",
             "position_id": pid}
 

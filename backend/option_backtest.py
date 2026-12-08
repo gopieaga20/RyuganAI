@@ -5,6 +5,10 @@
   "chart":   the strategy's rules run on one option contract's own candles; buy only (a signal for a falling premium is ignored). Distances are premium
              points (or % of the premium).
 
+Exit levels "option_day" (both modes): the stop is the option's lowest price of the day before the entry and the target its highest; already at or above that high
+means no target (stop or 15:15). In "premium" mode the strategy's signals still pick the entries, the exit comes from the option's candles, and a signal while the
+previous option trade is open is not taken (as the live auto-trader).
+
 Angel serves candles only for contracts that are still listed (about a month of 5-minute data), so an expired week cannot be priced: such trades are
 counted as unpriced, never estimated. Fills: a trade at the underlying candle's open / close takes the option candle's open / close; one inside the candle (a stop,
 a target, a breakout level) is the option's open moved by half the underlying's move, kept within the option candle's range. Costs: Rs 40 and the spread %."""
@@ -13,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import re
+from dataclasses import replace
 from typing import Optional
 
 import autotrader
@@ -70,6 +75,27 @@ def price_trade(t: dict, under: dict, option: dict) -> Optional[tuple]:
     return (entry, option[max(earlier)]["c"]) if earlier else None
 
 
+def exit_on_option(option: dict, entry_t: int, entry: float) -> Optional[dict]:
+    """Walk one contract's candles ({t: candle}) from the entry to its day low / day high levels or 15:15. None when there are no levels (see
+    autotrader.option_exit_levels). A candle touching both counts as the stop."""
+    candles = [option[k] for k in sorted(option)]
+    lv = autotrader.option_exit_levels(candles, entry_t, entry)
+    if lv is None:
+        return None
+    stop, target = lv["stop"], lv["target"]
+    day = autotrader.now_ist(entry_t).date()
+    last = None
+    for c in (c for c in candles if c["t"] >= entry_t and autotrader.now_ist(c["t"]).date() == day):
+        last = c
+        if autotrader.minutes(autotrader.now_ist(c["t"])) >= cs.EXIT_MIN:
+            return {**lv, "exit": c["o"], "exit_t": c["t"], "why": "15:15"}
+        if c["l"] <= stop:
+            return {**lv, "exit": min(c["o"], stop), "exit_t": c["t"], "why": "SL"}
+        if target is not None and c["h"] >= target:
+            return {**lv, "exit": max(c["o"], target), "exit_t": c["t"], "why": "Target"}
+    return {**lv, "exit": last["c"], "exit_t": last["t"], "why": "end of data"} if last else None
+
+
 async def _history(symbol: str, cache: dict) -> dict:
     if symbol not in cache:
         got = await cb.hooks["history"](symbol, HISTORY_DAYS) or []
@@ -87,7 +113,7 @@ def _result(req, trades: list, missing: list, sizes: dict, extra: dict) -> dict:
             "trades": trades, "missing": missing,
             "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct,
                        "lots": req.lots, "lot_qty": req.lot_qty, "tf": 5, "lot_sizes": sizes, **vars(req.settings()),
-                       "option_mode": req.option_mode, "strike_offset": req.strike_offset, "contracts": req.contracts},
+                       "option_mode": req.option_mode, "strike_offset": req.strike_offset, "contracts": req.contracts, "exit_levels": req.exit_levels},
             "options": extra}
 
 
@@ -96,7 +122,8 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
     days = min(HISTORY_DAYS + 15, (today - req.start).days + 7)
     start = max(req.start, today - dt.timedelta(days=HISTORY_DAYS))
     out, missing, sizes, cache = [], [], {}, {}
-    unpriced = 0
+    unpriced = no_levels = overlap = 0
+    by_day = req.exit_levels == "option_day"
     for n, sym in enumerate(req.symbols):
         und = autotrader.underlying_of(sym) or sym.strip().upper().replace(" ", "")
         job["progress"] = f"Loading 5-minute candles: {sym} ({n + 1} of {len(req.symbols)})"
@@ -111,6 +138,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
         charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": 5}
         sizes[sym] = lot
         under = {c["t"]: c for c in bars}
+        open_until = 0
         for k, t in enumerate(r["trades"]):
             job["progress"] = f"Loading option prices: {sym}, trade {k + 1} of {len(r['trades'])}"
             kind = "CE" if t["dir"] > 0 else "PE"
@@ -118,18 +146,34 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
                 got = price_trade(t, under, await _history(contract["symbol"], cache))
                 if got:
                     entry, exit_ = got
+                    if by_day:                                          # the option's own levels decide the exit
+                        if t["entry_t"] <= open_until:
+                            overlap += 1
+                            break
+                        x = exit_on_option(await _history(contract["symbol"], cache), t["entry_t"], entry)
+                        if x is None:
+                            no_levels += 1
+                            break
+                        exit_, open_until = x["exit"], x["exit_t"]
+                        spot = under[x["exit_t"]]["c"] if x["exit_t"] in under else t["exit"]
+                        points = t["dir"] * (spot - t["entry"])
+                        t = {**t, "exit_t": x["exit_t"], "exit": spot, "why": x["why"], "points": round(points, 2), "pct": round(points / t["entry"] * 100, 3),
+                             "stop": None, "target": None, "exit_stop": None, "opt_stop": x["stop"], "opt_target": x["target"]}
                     out.append({**t, "sym": sym, "lot": lot, "lots": req.lots, "qty": qty, "contract": contract["symbol"], "entry_prem": round(entry, 2),
                                 "exit_prem": round(exit_, 2), "model_pnl": t["pnl"], "pnl": round(real_pnl(entry, exit_, qty, req.spread_pct), 2)})
                     break
             else:
                 unpriced += 1
-    return _result(req, out, missing, sizes, {"unpriced": unpriced, "model_pnl": round(sum(t["model_pnl"] for t in out), 2),
+    return _result(req, out, missing, sizes, {"unpriced": unpriced, "no_levels": no_levels, "overlap": overlap, "model_pnl": round(sum(t["model_pnl"] for t in out), 2),
                                               "from": min((t["day"] for t in out), default=None)})
 
 
 async def run_chart(req, job: dict, charts: dict) -> dict:
     out, missing, sizes = [], [], {}
     first_day = None
+    cfg = req.settings()
+    if req.exit_levels == "option_day":
+        cfg = replace(cfg, stop_mode="day", target_mode="day", trail_mode="none")
     for n, symbol in enumerate(req.contracts):
         job["progress"] = f"Loading 5-minute candles: {symbol} ({n + 1} of {len(req.contracts)})"
         bars = await cb.hooks["history"](symbol, HISTORY_DAYS) or []
@@ -139,7 +183,7 @@ async def run_chart(req, job: dict, charts: dict) -> dict:
         name, kind = SYMBOL_RE.match(symbol).group(1), symbol[-2:]
         lot = req.lot_qty or (cb.hooks["lot"](name) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
-        r = await asyncio.to_thread(cb.simulate, bars, CHART_UND, qty, req.spread_pct, req.start, req.end, req.settings(), lambda sig: sig["dir"] > 0)
+        r = await asyncio.to_thread(cb.simulate, bars, CHART_UND, qty, req.spread_pct, req.start, req.end, cfg, lambda sig: sig["dir"] > 0)
         charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": 5}
         sizes[symbol] = lot
         days = [d["day"] for d in r["days"]]

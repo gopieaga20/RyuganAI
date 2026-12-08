@@ -29,6 +29,7 @@ import notify
 router = APIRouter(prefix="/api/strategy")
 SOURCE, UNDERLYING = "strat", "NIFTY"
 KEY = "strategy_live"
+NO_STOP = 0.05                         # the premium stop of a position whose exit follows the Nifty: out of reach, the paper watcher leaves it alone
 TICK_SECONDS = 30
 STALE_ENTRY = 90                       # seconds after the entry candle's end during which a trade is still entered
 FIRST_MIN, LAST_MIN = 9 * 60 + 15, 15 * 60 + 20
@@ -43,6 +44,7 @@ async def ensure_schema(conn) -> None:
             day DATE NOT NULL, entry_t BIGINT NOT NULL, preset TEXT, dir INT NOT NULL, signal_t BIGINT, spot NUMERIC(12,2), stop NUMERIC(12,2), target NUMERIC(12,2),
             contract TEXT, position_id INT, qty INT, entry_premium NUMERIC(12,2), status TEXT NOT NULL, note TEXT,
             exit_time TIMESTAMPTZ, exit_spot NUMERIC(12,2), exit_premium NUMERIC(12,2), pnl NUMERIC(12,2), PRIMARY KEY (day, entry_t))""")
+    await conn.execute("ALTER TABLE strat_trades ADD COLUMN IF NOT EXISTS opt_exit BOOLEAN NOT NULL DEFAULT FALSE")    # exits on the option's day low / high
 
 
 async def load(pool) -> dict:
@@ -118,8 +120,10 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     minute = now.hour * 60 + now.minute
     if not s["enabled"] or not s["cfg"] or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
         return []
-    if not (await autotrader.load_settings(pool))["enabled"]:                       # the auto paper-trading switch
+    auto = await autotrader.load_settings(pool)
+    if not auto["enabled"]:                                                       # the auto paper-trading switch
         return []
+    by_option = auto.get("exit_levels") == "option_day"
     cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
     candles = await _fetch(now)
@@ -135,8 +139,12 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 await _record(pool, today, t, s, "MISSED", "The app was not running when this trade began")
                 did.append("missed")
                 continue
-            did.append(await _enter(pool, today, t, s, now))
-        elif row["status"] == "OPEN" and t["final"]:
+            if any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time
+                await _record(pool, today, t, s, "SKIPPED", "The previous option position was still open")
+                did.append("skipped")
+                continue
+            did.append(await _enter(pool, today, t, s, now, by_option))
+        elif row["status"] == "OPEN" and t["final"] and not row.get("opt_exit"):
             did.append(await _exit(pool, row, t, now, t["why"]))
     for row in rows.values():                                                      # square-off, whatever the engine says
         if row["status"] == "OPEN" and minute >= cs.EXIT_MIN:
@@ -160,7 +168,7 @@ async def _set(pool, day, entry_t, **fields) -> None:
         await conn.execute(f"UPDATE strat_trades SET {sql} WHERE day = $1 AND entry_t = $2", day, entry_t, *(fields[k] for k in keys))
 
 
-async def _enter(pool, today, t, s, now) -> Optional[str]:
+async def _enter(pool, today, t, s, now, by_option: bool = False) -> Optional[str]:
     side = "CE" if t["dir"] > 0 else "PE"
     try:
         contract = autotrader.pick_contract(cs.hooks["contracts"](UNDERLYING), t["entry"], today, side, 1)
@@ -177,13 +185,22 @@ async def _enter(pool, today, t, s, now) -> Optional[str]:
             raise RuntimeError(f"No live price for {contract['symbol']}")
         qty = s["lot_qty"] * s["lots"] if s.get("lot_qty") else lot * s["lots"]
         tgt = f", target {t['target']:,.0f}" if t["target"] is not None else ""
-        pid = await hooks["open"](pool, contract["symbol"], qty, premium, 0.05, round(premium * 50, 2), f"{s['name']}: Nifty stop {t['stop']:,.0f}{tgt}")
+        sl, tp, setup = NO_STOP, round(premium * 50, 2), f"{s['name']}: Nifty stop {t['stop']:,.0f}{tgt}"
+        terms = f"stop {t['stop']:,.2f}" + (f", target {t['target']:,.2f}" if t["target"] is not None else "")
+        if by_option:
+            candles = await cs.hooks["option_candles"](contract["symbol"]) or []
+            lv = autotrader.option_exit_levels(candles, int(now.timestamp()) // 300 * 300, premium)
+            if not lv:
+                raise RuntimeError(f"No day low below {premium:.2f} for {contract['symbol']} (no candles yet, or it is at the low)")
+            sl, tp = lv["stop"], lv["target"] or tp
+            words = f"target {lv['target']:.2f}" if lv["target"] is not None else "no target (already at the day's high)"
+            setup, terms = f"{s['name']}: option day low {sl:.2f}, {words}", f"option stop {sl:.2f}, {words}"
+        pid = await hooks["open"](pool, contract["symbol"], qty, premium, sl, tp, setup)
     except Exception as e:
         await _record(pool, today, t, s, "FAILED", str(getattr(e, "detail", e))[:200])
         return "failed"
-    await _record(pool, today, t, s, "OPEN", "", contract=contract["symbol"], position_id=pid, qty=qty, entry_premium=premium)
-    await notify.notify(pool, "calls", f"{s['name']}: BUY NIFTY {side} (paper) near Nifty {t['entry']:,.2f}, stop {t['stop']:,.2f}"
-                        + (f", target {t['target']:,.2f}" if t["target"] is not None else "") + ", else exit 15:15.", key=f"strat:{today.isoformat()}:{t['entry_t']}")
+    await _record(pool, today, t, s, "OPEN", "", contract=contract["symbol"], position_id=pid, qty=qty, entry_premium=premium, **({"opt_exit": True} if by_option else {}))
+    await notify.notify(pool, "calls", f"{s['name']}: BUY NIFTY {side} (paper) near Nifty {t['entry']:,.2f}, {terms}, else exit 15:15.", key=f"strat:{today.isoformat()}:{t['entry_t']}")
     return "opened"
 
 

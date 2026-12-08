@@ -149,7 +149,8 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
 
     return autotrader.Deps(fetch_candles=candles, fetch_headlines=headlines, get_contracts=contracts,
                            get_lot_size=lot, fetch_ltp=_fetch_ltp, fetch_events=events, fetch_pcr=live_pcr,
-                           signal=_auto_signal, record_signal_trade=(lambda *a: cpr_sweep.record_auto(pool, *a)) if pool is not None else None,
+                           option_candles=lambda s: _cpr_history_candles(s, 3),
+                           signal=_auto_signal, record_signal_trade=(lambda *a, **k: cpr_sweep.record_auto(pool, *a, **k)) if pool is not None else None,
                            disabled_strategies=await account.disabled_strategies(pool) if pool is not None else None,
                            call_rule=await account.call_rule(pool) if pool is not None else "checklist")
 
@@ -203,7 +204,7 @@ async def _cpr_open(pool, symbol, qty, premium, sl, tp, setup):
 
 
 cpr_sweep.hooks.update(signal=_cpr_signal, candles=_cpr_candles, contracts=lambda u: get_option_contracts(u), lot=lambda u: get_lot_sizes().get(u),
-                       ltp=lambda s: _fetch_ltp(s), open=_cpr_open, close=lambda pool, pid, price, why: _close_position(pool, pid, price, why))
+                       ltp=lambda s: _fetch_ltp(s), open=_cpr_open, option_candles=lambda s: _cpr_history_candles(s, 3), close=lambda pool, pid, price, why: _close_position(pool, pid, price, why))
 
 
 async def _strat_open(pool, symbol, qty, premium, sl, tp, setup):
@@ -524,9 +525,9 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                         if pnl is not None:
                             await notify.notify(pool, "paper", notify.paper_close(pos["symbol"], act[1], ltp, pnl), key=f"paperclose:{pos['id']}")
                     continue                                   # delivery trades follow their own lifecycle: no intraday alerts or square-off
-                if pos["source"] == strategy_live.SOURCE:
-                    continue                                   # the saved strategy's exits follow the engine (strategy_live.tick), not the premium
-                if pos["source"] == cpr_sweep.SOURCE or (pos["source"] == "auto" and await cpr_sweep.owns(pool, pos["id"])):
+                if pos["source"] == strategy_live.SOURCE and float(pos["sl"]) <= strategy_live.NO_STOP:
+                    continue                                   # its exits follow the engine (strategy_live.tick), not the premium
+                if pos["source"] in (cpr_sweep.SOURCE, "auto") and await cpr_sweep.owns(pool, pos["id"]):     # exits on the Nifty levels
                     if pos["source"] == "auto":
                         await outcomes.track_premium(pool, pos["id"], ltp)
                     await cpr_sweep.watch(pool, pos, ltp)       # its exit follows the underlying's level and 15:15, not the premium
@@ -534,7 +535,7 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 if pos["source"] == "auto":
                     await outcomes.track_premium(pool, pos["id"], ltp)           # real premium path for the outcome log
                 reason = sl_tp_breached(pos["type"], ltp, float(pos["sl"]), float(pos["tp"]))
-                if (not reason and pos["source"] == "auto" and pos["product"] == "MIS" and autotrader.squareoff_due(autotrader.now_ist())):
+                if (not reason and pos["source"] in ("auto", strategy_live.SOURCE, cpr_sweep.SOURCE) and pos["product"] == "MIS" and autotrader.squareoff_due(autotrader.now_ist())):
                     reason = "Auto square-off 15:15"            # an INTRADAY auto position does not stay open past the close
                 if not reason:
                     await _position_alerts(pool, f"paper{pos['id']}", "PAPER" + (" AUTO" if pos["source"] == "auto" else ""), pos["symbol"],
@@ -1083,6 +1084,7 @@ class AutoTradeSettings(BaseModel):
     nifty_max_per_day: Optional[int] = Field(default=None, ge=1, le=50)
     stock_max_per_day: Optional[int] = Field(default=None, ge=1, le=20)
     product: Optional[str] = Field(default=None, pattern="^(INTRADAY|CARRYFORWARD)$")
+    exit_levels: Optional[str] = Field(default=None, pattern="^(option_day|strategy)$")
     universe: Optional[list[str]] = Field(default=None, max_length=60)
     symbols: Optional[dict[str, SymbolSetting]] = None
 
@@ -1108,7 +1110,7 @@ def _settings_view(cfg: dict) -> dict:
     return {"settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "universe",
                                                               "nifty_max_per_day", "stock_max_per_day", "product",
                                                               "max_same_direction", "max_stops_per_day", "nifty_agree",
-                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min")},
+                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min", "exit_levels")},
             "symbols": rows}
 
 
@@ -1126,7 +1128,7 @@ async def autotrade_status(request: Request):
     now = autotrader.now_ist()
     return {
         "enabled": cfg["enabled"], "market_open": autotrader.market_open(now),
-        "settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "nifty_qty", "universe", "symbols")},
+        "settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "nifty_qty", "universe", "symbols", "exit_levels")},
         "orders_today": orders_today,
         "state": _autotrade_state, "open_auto_positions": open_auto,
         "closed_auto_trades": trades, "closed_auto_net_pnl": float(pnl),

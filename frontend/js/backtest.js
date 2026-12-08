@@ -210,13 +210,14 @@ async function run() {
   const body = { ...formState(), start: $('cbt-from').value, end: $('cbt-to').value };
   let err = null;
   if (view === 'options') {
-    Object.assign(body, { option_mode: $('cbt-opt-mode').value, strike_offset: +$('cbt-opt-offset').value, tf: 5 });
+    Object.assign(body, { option_mode: $('cbt-opt-mode').value, exit_levels: $('cbt-opt-exits').value, strike_offset: +$('cbt-opt-offset').value, tf: 5 });
     if (onChart) {
       Object.assign(body, { symbols: [], sectors: 'off', contracts: ContractPicker.contracts() });
       if (!body.contracts.length) err = 'Pick a contract (underlying, expiry and strike) first.';
     }
   }
-  err ||= formProblem(onChart ? { ...body, symbols: body.contracts } : body);
+  const byDay = body.exit_levels === 'option_day';                 // the stop / target boxes are not used: do not fail the run on them
+  err ||= formProblem({ ...body, ...(onChart ? { symbols: body.contracts } : {}), ...(byDay && onChart ? { stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : {}) });
   if (err) { say(err, true); return; }
   try {
     const r = await fetch(`${base()}/api/cpr/backtest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -276,16 +277,16 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
     card('Trades', s.n, '', `${s.stops} stopped · ${s.trails ? s.trails + ' trailed out · ' : ''}${s.targets || 0} at target · ${s.squareoffs} at 15:15`), card('Win rate', num(s.win, 1) + '%'),
     card(mode === 'chart' ? 'Avg premium move' : 'Avg move', num(s.avg_points) + ' pts', cls(s.avg_points), num(s.avg_pct, 3) + (mode === 'chart' ? '% of premium' : '% of price')),
-    card(`Option P&L (${p.lots || 1} lot${(p.lots || 1) > 1 ? 's' : ''} each)`, rupees(s.pnl), cls(s.pnl), !mode ? 'modelled premium' : mode === 'chart' ? 'real option prices' : `real option prices · model said ${rupees(o.model_pnl)}`), card('Avg per trade', rupees(s.avg), cls(s.avg)),
+    card(`Option P&L (${p.lots || 1} lot${(p.lots || 1) > 1 ? 's' : ''} each)`, rupees(s.pnl), cls(s.pnl), !mode ? 'modelled premium' : mode === 'chart' || p.exit_levels === 'option_day' ? 'real option prices' : `real option prices · model said ${rupees(o.model_pnl)}`), card('Avg per trade', rupees(s.avg), cls(s.avg)),
     card('Profit factor', s.pf == null ? '∞' : num(s.pf)), card('Max drawdown', rupees(s.max_dd), 'down'),
   ].join('');
-  const covers = !mode ? '' : `Option prices exist only for listed contracts${o.from ? `: ${mode === 'chart' ? 'the days tested start on' : 'the first priced trade is on'} ${o.from}` : ''}. ${o.unpriced ? `${o.unpriced} trade${o.unpriced > 1 ? 's' : ''} had no option price and ${o.unpriced > 1 ? 'are' : 'is'} left out. ` : ''}`;
+  const covers = !mode ? '' : `Option prices exist only for listed contracts${o.from ? `: ${mode === 'chart' ? 'the days tested start on' : 'the first priced trade is on'} ${o.from}` : ''}. ${o.unpriced ? `${o.unpriced} trade${o.unpriced > 1 ? 's' : ''} had no option price and ${o.unpriced > 1 ? 'are' : 'is'} left out. ` : ''}${o.no_levels ? `${o.no_levels} not taken: no day low below the option's entry price. ` : ''}${o.overlap ? `${o.overlap} signal${o.overlap > 1 ? 's' : ''} skipped while an option trade was open. ` : ''}`;
   DOM.setText('cbt-verdict', covers + (s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.'));
   $('cbt-sym').innerHTML = table(r.by_symbol, 'Symbol');
   $('cbt-side').innerHTML = table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
@@ -313,8 +314,8 @@ function trades() {
   const all = [...last.trades].reverse(), pages = Math.max(1, Math.ceil(all.length / PAGE));
   page = Math.min(Math.max(1, page), pages);
   const tm = s => new Date(s * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(contractTitle(t.sym))}${t.contract ? `<div class="sc-s">${t.contract === t.sym ? '' : `${DOM.esc(contractTitle(t.contract))} · `}₹${num(t.entry_prem)} → ₹${num(t.exit_prem)}</div>` : ''}</td>
-    <td class="${tradeSide(t) === 'CE' ? 'up' : 'down'}">BUY ${tradeSide(t)}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
+  $('cbt-trades').innerHTML = all.slice((page - 1) * PAGE, page * PAGE).map(t => `<tr data-k="${last.trades.indexOf(t)}" class="${last.trades.indexOf(t) === shown ? 'row-on' : ''}" style="cursor:pointer" title="Show on the chart"><td>${t.day}</td><td>${DOM.esc(contractTitle(t.sym))}${t.contract ? `<div class="sc-s">${t.contract === t.sym ? '' : `${DOM.esc(contractTitle(t.contract))} · `}₹${num(t.entry_prem)} → ₹${num(t.exit_prem)}${t.opt_stop != null ? ` · stop ₹${num(t.opt_stop)}, target ${t.opt_target == null ? 'none' : `₹${num(t.opt_target)}`}` : ''}</div>` : ''}</td>
+    <td class="${tradeSide(t) === 'CE' ? 'up' : 'down'}">BUY ${tradeSide(t)}</td><td>${tm(t.entry_t)}</td><td>${num(t.entry)}</td><td>${t.stop == null ? '--' : num(t.stop)}</td><td>${t.target == null ? '--' : num(t.target)}</td><td>${t.exit_stop == null ? '--' : num(t.exit_stop)}</td>
     <td>${tm(t.exit_t)}</td><td>${num(t.exit)}</td><td>${DOM.esc(t.why)}</td><td class="${cls(t.points)}">${num(t.points)}</td><td class="${cls(t.pnl)}">${rupees(t.pnl)}</td></tr>`).join('')
     || '<tr><td colspan="13" class="empty-cell">No trades</td></tr>';
   DOM.setText('cbt-page', `Page ${page} of ${pages} (newest first)`);
@@ -332,7 +333,7 @@ async function chartTrade(k, scroll = false) {
   if (scroll) $('cbt-chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   DOM.setText('cbt-ch-msg', 'Loading…');
   const err = await BacktestChart.show(t.sym, t.day, same).catch(e => String(e));
-  if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}${t.contract && t.contract !== t.sym ? ` · ${contractTitle(t.contract)} bought ₹${num(t.entry_prem)}, sold ₹${num(t.exit_prem)}` : ''}`);
+  if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · ${t.stop == null ? `option stop ₹${num(t.opt_stop)} · option target ${t.opt_target == null ? 'none' : `₹${num(t.opt_target)}`}` : `stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}`}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}${t.contract && t.contract !== t.sym ? ` · ${contractTitle(t.contract)} bought ₹${num(t.entry_prem)}, sold ₹${num(t.exit_prem)}` : ''}`);
 }
 
 function csv() {

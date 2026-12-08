@@ -248,3 +248,10 @@ test('a trendline trade draws its line on to the signal candle', () => {
   const d = tradeDrawing([{ dir: 1, line: [300, 110, 900, 106], signal_t: 1500, entry_t: 1500, entry: 107, stop: 60, exit_t: 1500, points: 1, why: 'x' }], candles);
   assert.deepEqual(d.trendlines[0].map(p => p.value), [110, 108, 106, 104, 102]);
 });
+
+test('option day high / low exits are described, and draw no underlying stop line', () => {
+  assert.match(sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_simple', stop_mode: 'day', target_mode: 'day', trail_mode: 'none' }), /option.s day low.*its day high/);
+  const candles = [0, 300, 600].map(t => ({ t: 1000 + t }));
+  const d = tradeDrawing([{ dir: 1, signal_t: 1000, entry_t: 1300, entry: 100, stop: null, target: null, exit_stop: null, exit_t: 1600, points: 5, why: '15:15' }], candles);
+  assert.deepEqual(d.segments.map(s => s.title), ['Entry']);
+});

@@ -181,6 +181,7 @@ async def ensure_schema(conn) -> None:
     await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_pts NUMERIC(8,2)")     # the shadow room check (ROOM_MIN), recorded, never traded on
     await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS room_ok BOOLEAN")
     await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS target NUMERIC(12,2)")       # the underlying target (from 5 Dec 2026)
+    await conn.execute("ALTER TABLE cpr_trades ADD COLUMN IF NOT EXISTS opt_exit BOOLEAN")           # exits on the option's own day low / high, not by watch()
 
 
 async def settings(pool) -> dict:
@@ -217,13 +218,22 @@ async def _set(pool, day, of: str = UNDERLYING, **fields) -> None:
 async def owns(pool, position_id: int) -> bool:
     """Is this open position one of the strategy's (also the auto-trader's), to be exited by watch()?"""
     async with pool.acquire() as conn:
-        return bool(await conn.fetchval("SELECT 1 FROM cpr_trades WHERE position_id = $1 AND status = 'OPEN'", position_id))
+        return bool(await conn.fetchval("SELECT 1 FROM cpr_trades WHERE position_id = $1 AND status = 'OPEN' AND opt_exit IS NOT TRUE", position_id))
 
 
-async def record_auto(pool, und: str, result: dict, contract: str, position_id: int, qty: int, premium: float) -> None:
-    """The auto-trader opened a position on a call from signal(): remember its stop level so watch() can exit it."""
+async def record_auto(pool, und: str, result: dict, contract: str, position_id: int, qty: int, premium: float, by_option: bool = False) -> None:
+    """The auto-trader opened a position on a call from signal(): remember its stop level so watch() can exit it.
+    by_option: its stop and target are on the option's own price, so watch() leaves it alone; the row still counts as the day's trade
+    (no second one from check()) and reconcile() records its result."""
     when = dt.datetime.fromtimestamp(result["candle_ts"] / 1000 + 300, dt.timezone.utc)
     async with pool.acquire() as conn:
+        if by_option:                        # DO NOTHING: a trade check() already opened today keeps its own row
+            await conn.execute(
+                "INSERT INTO cpr_trades (day, und, dir, signal_time, spot, stop, risk, contract, position_id, qty, entry_premium, status, note, target, opt_exit) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'OPEN',$13,$12,TRUE) ON CONFLICT (day, und) DO NOTHING",
+                when.astimezone(autotrader.IST).date(), und, 1 if result["call"] == "BUY CE" else -1, when, result["price"], result["stop"], result["risk"],
+                contract, position_id, qty, premium, result.get("target"), "Exits on the option's day low / high")
+            return
         await conn.execute(
             "INSERT INTO cpr_trades (day, und, dir, signal_time, spot, stop, risk, contract, position_id, qty, entry_premium, status, note, target) "
             "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'OPEN','',$12) ON CONFLICT (day, und) DO UPDATE SET position_id = EXCLUDED.position_id, "
@@ -327,12 +337,14 @@ async def check(pool, now: Optional[dt.datetime] = None) -> Optional[str]:
         await _set(pool, today, target=p["target"], **room_fields(price, sig["dir"], r["levels"]))
         text = (f"CPR sweep: BUY NIFTY {side} (paper) at Nifty {price:,.2f}, stop {p['stop']:,.2f} ({p['risk']:.0f} points), "
                 f"target {p['target']:,.2f}, else exit 15:15.")
+        if await _by_option(pool):
+            text = f"CPR sweep: BUY NIFTY {side} (paper) at Nifty {price:,.2f}, stop and target at the option's day low / high, else exit 15:15."
         await notify.notify(pool, "calls", text, key=f"cpr:{today.isoformat()}")
         if not (await settings(pool))["paper_trade"]:
             await _set(pool, today, note="Call only: paper trading is switched off")
             return "signal"
         try:
-            await _open(pool, today, sig["dir"], price, p, now)
+            await _open(pool, today, sig["dir"], price, p, now, await _by_option(pool))
         except Exception as e:
             await _set(pool, today, status="FAILED", note=str(getattr(e, "detail", e))[:200])
             return "failed"
@@ -340,7 +352,12 @@ async def check(pool, now: Optional[dt.datetime] = None) -> Optional[str]:
     return None
 
 
-async def _open(pool, today, direction, spot, p, now) -> None:
+async def _by_option(pool) -> bool:
+    """The auto-trade setting "exit_levels": stop and target on the option's own day low / high instead of the Nifty levels."""
+    return pool is not None and (await autotrader.load_settings(pool)).get("exit_levels") == "option_day"
+
+
+async def _open(pool, today, direction, spot, p, now, by_option: bool = False) -> None:
     side = "CE" if direction > 0 else "PE"
     contract = autotrader.pick_contract(hooks["contracts"](UNDERLYING), spot, today, side, 1)
     lot = hooks["lot"](UNDERLYING)
@@ -355,8 +372,16 @@ async def _open(pool, today, direction, spot, p, now) -> None:
     if not premium or premium <= 0:
         raise RuntimeError(f"No live price for {contract['symbol']}")
     # The premium stop / target are set so far away that nothing closes on them: the exit follows the Nifty level (watch()).
-    pid = await hooks["open"](pool, contract["symbol"], lot, premium, 0.05, round(premium * 50, 2), f"Nifty stop {p['stop']:,.0f}, target {p['target']:,.0f}")
-    await _set(pool, today, status="OPEN", contract=contract["symbol"], position_id=pid, qty=lot, entry_premium=premium)
+    sl, tp, setup, extra = 0.05, round(premium * 50, 2), f"Nifty stop {p['stop']:,.0f}, target {p['target']:,.0f}", {}
+    if by_option:                  # real levels on the option's price: the paper watcher closes it, 15:15 at the latest
+        lv = autotrader.option_exit_levels(await hooks["option_candles"](contract["symbol"]) or [], int(now.timestamp()) // 300 * 300, premium)
+        if not lv:
+            raise RuntimeError(f"No day low below {premium:.2f} for {contract['symbol']} (no candles yet, or it is at the low)")
+        words = f"target {lv['target']:.2f}" if lv["target"] is not None else "no target (already at the day's high)"
+        sl, tp, setup = lv["stop"], lv["target"] or tp, f"Option day low {lv['stop']:.2f}, {words}"
+        extra = {"opt_exit": True, "note": setup}
+    pid = await hooks["open"](pool, contract["symbol"], lot, premium, sl, tp, setup)
+    await _set(pool, today, status="OPEN", contract=contract["symbol"], position_id=pid, qty=lot, entry_premium=premium, **extra)
 
 
 async def watch(pool, position, premium: float, now: Optional[dt.datetime] = None, index_price: Optional[float] = None) -> None:
@@ -387,7 +412,7 @@ async def reconcile(pool) -> None:
             h = await conn.fetchrow("SELECT exit_price, pnl, exit_time, reason FROM history WHERE source IN ('cpr', 'auto') AND symbol = $1 AND exit_time >= $2 ORDER BY exit_time DESC LIMIT 1",
                                     t["contract"], t["signal_time"])
             await conn.execute("UPDATE cpr_trades SET status='CLOSED', note=$2, exit_time=$3, exit_premium=$4, pnl=$5 WHERE day=$1 AND und=$6", t["day"],
-                               h["reason"] if h else "Closed outside the strategy", h and h["exit_time"], h and h["exit_price"], h and float(h["pnl"]) - 40, t["und"])
+                               (h["reason"] if h else "Closed outside the strategy") + (f" · {t['note']}" if t.get("opt_exit") and t["note"] else ""), h and h["exit_time"], h and h["exit_price"], h and float(h["pnl"]) - 40, t["und"])
 
 
 async def cpr_loop(pool) -> None:
@@ -434,7 +459,7 @@ async def status(request: Request):
     trades = [{**_plain(r), "old_rules": r["day"] < RULES_SINCE} for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None and not t["old_rules"]]     # the count restarts with the new rules
     old = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None and t["old_rules"]]
-    return {"settings": await settings(pool), "levels": levels, "vwap": vwap, "price": last and last["c"], "asof": last and _ist(last).isoformat(),
+    return {"settings": await settings(pool), "exit_levels": (await autotrader.load_settings(pool)).get("exit_levels"), "levels": levels, "vwap": vwap, "price": last and last["c"], "asof": last and _ist(last).isoformat(),
             "trades": trades[:30], "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0),
                                             "pnl": round(sum(t["pnl"] for t in closed), 2), "target": TARGET_TRADES,
                                             "old": len(old), "old_pnl": round(sum(t["pnl"] for t in old), 2)},

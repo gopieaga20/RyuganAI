@@ -162,3 +162,28 @@ def test_it_trades_only_while_the_auto_paper_trading_switch_is_on(live):
 def test_a_picked_saved_strategy_stops_the_auto_trader_acting_on_the_cpr_call(live):
     asyncio.run(sl.load(live[0]))
     assert sl.selected() is True
+
+
+def test_with_option_exits_the_engine_does_not_close_the_position_before_1515(live, monkeypatch):
+    pool, state = live
+    levels = []
+
+    async def auto_on(_pool):
+        return {"enabled": True, "exit_levels": "option_day"}
+
+    async def option_candles(sym):
+        return [{"t": int(at(9, 30).timestamp()), "o": 95, "h": 120, "l": 80, "c": 100}]
+
+    async def open_(_pool, symbol, qty, premium, sl_, tp, setup):
+        levels.append((sl_, tp, setup))
+        return 7
+    monkeypatch.setattr(autotrader, "load_settings", auto_on)
+    monkeypatch.setitem(cs.hooks, "option_candles", option_candles)
+    monkeypatch.setitem(sl.hooks, "open", open_)
+    base = session(2) + session(3) + session(4) + vwap_day()
+    state["candles"] = base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened"]
+    assert levels == [(80, 120, "My setup: option day low 80.00, target 120.00")] and pool.rows[0]["opt_exit"] is True
+    state["candles"] = base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9), bar(5, 9, 50, 100.9, 101.0, 70.0, 80.0)]
+    assert asyncio.run(sl.tick(pool, at(9, 51))) == [] and pool.rows[0]["status"] == "OPEN"      # the Nifty stop no longer closes it
+    assert asyncio.run(sl.tick(pool, at(15, 16))) == ["closed"]

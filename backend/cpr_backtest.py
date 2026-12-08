@@ -196,6 +196,8 @@ def plan(sig: dict, und: str, cfg: Settings) -> Optional[dict]:
     """The stop for a signal (from its close, as the live test does), or None when the sweep stop is wider than max_risk."""
     price, d = sig["close"], sig["dir"]
     k = scale(und, price, cfg)
+    if cfg.stop_mode == "day":                                            # an option's own chart: the stop is set from the day's low at the fill
+        return {"stop": price, "risk": 0.0}
     if cfg.stop_mode == "vwap":
         stop = sig["vwap"] - d * cfg.vwap_stop * k
         return {"stop": stop, "risk": d * (price - stop)} if d * (price - stop) > 0 else None
@@ -679,6 +681,13 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 sc = next((c for c in today if c["t"] == sig["t"]), None)
                 if sc is not None and strong_hammer(sc, d, cfg.rules_hammer) and d * (entry - (sc["l"] if d > 0 else sc["h"])) > 0:
                     stop = sc["l"] if d > 0 else sc["h"]
+            day_lv = None
+            if cfg.stop_mode == "day":                                              # buy only: stop at the day's low, target at its high, before the entry
+                day_lv = autotrader.option_exit_levels(today, entry_c["t"], entry)
+                if day_lv is None:
+                    row["skipped"] += 1
+                    continue
+                stop = day_lv["stop"]
             k = scale(und, entry, cfg)
             if cfg.near_on and cfg.near_pts > 0 and cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules"):    # right under resistance / over support
                 before = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]]
@@ -701,7 +710,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                         break
                     continue
             recent = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]] if cfg.target_mode == "sr" else None
-            tgt = target(entry, d, stop, und, r["levels"], cfg, recent)
+            tgt = day_lv["target"] if day_lv else target(entry, d, stop, und, r["levels"], cfg, recent)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
@@ -803,6 +812,7 @@ class BacktestReq(BaseModel):
     spread_pct: float = Field(default=0.5, ge=0, le=10)
     unit: Literal["pts", "pct"] = "pts"
     stop_mode: Literal["sweep", "points", "vwap"] = "sweep"
+    exit_levels: Literal["strategy", "option_day"] = "strategy"              # Option chain tab: option_day = the option's own day low / high (option_backtest.py)
     buffer: float = Field(default=cs.BUFFER, ge=0, le=200)
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)

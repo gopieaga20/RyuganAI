@@ -22,9 +22,9 @@ export function sltpText(p) {
   p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
   const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline'].includes(p.strategy);
-  const stop = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
+  const stop = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
     : `stop beyond the ${vw ? 'signal candle' : 'sweep'} +${p.buffer}${u} (${p.min_risk}–${p.max_risk}${u})`;
-  const tgt = { none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'no target';
+  const tgt = { day: "target at its day high (none when already there)", none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'no target';
   const trail = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}`
     : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
   const vwEntry = { hl: 'higher low + breakout', rejection: `rejection (wick ≥ ${p.rej_wick}× body) + green candle`, either: `higher low + breakout or rejection (wick ≥ ${p.rej_wick}× body)` }[p.vwap_entry || 'either'];
@@ -118,7 +118,7 @@ export function tradeDrawing(trades, candles) {
   trades.forEach((tr, i) => {
     const ce = tr.dir > 0, n = trades.length > 1 ? ` ${i + 1}` : '', from = tr.entry_t, to = startOf(tr.exit_t) ?? tr.exit_t;
     segments.push({ key: `entry${i}`, title: `Entry${n}`, color: '#60a5fa', style: 0, from, to, value: tr.entry });
-    segments.push({ key: `sl${i}`, title: `SL${n}`, color: '#ef5350', style: 0, from, to, value: tr.stop });
+    if (tr.stop != null) segments.push({ key: `sl${i}`, title: `SL${n}`, color: '#ef5350', style: 0, from, to, value: tr.stop });
     if (tr.target != null) segments.push({ key: `tp${i}`, title: `Target${n}`, color: '#22c55e', style: 0, from, to, value: tr.target });
     if (tr.exit_stop != null && Math.abs(tr.exit_stop - tr.stop) > 1e-6) segments.push({ key: `ts${i}`, title: `Last stop${n}`, color: '#f59e0b', style: 2, from, to, value: tr.exit_stop });
     if (tr.breakout_t != null && tr.breakout_t !== tr.signal_t)

@@ -257,7 +257,7 @@
           <div class="card-title">CPR sweep strategy <span class="pill">Nifty · paper only</span></div>
           <div class="sc-s" style="line-height:1.5;margin-bottom:8px">CE when a 5-minute candle sweeps a low (previous day or swing), closes back above it, above the CPR and VWAP. PE is the mirror. One trade a day, 9:35 to 14:35.
             <span id="cpr-rules">Stop 40 points (30 beyond the sweep, never closer than 40; wider setups skipped), target 50 points, skipped when the next level is under 10 points away; else exit at 15:15.</span>
-            <b>On trial:</b> these exits made +₹576 a trade in the last 3 months (9 trades) but about break-even (+₹15 a trade) over the 4 years before. Do not change the rules while testing.</div>
+            <span id="cpr-trial"><b>On trial:</b> these exits made +₹576 a trade in the last 3 months (9 trades) but about break-even (+₹15 a trade) over the 4 years before. Do not change the rules while testing.</span></div>
           <label class="as-check" style="margin-bottom:8px"><span>Place the paper trades automatically (virtual money)</span><input id="cpr-paper" type="checkbox"></label>
           <div id="cpr-levels" style="margin:8px 0"></div>
           <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
@@ -568,6 +568,7 @@
           <div class="bt-sec cbt-tab-options" style="display:none"><div class="bt-sec-h">Option contract</div>
            <div class="bt-grid">
              <div class="fg"><label>How to test</label><select id="cbt-opt-mode"><option value="premium">Signals on the stock, real premiums</option><option value="chart">Strategy on the option's chart</option></select></div>
+             <div class="fg"><label title="Option's day high / low: the stop is the option's lowest price of the day before the entry, the target its highest; already at or above that high means no target (stop or 15:15). The stop, target and trailing settings below then do not close the trade">Exit levels</label><select id="cbt-opt-exits"><option value="option_day">Option's day high / low</option><option value="strategy">Strategy's stop and target</option></select></div>
              <div class="fg cbt-m-premium"><label title="The strike bought for each signal, counted from the one nearest the price at entry: a call above it is out of the money, a put below it">Strike to buy</label><select id="cbt-opt-offset"><option value="-3">3 in the money</option><option value="-2">2 in the money</option><option value="-1">1 in the money</option><option value="0" selected>At the money</option><option value="1">1 out of the money</option><option value="2">2 out of the money</option><option value="3">3 out of the money</option></select></div>
              <div class="fg cbt-m-chart" style="display:none"><label>Underlying</label><select id="cbt-opt-und"></select></div>
              <div class="fg cbt-m-chart" style="display:none"><label>Expiry</label><select id="cbt-opt-expiry"></select></div>
@@ -1190,6 +1191,8 @@
               <label title="After a stop-loss, no new auto trade on the same stock or index for this many minutes. 0 = no wait">Wait after a stop-loss (min)<input id="as-cooldown" type="number" min="0" max="375" step="5"></label>
               <label class="as-check" title="Off (default): only Nifty 50, Bank Nifty, HDFC Bank, ICICI Bank, ITC and Bharti Airtel are traded automatically; other stocks give calls and alerts only. Stock options have wider spreads than the index options. A tick in the per-stock table below still wins"><span>Auto-trade stocks</span><input id="as-auto-stocks" type="checkbox"></label>
               <label class="as-check" title="A stock call is taken only when the Nifty's own signal points the same way"><span>Stock must agree with Nifty</span><input id="as-niftyagree" type="checkbox"></label>
+              <label title="How an automatic trade is closed. Option's day high / low: stop at the option's lowest price today before the entry, target at its highest (no target when it is already at the high). Strategy: the Nifty levels of the CPR sweep or your saved setting. Either way 15:15 at the latest. The percent stop and target below do not apply to these trades">Exit levels
+                <select id="as-exits"><option value="option_day">Option's day high / low</option><option value="strategy">Strategy's Nifty levels</option></select></label>
               <label title="Intraday positions are squared off at 15:15 IST. Carry-forward positions stay open until the stop or target is hit">Product
                 <select id="as-product"><option value="CARRYFORWARD">Carry-forward (NRML)</option><option value="INTRADAY">Intraday (MIS)</option></select></label>
             </div>

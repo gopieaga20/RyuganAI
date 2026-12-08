@@ -55,8 +55,10 @@ export async function refreshAutoTrade() {
   DOM.setText('at-closed', String(s.closed_auto_trades));
   const pnl = $('at-pnl'); if (pnl) { pnl.textContent = rupees(s.closed_auto_net_pnl); pnl.style.color = s.closed_auto_net_pnl >= 0 ? 'var(--green)' : 'var(--down)'; }
   const st = s.settings;
-  DOM.setText('at-rules', `CPR sweep rule: buys the ATM option on a new signal, one a day per underlying, 9:35–14:35. Exit when the underlying goes beyond the sweep, else 15:15 (the percent stop and target settings are not used). ` +
-    `Max ${st.max_trades_per_day} new trades a day · max ${st.max_positions} open · ${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}` +
+  DOM.setText('at-rules', `CPR sweep rule: buys the ATM option on a new signal, one a day per underlying, 9:35–14:35. ` +
+    (st.exit_levels === 'option_day' ? 'Stop at the option’s own low of the day, target at its high of the day, else 15:15' : 'Exit when the underlying goes beyond the sweep or reaches its target, else 15:15') +
+    ' (the percent stop and target settings are not used). ' +
+    `Max${st.max_trades_per_day} new trades a day · max ${st.max_positions} open · ${st.max_same_direction ? `max ${st.max_same_direction} open the same way · ` : ''}${st.max_stops_per_day ? `pause after ${st.max_stops_per_day} stops a day · ` : ''}` +
     `Nifty is traded from its own card on the Nifty page${st.auto_stocks ? '' : ' · stocks: alerts only unless ticked in Settings'}. The backtest found no edge outside the Nifty.`);
   DOM.setText('at-today', `${s.orders_today} / ${st.max_trades_per_day}`);
   lastOrders = s.orders || [];
@@ -134,7 +136,7 @@ function applySettingsView(d) {
   $('as-auto-stocks').checked = !!s.auto_stocks;
   $('as-budget').value = s.premium_per_trade; $('as-cooldown').value = s.sl_cooldown_min;
   $('as-samedir').value = s.max_same_direction; $('as-stopsday').value = s.max_stops_per_day; $('as-niftyagree').checked = !!s.nifty_agree;
-  $('as-nifty-day').value = s.nifty_max_per_day; $('as-stock-day').value = s.stock_max_per_day; $('as-product').value = s.product;
+  $('as-nifty-day').value = s.nifty_max_per_day; $('as-stock-day').value = s.stock_max_per_day; $('as-product').value = s.product; $('as-exits').value = s.exit_levels || 'option_day';
   settingsRows = d.symbols.map(r => ({ ...r, value: { ...r.value } }));
   renderSettingsRows();
 }
@@ -174,7 +176,7 @@ async function saveSettings() {
       min_confidence: Math.round(num('as-conf', 85)), max_positions: Math.round(num('as-maxpos', 5)), max_trades_per_day: Math.round(num('as-maxday', 5)),
       sl_pct: g.sl, tp_pct: g.tp, lots: g.lots, max_same_direction: Math.max(0, Math.round(num('as-samedir', 2))), max_stops_per_day: Math.max(0, Math.round(num('as-stopsday', 2))),
       auto_stocks: $('as-auto-stocks').checked, premium_per_trade: Math.max(0, Math.round(num('as-budget', 15000))), sl_cooldown_min: Math.max(0, Math.round(num('as-cooldown', 60))),
-      nifty_agree: $('as-niftyagree').checked, nifty_max_per_day: g.nifty, stock_max_per_day: g.stock, product: g.product,
+      nifty_agree: $('as-niftyagree').checked, nifty_max_per_day: g.nifty, stock_max_per_day: g.stock, product: g.product, exit_levels: $('as-exits').value,
       universe: settingsRows.map(r => r.symbol), symbols,
     });
     applySettingsView(d);
@@ -190,7 +192,7 @@ async function resetSettings() {
     applySettingsView(await post('/api/autotrade/settings', {
       min_confidence: 85, max_positions: 5, max_trades_per_day: 5, sl_pct: 0.3, tp_pct: 0.3, lots: 1, nifty_max_per_day: 3, stock_max_per_day: 1,
       premium_per_trade: 15000, sl_cooldown_min: 60, auto_stocks: false,
-      product: 'INTRADAY', max_same_direction: 2, max_stops_per_day: 2, nifty_agree: true, symbols: {}, universe: settingsRows.map(r => r.symbol),
+      product: 'INTRADAY', exit_levels: 'option_day', max_same_direction: 2, max_stops_per_day: 2, nifty_agree: true, symbols: {}, universe: settingsRows.map(r => r.symbol),
     }));
     $('as-msg').style.color = 'var(--green)'; $('as-msg').textContent = 'Reset to defaults.';
     refreshAutoTrade();
