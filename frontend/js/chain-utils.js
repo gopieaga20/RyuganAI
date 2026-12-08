@@ -25,3 +25,22 @@ export function contractTitle(symbol) {
   const c = parseOptionSymbol(symbol);
   return c ? `${c.underlying} ${c.expiry} ${c.strike} ${c.type}` : String(symbol || '');
 }
+
+const IST_MS = 19800000, DAY_MS = 86400000;
+
+/** Weekdays from 09:15 to 15:30 India time. */
+export function marketOpen(nowMs) {
+  const d = new Date(nowMs + IST_MS), min = d.getUTCHours() * 60 + d.getUTCMinutes();
+  return d.getUTCDay() % 6 !== 0 && min >= 555 && min <= 930;
+}
+
+/** The candle a live price belongs to: the last one with the price folded in, or a new one once its time is over. Candles are {ts (ms), o, h, l, c, v},
+ *  `minutes` their length (intraday ones start at 09:15 India time; 1440 = daily). null outside market hours or without a candle to continue. */
+export function liveBar(last, price, nowMs, minutes) {
+  if (!last || !(price > 0) || !marketOpen(nowMs)) return null;
+  const midnight = Math.floor((nowMs + IST_MS) / DAY_MS) * DAY_MS - IST_MS, open = midnight + 555 * 60000, step = minutes * 60000;
+  const start = minutes >= 1440 ? (last.ts >= midnight ? last.ts : null) : open + Math.floor((Math.min(nowMs, open + 375 * 60000 - 1) - open) / step) * step;
+  if (start == null || start < last.ts) return null;
+  if (start === last.ts) return { ...last, c: price, h: Math.max(last.h, price), l: Math.min(last.l, price) };
+  return { ts: start, o: price, h: price, l: price, c: price, v: 0 };
+}

@@ -1,5 +1,6 @@
 'use strict';
 /* Option chain page: pick a watchlist symbol, expiry and strike; the CE and PE of that strike are charted side by side above the chain.
+   While the market is open the chain is re-read every few seconds and its prices move the charts' last candle; the candles themselves are re-read less often.
    Chain from /api/fo/option-chain, candles from /api/yahoo-chart/<contract> (both Angel One; nothing here places an order). */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
@@ -7,20 +8,22 @@ import { Scanner } from './scanner.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
 import { computeChainStats } from './option-chain.js';
 import { attachDrawing } from './draw-tools.js';
-import { chainList, atmStrike, contractTitle } from './chain-utils.js';
+import { chainList, atmStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
 const IST_SHIFT = 19800;
 const TF = { '1m': '5d', '5m': '5d', '15m': '1mo', '1h': '3mo', '1d': '6mo' };
-const REFRESH_MS = 30000;
+const LIVE_MS = 3000;             // chain prices: two Angel quote calls a time
+const CANDLE_MS = 30000;          // candle history is slower and more tightly rate-limited
+const TF_MIN = { '1m': 1, '5m': 5, '15m': 15, '1h': 60, '1d': 1440 };
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 const num = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '--');
 
 const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null };
 const charts = {};            // { CE: {chart, candle, vol, vwap, symbol}, PE: {...} }
-let started = false, chainSeq = 0;
+let started = false, chainSeq = 0, polling = false, candlesAt = 0;
 const candleSeq = { CE: 0, PE: 0 };
 
 function drawSymbols() {
@@ -55,20 +58,24 @@ async function loadChain(quiet = false) {
     for (const side of ['CE', 'PE']) clearChart(side, 'No contract');
     return;
   }
+  if (quiet && !data.rows.some(r => r.ce || r.pe)) return;          // the quotes were refused this time: keep what is shown
+  const before = state.strike;
   state.data = data;
   state.expiry = data.expiry;
   if (!data.rows.some(r => r.strike === state.strike)) state.strike = atmStrike(data.rows, data.spot);
   $('och-expiry').innerHTML = data.expiries.map(e => `<option${e === data.expiry ? ' selected' : ''}>${DOM.esc(e)}</option>`).join('');
   drawTable();
-  loadCharts(quiet);
+  if (!quiet || state.strike !== before) loadCharts();
+  else applyLive();
 }
 
 function drawTable() {
   const d = state.data, rows = d.rows, st = computeChainStats(rows), atm = atmStrike(rows, d.spot);
-  $('och-head').innerHTML = `<b>${DOM.esc(d.underlying)}</b> spot <b>${num(d.spot)}</b>${st ? ` · PCR <b>${st.pcr.toFixed(2)}</b> · Max pain <b>${num(st.maxPain, 0)}</b>` : ''}`;
+  $('och-head').innerHTML = `<b>${DOM.esc(d.underlying)}</b> spot <b>${num(d.spot)}</b>${st ? ` · PCR <b>${st.pcr.toFixed(2)}</b> · Max pain <b>${num(st.maxPain, 0)}</b>` : ''} <span class="muted">· updated ${new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })}</span>`;
   const oi = v => (v ? num(v, 0) : '--');
   const leg = (l, cls) => `<td class="${cls}">${l?.ltp ?? '--'}</td><td class="${l?.change_pct > 0 ? 'up' : l?.change_pct < 0 ? 'down' : ''}">${pct(l?.change_pct)}</td>`;
-  $('och-table').innerHTML = `<table class="och-table keep-table"><thead>
+  const had = $('och-table').querySelector('table');
+  const html = `<table class="och-table keep-table"><thead>
     <tr><th colspan="4" class="up">CALLS (CE)</th><th></th><th colspan="4" class="down">PUTS (PE)</th></tr>
     <tr><th>OI</th><th>Volume</th><th>LTP</th><th>Chg</th><th>Strike</th><th>LTP</th><th>Chg</th><th>Volume</th><th>OI</th></tr></thead><tbody>
     ${rows.map(r => `<tr data-strike="${r.strike}" class="${r.strike === state.strike ? 'sel' : ''}${r.strike === atm ? ' atm' : ''}">
@@ -76,6 +83,33 @@ function drawTable() {
       <td class="strike">${num(r.strike, 0)}</td>
       ${leg(r.pe, 'ltp')}<td>${oi(r.pe?.volume)}</td><td>${oi(r.pe?.oi)}</td></tr>`).join('')}
     </tbody></table>`;
+  // Same strikes as on screen: change only the cells that differ, so a click is never lost to a redraw.
+  const next = document.createElement('div');
+  next.innerHTML = html;
+  const rowsNow = had ? [...had.querySelectorAll('tbody tr')] : [], rowsNew = [...next.querySelectorAll('tbody tr')];
+  if (rowsNow.length !== rowsNew.length || rowsNow.some((tr, i) => tr.dataset.strike !== rowsNew[i].dataset.strike)) { $('och-table').innerHTML = html; return; }
+  rowsNow.forEach((tr, i) => {
+    tr.className = rowsNew[i].className;
+    [...tr.children].forEach((td, k) => {
+      const to = rowsNew[i].children[k];
+      if (td.textContent !== to.textContent) td.textContent = to.textContent;
+      td.className = to.className;
+    });
+  });
+}
+
+/** The chain's latest prices move each chart's last candle (or start the next one) without waiting for the candle history. */
+function applyLive() {
+  const row = state.data?.rows.find(r => r.strike === state.strike);
+  for (const side of ['CE', 'PE']) {
+    const c = charts[side], leg = row?.[side.toLowerCase()];
+    if (!c || !leg?.symbol || c.symbol !== `${leg.symbol}|${state.tf}`) continue;
+    const bar = liveBar(c.last, leg.ltp, Date.now(), TF_MIN[state.tf]);
+    if (!bar) continue;
+    c.last = bar;
+    c.candle.update({ time: bar.ts / 1000 + IST_SHIFT, open: bar.o, high: bar.h, low: bar.l, close: bar.c });
+    DOM.setText(`och-note-${side.toLowerCase()}`, `${num(bar.c)} · ${istParts(bar.ts).day}`);
+  }
 }
 
 function makeChart(side) {
@@ -101,7 +135,7 @@ function makeChart(side) {
 function clearChart(side, text) {
   candleSeq[side]++;
   const c = charts[side];
-  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; }
+  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; c.last = null; c.busy = null; }
   DOM.setText(`och-title-${side.toLowerCase()}`, side);
   DOM.setText(`och-note-${side.toLowerCase()}`, text);
 }
@@ -110,8 +144,11 @@ async function loadChart(side, symbol, quiet) {
   const c = (charts[side] ||= makeChart(side));
   if (!c) return;
   const id = side.toLowerCase(), key = `${symbol}|${state.tf}`, same = c.symbol === key;
+  if (quiet && c.busy === key) return;          // a slow history request must not be thrown away by the next one
   if (!same) clearChart(side, 'Loading…');
   const seq = ++candleSeq[side];
+  c.busy = key;
+  if (!same) setTimeout(() => { if (seq === candleSeq[side] && c.busy === key) DOM.setText(`och-note-${id}`, 'Waiting for the broker (it limits chart requests)…'); }, 6000);
   DOM.setText(`och-title-${id}`, contractTitle(symbol));
   let candles = [], error = '';
   try {
@@ -120,6 +157,7 @@ async function loadChart(side, symbol, quiet) {
     if (r.ok) candles = toCandles(j); else error = j.detail || `No candles (${r.status}).`;
   } catch { error = 'Could not reach the backend.'; }
   if (seq !== candleSeq[side]) return;
+  c.busy = null;
   if (!candles.length) { if (!(quiet && same)) DOM.setText(`och-note-${id}`, error || 'No candles for this contract yet.'); return; }
   const t = x => x.ts / 1000 + IST_SHIFT;
   c.candle.setData(candles.map(x => ({ time: t(x), open: x.o, high: x.h, low: x.l, close: x.c })));
@@ -128,12 +166,18 @@ async function loadChart(side, symbol, quiet) {
   c.vwap.setData(v.length ? candles.map((x, i) => (Number.isFinite(v[i]) ? { time: t(x), value: v[i] } : { time: t(x) })) : []);
   c.draw.setSymbol(symbol);
   c.symbol = key;
-  if (!same) c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - 120), to: candles.length + 4 });
+  if (!same) {                                   // another contract trades at another price: show its latest bars at its own scale
+    c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - 120), to: candles.length + 4 });
+    c.chart.priceScale('right').applyOptions({ autoScale: true });     // a dragged price axis would otherwise stay where it was
+  }
   const last = candles[candles.length - 1];
+  c.last = last;
   DOM.setText(`och-note-${id}`, `${num(last.c)} · ${istParts(last.ts).day}`);
+  applyLive();
 }
 
 function loadCharts(quiet = false) {
+  candlesAt = Date.now();
   const row = state.data?.rows.find(r => r.strike === state.strike);
   for (const side of ['CE', 'PE']) {
     const leg = row?.[side.toLowerCase()];
@@ -142,11 +186,14 @@ function loadCharts(quiet = false) {
   }
 }
 
-/** Refresh while the page is on screen, on weekdays from 09:15 to 15:30 India time. */
-function tick() {
-  if (document.hidden || !$('tab-chain')?.classList.contains('active')) return;
-  const now = new Date(Date.now() + IST_SHIFT * 1000), min = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if (now.getUTCDay() % 6 !== 0 && min >= 555 && min <= 930) loadChain(true);
+/** Live while the page is on screen and the market is open. */
+async function tick() {
+  if (polling || !state.data || document.hidden || !$('tab-chain')?.classList.contains('active') || !marketOpen(Date.now())) return;
+  polling = true;
+  try {
+    await loadChain(true);
+    if (Date.now() - candlesAt >= CANDLE_MS) loadCharts(true);
+  } finally { polling = false; }
 }
 
 export function openChainPage() {
@@ -156,7 +203,7 @@ export function openChainPage() {
     $('och-syms').onclick = e => { const b = e.target.closest('.och-sym'); if (b) pick(b.dataset.und); };
     $('och-expiry').onchange = () => { state.expiry = $('och-expiry').value; state.strike = null; loadChain(); };
     $('och-depth').onchange = () => loadChain();
-    $('och-refresh').onclick = () => loadChain(true);
+    $('och-refresh').onclick = () => { loadChain(true); loadCharts(true); };
     $('och-tf').onclick = e => {
       const b = e.target.closest('button[data-tf]');
       if (!b) return;
@@ -171,7 +218,7 @@ export function openChainPage() {
       for (const x of tr.parentElement.children) x.classList.toggle('sel', x === tr);
       loadCharts();
     };
-    setInterval(tick, REFRESH_MS);
+    setInterval(tick, LIVE_MS);
     loadChain();
   } else if (!state.data) loadChain();
 }
