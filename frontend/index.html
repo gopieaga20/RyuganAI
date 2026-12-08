@@ -528,15 +528,17 @@
             <label>Expiry <select id="och-expiry" class="mini-select"></select></label>
             <label>Strikes each side <select id="och-depth" class="mini-select"><option>8</option><option selected>12</option><option>20</option></select></label>
             <div id="och-tf" class="och-tf"><button type="button" data-tf="1m">1m</button><button type="button" data-tf="5m" class="on">5m</button><button type="button" data-tf="15m">15m</button><button type="button" data-tf="1h">1H</button><button type="button" data-tf="1d">D</button></div>
+            <label title="The CE and PE charts move to the new at-the-money strike as the price moves. Clicking another strike turns this off"><input type="checkbox" id="och-follow" checked> Follow ATM</label>
             <button type="button" class="btn btn-ghost btn-sm" id="och-refresh">↺ Refresh</button>
             <span id="och-head" class="och-head"></span>
           </div>
         </div>
         <div class="och-charts mb12">
-          <div class="card"><div class="och-title"><b id="och-title-ce" class="up">CE</b><span id="och-note-ce" class="muted small"></span></div><div id="och-chart-ce" class="och-chart"></div></div>
-          <div class="card"><div class="och-title"><b id="och-title-pe" class="down">PE</b><span id="och-note-pe" class="muted small"></span></div><div id="och-chart-pe" class="och-chart"></div></div>
+          <div class="card och-und"><div class="och-title"><b id="och-title-u">Stock</b><span class="och-right"><span id="och-note-u" class="muted small"></span><button type="button" class="och-full-btn" title="Full screen (Esc to close)" aria-label="Show the stock chart full screen">⛶</button></span></div><div id="och-chart-u" class="och-chart"></div></div>
+          <div class="card"><div class="och-title"><b id="och-title-ce" class="up">CE</b><span class="och-right"><span id="och-note-ce" class="muted small"></span><button type="button" class="och-full-btn" title="Full screen (Esc to close)" aria-label="Show the CE chart full screen">⛶</button></span></div><div id="och-chart-ce" class="och-chart"></div></div>
+          <div class="card"><div class="och-title"><b id="och-title-pe" class="down">PE</b><span class="och-right"><span id="och-note-pe" class="muted small"></span><button type="button" class="och-full-btn" title="Full screen (Esc to close)" aria-label="Show the PE chart full screen">⛶</button></span></div><div id="och-chart-pe" class="och-chart"></div></div>
         </div>
-        <div class="card"><p class="muted small" style="margin:0 0 8px">Click a strike to chart its CE and PE. The highlighted row is at the money.</p><div id="och-table" class="och-scroll"></div></div>
+        <div class="card"><p class="muted small" style="margin:0 0 8px">The charts show the stock with the at-the-money CE and PE; click a strike to chart that one instead. The highlighted row is at the money.</p><div id="och-table" class="och-scroll"></div></div>
       </section>
 
       <section class="tab-pane" id="tab-backtest">

@@ -1,14 +1,15 @@
 'use strict';
-/* Option chain page: pick a watchlist symbol, expiry and strike; the CE and PE of that strike are charted side by side above the chain.
+/* Option chain page: pick a watchlist symbol and expiry; the stock / index is charted above its at-the-money CE and PE (or a clicked strike), on one timeframe.
    While the market is open the chain is re-read every few seconds and its prices move the charts' last candle; the candles themselves are re-read less often.
-   Chain from /api/fo/option-chain, candles from /api/yahoo-chart/<contract> (both Angel One; nothing here places an order). */
+   Chain from /api/fo/option-chain, candles from /api/yahoo-chart/<symbol> (contracts from Angel One; nothing here places an order). */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { Scanner } from './scanner.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
 import { computeChainStats } from './option-chain.js';
 import { attachDrawing } from './draw-tools.js';
-import { chainList, atmStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
+import { _toYahooSym } from './market-data.js';
+import { chainList, atmStrike, followStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -22,9 +23,13 @@ const num = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-IN', { mini
 const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '--');
 
 const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null };
-const charts = {};            // { CE: {chart, candle, vol, vwap, symbol}, PE: {...} }
+const charts = {};            // { U (the stock / index): {chart, candle, vol, vwap, symbol}, CE: {...}, PE: {...} }
 let started = false, chainSeq = 0, polling = false, candlesAt = 0;
-const candleSeq = { CE: 0, PE: 0 };
+const candleSeq = { U: 0, CE: 0, PE: 0 };
+
+/** The picked symbol as the user knows it ("NIFTY 50"). */
+const undName = () => chainList(Scanner.getUniverse()).find(x => x.und === state.und)?.name || state.und;
+const undSymbol = () => _toYahooSym(undName());
 
 function drawSymbols() {
   const list = chainList(Scanner.getUniverse());
@@ -36,6 +41,7 @@ function pick(und) {
   if (und === state.und) return;
   Object.assign(state, { und, expiry: null, strike: null, data: null });
   drawSymbols();
+  loadUnderlying();
   loadChain();
 }
 
@@ -56,13 +62,15 @@ async function loadChain(quiet = false) {
     $('och-table').innerHTML = `<div class="empty-state">${DOM.esc(error)}</div>`;
     $('och-expiry').innerHTML = '';
     for (const side of ['CE', 'PE']) clearChart(side, 'No contract');
+    loadUnderlying();
     return;
   }
   if (quiet && !data.rows.some(r => r.ce || r.pe)) return;          // the quotes were refused this time: keep what is shown
   const before = state.strike;
   state.data = data;
   state.expiry = data.expiry;
-  if (!data.rows.some(r => r.strike === state.strike)) state.strike = atmStrike(data.rows, data.spot);
+  if ($('och-follow').checked) state.strike = followStrike(data.rows, data.spot, state.strike);
+  else if (!data.rows.some(r => r.strike === state.strike)) state.strike = atmStrike(data.rows, data.spot);
   $('och-expiry').innerHTML = data.expiries.map(e => `<option${e === data.expiry ? ' selected' : ''}>${DOM.esc(e)}</option>`).join('');
   drawTable();
   if (!quiet || state.strike !== before) loadCharts();
@@ -101,8 +109,9 @@ function drawTable() {
 /** The chain's latest prices move each chart's last candle (or start the next one) without waiting for the candle history. */
 function applyLive() {
   const row = state.data?.rows.find(r => r.strike === state.strike);
-  for (const side of ['CE', 'PE']) {
-    const c = charts[side], leg = row?.[side.toLowerCase()];
+  const legs = { U: state.data && { symbol: undSymbol(), ltp: state.data.spot }, CE: row?.ce, PE: row?.pe };
+  for (const side of ['U', 'CE', 'PE']) {
+    const c = charts[side], leg = legs[side];
     if (!c || !leg?.symbol || c.symbol !== `${leg.symbol}|${state.tf}`) continue;
     const bar = liveBar(c.last, leg.ltp, Date.now(), TF_MIN[state.tf]);
     if (!bar) continue;
@@ -125,7 +134,7 @@ function makeChart(side) {
     crosshair: { mode: 0 },
   });
   const candle = chart.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
-  const vol = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
+  const vol = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: side !== 'U', priceLineVisible: side !== 'U' });     // an index has no volume
   chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
@@ -136,7 +145,7 @@ function clearChart(side, text) {
   candleSeq[side]++;
   const c = charts[side];
   if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; c.last = null; c.busy = null; }
-  DOM.setText(`och-title-${side.toLowerCase()}`, side);
+  DOM.setText(`och-title-${side.toLowerCase()}`, side === 'U' ? undName() : side);
   DOM.setText(`och-note-${side.toLowerCase()}`, text);
 }
 
@@ -149,7 +158,7 @@ async function loadChart(side, symbol, quiet) {
   const seq = ++candleSeq[side];
   c.busy = key;
   if (!same) setTimeout(() => { if (seq === candleSeq[side] && c.busy === key) DOM.setText(`och-note-${id}`, 'Waiting for the broker (it limits chart requests)…'); }, 6000);
-  DOM.setText(`och-title-${id}`, contractTitle(symbol));
+  DOM.setText(`och-title-${id}`, side === 'U' ? undName() : contractTitle(symbol));
   let candles = [], error = '';
   try {
     const r = await fetch(`${base()}/api/yahoo-chart/${encodeURIComponent(symbol)}?interval=${state.tf}&range=${TF[state.tf]}`, { cache: 'no-store' });
@@ -167,7 +176,8 @@ async function loadChart(side, symbol, quiet) {
   c.draw.setSymbol(symbol);
   c.symbol = key;
   if (!same) {                                   // another contract trades at another price: show its latest bars at its own scale
-    c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - 120), to: candles.length + 4 });
+    const bars = Math.min(120, Math.max(60, Math.round($(`och-chart-${id}`).clientWidth / 6)));      // fewer on a narrow chart, so candles stay readable
+    c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - bars), to: candles.length + 4 });
     c.chart.priceScale('right').applyOptions({ autoScale: true });     // a dragged price axis would otherwise stay where it was
   }
   const last = candles[candles.length - 1];
@@ -176,8 +186,11 @@ async function loadChart(side, symbol, quiet) {
   applyLive();
 }
 
+const loadUnderlying = (quiet = false) => loadChart('U', undSymbol(), quiet);
+
 function loadCharts(quiet = false) {
   candlesAt = Date.now();
+  loadUnderlying(quiet);
   const row = state.data?.rows.find(r => r.strike === state.strike);
   for (const side of ['CE', 'PE']) {
     const leg = row?.[side.toLowerCase()];
@@ -185,6 +198,23 @@ function loadCharts(quiet = false) {
     else clearChart(side, 'No quote for this contract');
   }
 }
+
+/** One chart over the whole page (null: back to the three). The timeframe buttons go with it, so they can still be used there. */
+let tfHome = null;
+function setFull(card) {
+  const was = document.querySelector('#tab-chain .card.full');
+  if (was) { was.classList.remove('full'); const b = was.querySelector('.och-full-btn'); b.textContent = '⛶'; b.title = 'Full screen (Esc to close)'; }
+  const tf = $('och-tf');
+  if (card) {
+    tfHome ||= { parent: tf.parentElement, next: tf.nextElementSibling };
+    card.querySelector('.och-title').insertBefore(tf, card.querySelector('.och-right'));
+    card.classList.add('full');
+    const b = card.querySelector('.och-full-btn'); b.textContent = '✕'; b.title = 'Close full screen (Esc)';
+    window.scrollTo(0, 0);
+  } else if (tfHome) tfHome.parent.insertBefore(tf, tfHome.next);
+  document.body.classList.toggle('chart-full-open', !!card);
+}
+export const closeChainFull = () => { if (document.querySelector('#tab-chain .card.full')) setFull(null); };
 
 /** Live while the page is on screen and the market is open. */
 async function tick() {
@@ -200,7 +230,15 @@ export function openChainPage() {
   drawSymbols();
   if (!started) {
     started = true;
+    for (const b of document.querySelectorAll('#tab-chain .och-full-btn')) b.onclick = () => { const card = b.closest('.card'); setFull(card.classList.contains('full') ? null : card); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeChainFull(); });
     $('och-syms').onclick = e => { const b = e.target.closest('.och-sym'); if (b) pick(b.dataset.und); };
+    $('och-follow').onchange = () => {
+      if (!$('och-follow').checked || !state.data) return;
+      state.strike = atmStrike(state.data.rows, state.data.spot);
+      drawTable();
+      loadCharts();
+    };
     $('och-expiry').onchange = () => { state.expiry = $('och-expiry').value; state.strike = null; loadChain(); };
     $('och-depth').onchange = () => loadChain();
     $('och-refresh').onclick = () => { loadChain(true); loadCharts(true); };
@@ -215,10 +253,12 @@ export function openChainPage() {
       const tr = e.target.closest('tr[data-strike]');
       if (!tr) return;
       state.strike = Number(tr.dataset.strike);
+      $('och-follow').checked = state.strike === atmStrike(state.data.rows, state.data.spot);
       for (const x of tr.parentElement.children) x.classList.toggle('sel', x === tr);
       loadCharts();
     };
     setInterval(tick, LIVE_MS);
+    loadUnderlying();
     loadChain();
   } else if (!state.data) loadChain();
 }

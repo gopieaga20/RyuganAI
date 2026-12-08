@@ -20,6 +20,14 @@ export function atmStrike(rows, spot) {
   return rows.reduce((best, r) => (Math.abs(r.strike - spot) < Math.abs(best - spot) ? r.strike : best), rows[0].strike);
 }
 
+/** The strike to keep charted while following the money: the one shown, until the price is clearly nearer another (a fifth of a strike step past halfway),
+ *  so a price hovering between two strikes does not swap the charts back and forth. */
+export function followStrike(rows, spot, current) {
+  const atm = atmStrike(rows, spot);
+  if (current == null || atm === current || !Number.isFinite(spot) || !rows.some(r => r.strike === current)) return atm;
+  return Math.abs(spot - current) - Math.abs(spot - atm) > 0.2 * Math.abs(atm - current) ? atm : current;
+}
+
 /** NIFTY08DEC2625900CE -> "NIFTY 08DEC2026 25900 CE". */
 export function contractTitle(symbol) {
   const c = parseOptionSymbol(symbol);

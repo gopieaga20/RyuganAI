@@ -34,3 +34,13 @@ test('a live price is ignored when the market is closed or there is no price', (
   assert.equal(marketOpen(ist(10, 0)), true);
   assert.equal(marketOpen(ist(10, 0, 0, 12)), false);                                            // a Saturday
 });
+
+test('following the money moves strike only once the price is clearly nearer another', async () => {
+  const { followStrike } = await import('../js/chain-utils.js');
+  const rows = [{ strike: 25900 }, { strike: 25950 }, { strike: 26000 }];
+  assert.equal(followStrike(rows, 25951, null), 25950);          // nothing shown yet: the money
+  assert.equal(followStrike(rows, 25977, 25950), 25950);         // just past halfway: stay
+  assert.equal(followStrike(rows, 25985, 25950), 26000);         // clearly nearer: move
+  assert.equal(followStrike(rows, 25960, 25800), 25950);         // the shown strike is not in the chain
+  assert.equal(followStrike(rows, NaN, 25900), 25950);           // no price: the middle row
+});

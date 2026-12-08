@@ -27,7 +27,7 @@ import {
 } from './paper-trading.js';
 import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
 import { loadOptionChain, runFoAnalysis } from './option-chain.js';
-import { openChainPage } from './chain-page.js';
+import { openChainPage, closeChainFull } from './chain-page.js';
 import { initDash, onThemeChange } from './dash.js';
 import { initAutoTrade, refreshAutoTrade } from './autotrade.js';
 import { initLive, refreshAll as refreshLive } from './live.js';
@@ -73,6 +73,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (!ALL_TABS.includes(t)) return;
   if (t === 'live' && prefsLoaded() && !isLiveAllowed()) { t = 'dash'; if (fromRoute) try { history.replaceState(null, '', hashFor('dash')); } catch { } }           // Profile > Live trading is off: the page is not reachable, not even by address
   if (t !== 'dash' && document.getElementById('dash-chart')?.classList.contains('full')) document.getElementById('ch-full')?.click();   // leave chart full view
+  if (t !== 'chain') closeChainFull();
   try {
     if (!fromRoute && location.hash !== hashFor(t)) history.pushState(null, '', hashFor(t));
     document.title = titleFor(t);
