@@ -178,7 +178,10 @@ def signals(candles: list, und: Optional[str]) -> list:
                         if s.get(key) is not None:
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
-    return sorted(out, key=lambda s: (s["t"], s["rule"]))
+    once = {}                                                                     # two levels left on the same candle are one signal
+    for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
+        once.setdefault((s["t"], s["rule"], s["dir"]), s)
+    return list(once.values())
 
 
 HEADINGS = {1: "RULE 1: VWAP OPENING + RETEST BREAKOUT", 2: "RULE 2: LIQUIDITY SWEEP REVERSAL"}
