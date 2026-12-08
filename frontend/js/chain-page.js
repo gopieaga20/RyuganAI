@@ -176,7 +176,7 @@ async function loadChart(side, symbol, quiet) {
   c.draw.setSymbol(symbol);
   c.symbol = key;
   if (!same) {                                   // another contract trades at another price: show its latest bars at its own scale
-    const bars = Math.min(120, Math.max(60, Math.round($(`och-chart-${id}`).clientWidth / 6)));      // fewer on a narrow chart, so candles stay readable
+    const bars = Math.min(180, Math.max(60, Math.round($(`och-chart-${id}`).clientWidth / 6)));      // as many as the chart's width keeps readable
     c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - bars), to: candles.length + 4 });
     c.chart.priceScale('right').applyOptions({ autoScale: true });     // a dragged price axis would otherwise stay where it was
   }
