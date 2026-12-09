@@ -147,6 +147,7 @@ class Settings:
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
     sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; one CE and one PE a day; stop and target "rule"
+    sr_skip: float = 0.0              # vwap_sr: no entry when price turned back before 20 to this many points ahead (0 = off)
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -617,7 +618,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             import vwap_sr                                                        # it imports this module
             recent5 = [c for d in days[max(0, k - vwap_sr.DAYS + 1): k + 1] for c in by[d]]
             sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
-                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None)]
+                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip)]
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -849,6 +850,7 @@ class BacktestReq(BaseModel):
     candle: Literal["any", "match"] = "any"
     strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr"] = "cpr"
     sr_rules: Literal["both", "1", "2"] = "both"
+    sr_skip: float = Field(default=0.0, ge=0, le=100)
     trend_swing: int = Field(default=2, ge=1, le=10)
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"

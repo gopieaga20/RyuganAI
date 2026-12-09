@@ -214,9 +214,17 @@ function addSymbol() {
 }
 
 /* ───────────── Telegram alerts ───────────── */
-const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr'];
+const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr', 'approved'];
+
+async function loadReports() {
+  try {
+    const { reports } = await api('/api/notify/reports');
+    DOM.setText('nf-reports', 'Scheduled messages, last attempt:\n' + reports.map(r => `${r.label} (due ${r.due}): ${r.result ? `${r.day} ${r.at}, ${r.result}` : 'not attempted yet'}`).join('\n'));
+  } catch (e) { DOM.setText('nf-reports', ''); }
+}
 
 async function loadAlerts() {
+  loadReports();
   try {
     const c = await api('/api/notify/settings');
     NF_KINDS.forEach(k => { const el = $('nf-' + k); if (el) el.checked = !!c[k]; });

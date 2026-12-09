@@ -262,7 +262,7 @@ test('VWAP + support / resistance: its own words, time limit and VWAP stop', asy
   assert.equal(u.formProblem(p), null);
   assert.match(u.formProblem({ ...p, strategy: 'cpr', stop_mode: 'sweep' }), /09:30 to 14:30/);
   assert.equal(u.formProblem({ ...p, stop_mode: 'vwap' }), null);
-  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · the rule's stop · target 100 pts, or a 15-minute support / resistance before it · one CE and one PE a day · no new trades after 15:00");
+  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · skip when price was rejected 20–30 pts ahead · the rule's stop · target 100 pts, or a 15-minute support / resistance before it · one CE and one PE a day · no new trades after 15:00");
   assert.match(u.sltpText({ ...p, sr_rules: '2', target_mode: 'none' }), /^Rule 2 only .* no target/);
 });
 
@@ -272,4 +272,11 @@ test('the CPR-checked version behaves like VWAP + S/R and says what it skips', a
   assert.equal(u.formProblem(p), null);
   assert.match(u.sltpText(p), /skip when the CPR is within 30 pts ahead/);
   assert.equal(u.liveProblem(p), null);
+});
+
+test('VWAP + S/R skips an earlier rejection 20 to 30 points ahead unless turned off', async () => {
+  const u = await import('../js/backtest-utils.js');
+  const p = { ...u.SLTP_DEFAULTS, ...u.SR_SETTINGS, strategy: 'vwap_sr' };
+  assert.match(u.sltpText(p), /rejected 20–30 pts ahead/);
+  assert.doesNotMatch(u.sltpText({ ...p, sr_skip: 0 }), /rejected/);
 });

@@ -133,7 +133,7 @@ def test_the_signal_candle_must_have_closed():
 
 def test_only_5_minute_candles_without_the_sector_check_can_run():
     with pytest.raises(ValueError, match="5-minute"):
-        sl.to_settings({**SAVED, "tf": 3})
+        sl.to_settings({**SAVED, "tf": 15})
     with pytest.raises(ValueError, match="sector"):
         sl.to_settings({**SAVED, "sectors": "all"})
 
@@ -187,3 +187,53 @@ def test_with_option_exits_the_engine_does_not_close_the_position_before_1515(li
     state["candles"] = base + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9), bar(5, 9, 50, 100.9, 101.0, 70.0, 80.0)]
     assert asyncio.run(sl.tick(pool, at(9, 51))) == [] and pool.rows[0]["status"] == "OPEN"      # the Nifty stop no longer closes it
     assert asyncio.run(sl.tick(pool, at(15, 16))) == ["closed"]
+
+
+def approve(monkeypatch, state, approved=True, universe=("NIFTY 50",)):
+    """The picked setting, approved or only picked; Telegram on; returns the list of messages sent."""
+    sent = []
+
+    async def get_setting(_pool, key, default=""):
+        return json.dumps({"enabled": True, "name": "My setup", "cfg": SAVED, "approved": approved})
+
+    async def settings(_pool):
+        return {"enabled": True, "universe": list(universe)}
+
+    async def wanted(_pool, kind):
+        return kind == "approved"
+
+    async def send(_pool, kind, text, key=None):
+        sent.append((kind, text, key))
+        return True
+
+    async def candles(symbol, tf):
+        assert tf == 5
+        return state["candles"]
+    monkeypatch.setattr(auth, "get_setting", get_setting)
+    monkeypatch.setattr(autotrader, "load_settings", settings)
+    monkeypatch.setattr(notify, "wanted", wanted)
+    monkeypatch.setattr(notify, "notify", send)
+    monkeypatch.setitem(sl.hooks, "candles", candles)
+    return sent
+
+
+def test_an_approved_setting_sends_its_entry_to_telegram_while_it_is_fresh(live, monkeypatch):
+    _, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    sent = approve(monkeypatch, state)
+    assert [s for s, _ in asyncio.run(sl.alerts(None, at(9, 46)))] == ["NIFTY 50"]
+    kind, text, key = sent[0]
+    assert kind == "approved" and key.startswith("approved:NIFTY 50:")
+    assert "APPROVED STRATEGY: My setup" in text and "BUY CE · NIFTY 50" in text and "No real order" in text
+    assert asyncio.run(sl.alerts(None, at(9, 55))) == [] and len(sent) == 1                 # too old by then
+
+
+def test_only_approval_sends_signals_and_pauses_the_standing_vwap_alerts(live, monkeypatch):
+    _, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day()
+    sent = approve(monkeypatch, state, approved=False)
+    assert asyncio.run(sl.alerts(None, at(9, 46))) == [] and sent == []
+    assert sl.selected() and not sl.vwap_sr.hooks["approved"]()
+    approve(monkeypatch, state, approved=True)
+    asyncio.run(sl.load(None))
+    assert sl.vwap_sr.hooks["approved"]()

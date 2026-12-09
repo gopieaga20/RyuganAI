@@ -9,12 +9,16 @@ at-the-money option (1 lot x lots) at the live price; a trade the engine has clo
   - an entry found more than ~1.5 candles after its candle started (the app was not running) is recorded as MISSED, not entered late;
   - 5-minute candles only, no sector check (both need data the live loop does not fetch); still open at 15:15 -> square-off.
 The CPR sweep paper test (cpr_sweep.py) keeps running on its own switch; the two can hold a position at the same time.
+
+Approve (Backtest page): the saved setting is picked as above, the auto paper-trading switch is turned on, and its signals are also sent to Telegram
+for every symbol of the scan list (alerts(); the standing VWAP + S/R alerts pause meanwhile). Virtual money and messages only.
 """
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
 import json
+import time
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,8 +38,10 @@ NO_STOP = 0.05                         # the premium stop of a position whose ex
 TICK_SECONDS = 30
 STALE_ENTRY = 90                       # seconds after the entry candle's end during which a trade is still entered
 FIRST_MIN, LAST_MIN = 9 * 60 + 15, 15 * 60 + 20
-hooks: dict = {"open": None}           # set by main.py: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; the rest comes from cpr_sweep.hooks
-_active: dict = {"loaded": False, "name": None, "cfg": None}
+LIVE_TF = (1, 3, 5)                    # candle minutes a saved setting can run on
+ALERT_FRESH = 180                      # seconds after its entry candle began during which an approved signal is still sent
+hooks: dict = {"open": None, "candles": None}   # set by main.py: open: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; candles: async (symbol, minutes) -> candles; the rest comes from cpr_sweep.hooks
+_active: dict = {"loaded": False, "name": None, "cfg": None, "tf": 5, "approved": False}
 
 
 # ───────────── storage ─────────────
@@ -55,11 +61,13 @@ async def load(pool) -> dict:
     except ValueError:
         saved = {}
     cfg = saved.get("cfg") or {}
-    out = {"enabled": bool(saved.get("enabled")), "name": saved.get("name"), "cfg": cfg, "lots": max(1, int(cfg.get("lots") or 1)), "lot_qty": max(0, int(cfg.get("lot_qty") or 0))}
+    out = {"enabled": bool(saved.get("enabled")), "name": saved.get("name"), "cfg": cfg, "lots": max(1, int(cfg.get("lots") or 1)), "lot_qty": max(0, int(cfg.get("lot_qty") or 0)),
+           "approved": bool(saved.get("enabled") and saved.get("approved"))}
     try:
-        _active.update(loaded=True, name=out["name"] if out["enabled"] else None, cfg=to_settings(out["cfg"]) if out["enabled"] and out["cfg"] else None)
+        _active.update(loaded=True, name=out["name"] if out["enabled"] else None, cfg=to_settings(out["cfg"]) if out["enabled"] and out["cfg"] else None,
+                       tf=int(cfg.get("tf") or 5), approved=out["approved"])
     except Exception:
-        _active.update(loaded=True, name=None, cfg=None)
+        _active.update(loaded=True, name=None, cfg=None, tf=5, approved=False)
     return out
 
 
@@ -68,9 +76,8 @@ def to_settings(saved: dict) -> cb.Settings:
     keys = set(cb.BacktestReq.model_fields)
     today = autotrader.now_ist().date()
     req = cb.BacktestReq(symbols=["NIFTY 50"], start=today, end=today, **{k: v for k, v in saved.items() if k in keys and k not in ("symbols", "start", "end")})
-    need = 1 if req.strategy in vwap_sr.STRATEGIES else 5
-    if req.tf != need:
-        raise ValueError("Only %d-minute candles can run this live (this setting uses %d-minute candles)." % (need, req.tf))
+    if req.tf not in LIVE_TF:
+        raise ValueError("Only 1, 3 or 5-minute candles can run live (this setting uses %d-minute candles)." % req.tf)
     if req.sectors != "off":
         raise ValueError("The sector check cannot run live yet: set it to off in the saved setting.")
     return req.settings()
@@ -79,6 +86,14 @@ def to_settings(saved: dict) -> cb.Settings:
 def selected() -> bool:
     """Has a saved setting been picked for the auto-trader (so it must not trade the CPR sweep call)?"""
     return _active["cfg"] is not None
+
+
+def approved() -> bool:
+    """Is the picked setting an approved one (its signals go to Telegram too)?"""
+    return _active["cfg"] is not None and _active["approved"]
+
+
+vwap_sr.hooks["approved"] = approved
 
 
 async def active_cfg(pool) -> Optional[tuple]:
@@ -94,7 +109,7 @@ def _plain(r) -> dict:
 
 
 # ───────────── the engine's view of today ─────────────
-def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, bar: int = 300) -> list:
+def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, bar: int = 300, und: str = UNDERLYING) -> list:
     """Today's trades from the engine, each with `final` (its exit is certain: a stop / target touched, or 15:15) and `open` (it has not exited yet).
     A trade whose signal candle is still forming is left out."""
     if not candles:
@@ -102,7 +117,7 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
     forming = candles[-1]["t"] if candles[-1]["t"] + bar > now.timestamp() else None
     today = now.date()
     out = []
-    for t in cb.simulate(candles, UNDERLYING, lot, 0.0, today, today, cfg)["trades"]:
+    for t in cb.simulate(candles, und, lot, 0.0, today, today, cfg)["trades"]:
         if t["signal_t"] == forming:
             continue
         end = t["why"] == "end of data"
@@ -128,9 +143,9 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     by_option = auto.get("exit_levels") == "option_day"
     cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
-    sr = bool(cfg) and cfg.strategy in vwap_sr.STRATEGIES                                  # 1-minute candles
-    bar = 60 if sr else 300
-    candles = (await vwap_sr.hooks["candles"]("NIFTY 50") or []) if sr else await _fetch(now)
+    tf = _active["tf"]
+    bar = tf * 60
+    candles = await _fetch(now) if tf == 5 else (await hooks["candles"]("NIFTY 50", tf) or [])
     if not cfg or not lot or not candles or cs._ist(candles[-1]).date() != now.date():
         return []
     today, did = now.date(), []
@@ -245,10 +260,62 @@ async def strat_loop(pool) -> None:
             await asyncio.sleep(60)
 
 
+# ───────────── Telegram signals of an approved setting ─────────────
+def alert_text(name: str, symbol: str, t: dict, tf: int) -> str:
+    side = "CE" if t["dir"] > 0 else "PE"
+    at = dt.datetime.fromtimestamp(t["entry_t"], autotrader.IST).strftime("%H:%M")
+    lines = [f"APPROVED STRATEGY: {name}"]
+    if t.get("rule") in vwap_sr.HEADINGS:
+        lines.append(vwap_sr.HEADINGS[t["rule"]])
+    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop {t['stop']:,.2f}",
+              f"Target {t['target']:,.2f}" if t["target"] is not None else "Target: none (exit 15:15)",
+              "A signal only, not a recommendation. No real order was placed."]
+    return "\n".join(lines)
+
+
+async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
+    """Send the approved setting's new entries for every symbol of the scan list. Returns [(symbol, trade)] sent."""
+    now = now or autotrader.now_ist()
+    await load(pool)
+    minute = now.hour * 60 + now.minute
+    if not approved() or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
+        return []
+    cfg, tf, name = _active["cfg"], _active["tf"], _active["name"]
+    sent = []
+    for symbol in (await autotrader.load_settings(pool))["universe"]:
+        try:
+            candles = await hooks["candles"](symbol, tf) or []
+            if not candles or cs._ist(candles[-1]).date() != now.date():
+                continue
+            und = autotrader.underlying_of(symbol) or symbol.strip().upper()
+            for t in await asyncio.to_thread(todays_trades, candles, 1, cfg, now, tf * 60, und):
+                if not 0 <= now.timestamp() - t["entry_t"] <= ALERT_FRESH:
+                    continue
+                if await notify.notify(pool, "approved", alert_text(name, symbol, t, tf), key=f"approved:{symbol}:{t['entry_t']}:{t['dir']}"):
+                    sent.append((symbol, t))
+        except Exception as e:                                                    # one bad symbol must never stop the others
+            print(f"[WARN] Approved strategy alert {symbol}: {e}")
+    return sent
+
+
+async def alert_loop(pool) -> None:
+    """Just after every 1-minute candle."""
+    while True:
+        try:
+            await asyncio.sleep(autotrader.seconds_to_next_run(time.time(), every=60, settle=5))
+            await alerts(pool)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            print(f"[WARN] Approved strategy alerts: {e}")
+            await asyncio.sleep(60)
+
+
 # ───────────── endpoints ─────────────
 class EnableBody(BaseModel):
     enabled: bool
     preset: Optional[str] = None
+    approve: bool = False               # the Backtest page's Approve: auto paper-trading on, signals to Telegram
 
 
 @router.get("")
@@ -259,7 +326,7 @@ async def status(request: Request):
         rows = await conn.fetch("SELECT * FROM strat_trades ORDER BY day DESC, entry_t DESC LIMIT 60")
     trades = [_plain(r) for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
-    return {"enabled": s["enabled"], "name": s["name"], "lots": s["lots"], "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
+    return {"enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "lots": s["lots"], "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},
             "summary": cb_text(s["cfg"]) if s["enabled"] else None}
 
@@ -277,7 +344,7 @@ async def enable(body: EnableBody, request: Request):
     pool = request.app.state.pool
     if not body.enabled:
         old = await load(pool)
-        await auth.set_setting(pool, KEY, json.dumps({**old, "enabled": False}))
+        await auth.set_setting(pool, KEY, json.dumps({**old, "enabled": False, "approved": False}))
         await load(pool)
         return {"enabled": False}
     user = await auth.user_for_request(pool, request)
@@ -292,5 +359,10 @@ async def enable(body: EnableBody, request: Request):
         to_settings(found["settings"])
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(getattr(e, "errors", lambda: None)() or e)[:300])
-    await auth.set_setting(pool, KEY, json.dumps({"enabled": True, "name": body.preset, "cfg": found["settings"]}))
-    return {"enabled": True, "name": body.preset}
+    await auth.set_setting(pool, KEY, json.dumps({"enabled": True, "name": body.preset, "cfg": found["settings"], "approved": body.approve}))
+    await load(pool)
+    if not body.approve:
+        return {"enabled": True, "name": body.preset}
+    auto = await autotrader.save_settings(pool, {"enabled": True})
+    telegram = "on" if await notify.wanted(pool, "approved") else "not set up" if not notify.configured() else "off"
+    return {"enabled": True, "name": body.preset, "approved": True, "auto_on": bool(auto["enabled"]), "telegram": telegram, "symbols": len(auto["universe"])}

@@ -16,8 +16,8 @@ from typing import Optional
 import httpx
 
 SETTINGS_KEY = "notify_settings"
-KINDS = ("live_orders", "live_exits", "paper", "calls", "positions", "screener", "premarket", "week52", "trend", "vwap_sr")
-DEFAULTS = {"enabled": False, "live_orders": True, "live_exits": True, "paper": True, "calls": True, "positions": True, "screener": True, "premarket": True, "week52": True, "trend": True, "vwap_sr": True,
+KINDS = ("live_orders", "live_exits", "paper", "calls", "positions", "screener", "premarket", "week52", "trend", "vwap_sr", "approved")
+DEFAULTS = {"enabled": False, "live_orders": True, "live_exits": True, "paper": True, "calls": True, "positions": True, "screener": True, "premarket": True, "week52": True, "trend": True, "vwap_sr": True, "approved": True,
             "call_min_confidence": 80, "loss_alert_pct": 5, "near_pct": 80}
 SEND_TIMEOUT = 8.0
 MAX_PER_MINUTE = 20
@@ -143,6 +143,20 @@ async def notify(pool, kind: str, text: str, key: Optional[str] = None) -> bool:
     except Exception as e:
         print(f"[WARN] alert skipped ({type(e).__name__}: {e})")
         return False
+
+
+async def wanted(pool, kind: str) -> bool:
+    """Is Telegram set up and is this kind of message switched on?"""
+    cfg = await load_settings(pool)
+    return bool(configured() and cfg["enabled"] and cfg.get(kind))
+
+
+async def report(pool, kind: str, text: str) -> str:
+    """A scheduled report: send it now and say what happened (daily_jobs keeps the answer and tries a failure again)."""
+    import daily_jobs
+    if not await wanted(pool, kind):
+        return daily_jobs.OFF
+    return daily_jobs.SENT if await _sender(text) else "failed: Telegram did not accept the message"
 
 
 async def drain():

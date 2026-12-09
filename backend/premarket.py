@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 import autotrader
+import daily_jobs
 import notify
 
 router = APIRouter(prefix="/api/premarket")
@@ -298,21 +299,19 @@ async def should_send(today: dt.date, holidays_fn: Callable = fetch_holidays) ->
     return (today not in hol), ""
 
 
+async def daily(pool, today: dt.date) -> str:
+    """Today's report: what happened, for daily_jobs."""
+    if not await notify.wanted(pool, "premarket"):
+        return daily_jobs.OFF
+    ok, note = await should_send(today)
+    if not ok:
+        return daily_jobs.HOLIDAY
+    return await notify.report(pool, "premarket", build_report(await collect(pool, today, note)))
+
+
 async def premarket_loop(pool) -> None:
-    while True:
-        try:
-            await asyncio.sleep(seconds_to_next(autotrader.now_ist()))
-            today = autotrader.now_ist().date()
-            ok, note = await should_send(today)
-            if ok:
-                text = build_report(await collect(pool, today, note))
-                await notify.notify(pool, "premarket", text, key=f"premarket:{today.isoformat()}")
-            await asyncio.sleep(120)                        # past 08:45 before computing the next wait
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            print(f"[WARN] premarket loop: {e}")
-            await asyncio.sleep(600)
+    """08:45 IST on trading days (later the same morning if the app was not running then)."""
+    await daily_jobs.loop(pool, "premarket", lambda today: daily(pool, today))
 
 
 # ───────────── endpoints ─────────────

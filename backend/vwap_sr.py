@@ -20,6 +20,9 @@ Rule 2, from the day's high (PE; CE mirrored from the day's low)
 Target (both rules): TARGET points, or the first 15-minute support / resistance before that (previous day high / low and swings of the closed
 15-minute candles of the same sessions), whichever comes first. A level nearer than ROOM is passed over.
 
+Optional on the Backtest page (reject_near, the alerts do not use it): no entry when one of those levels, a price that already turned the
+market back, is ROOM to reject_near points ahead (20 to 30).
+
 A symbol gets at most two signals a day: the first CE and the first PE, from whichever rule comes first.
 
 Distances are Nifty points; another symbol uses the same share of its price (price / 25,000).
@@ -57,7 +60,7 @@ SWEEP = 6              # candles the sweep may close beyond HH1 before it counts
 OPEN_END = 9 * 60 + 30 # the candle closing then says which side of VWAP the day opened on
 LAST_ENTRY = 15 * 60   # no signal on a candle starting after 15:00 IST
 FRESH_S = 180          # a signal older than this (app was not running) is not sent
-hooks: dict = {"candles": None}        # set by main.py: async (symbol) -> 1-minute candles {t (s), o, h, l, c, v}, about 9 days
+hooks: dict = {"candles": None, "approved": None}   # approved (strategy_live): () -> is an approved strategy alerting instead? candles set by main.py: async (symbol) -> 1-minute candles {t (s), o, h, l, c, v}, about 9 days
 
 
 def _mirror(c: dict) -> dict:
@@ -175,9 +178,15 @@ def cpr_ahead(entry: float, d: int, cpr: dict, near: float) -> bool:
     return cpr["bottom"] <= entry <= cpr["top"] + near
 
 
-def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None) -> list:
+def rejected_ahead(entry: float, d: int, prices: list, near: float, k: float = 1.0) -> bool:
+    """Did price turn back before at a level ROOM to `near` points ahead of the entry (above a CE, below a PE)?"""
+    return any(ROOM * k <= d * (x - entry) <= near * k for x in prices)
+
+
+def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None, reject_near: float = 0) -> list:
     """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
-    cpr_near (points): leave out entries with the CPR ahead; a later clear signal of that side can still be the day's one.
+    cpr_near (points): leave out entries with the CPR ahead; reject_near (points, 0 = off): and entries with an earlier turning point
+    ROOM to that many points ahead. A later clear signal of that side can still be the day's one.
     Each: {rule, dir (+1 CE, -1 PE), t (candle start), bar (its seconds), entry (its close), level, stop, target, at_level, vwap, [pullback, sweep]}."""
     days = cs.sessions(candles)
     dates = sorted(days)
@@ -214,20 +223,26 @@ def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Op
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
     cpr = cs.cpr_levels(prev_day) if cpr_near is not None else None
+    higher = cb.resample(series, TARGET_TF, max(1, bar // 60))
+    swings = _swings(higher, "h", TARGET_PIVOT) + _swings(higher, "l", TARGET_PIVOT)
+    day_ends = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)]
+
+    def turned_at(s) -> list:
+        """Prices that turned the market before this entry: yesterday's high / low and swings of the 15-minute candles over by then."""
+        closed = sum(1 for c in higher if c["t"] + TARGET_TF * 60 <= s["t"] + bar)
+        return day_ends + [p for j, p in swings if j + TARGET_PIVOT < closed]
+
     first: dict = {}                                                              # one CE and one PE a day
     for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
-        if rules in ("both", str(s["rule"])) and not (cpr and cpr_ahead(s["entry"], s["dir"], cpr, cpr_near * k)):
-            first.setdefault(s["dir"], s)
+        if rules not in ("both", str(s["rule"])) or (cpr and cpr_ahead(s["entry"], s["dir"], cpr, cpr_near * k)):
+            continue
+        if reject_near and rejected_ahead(s["entry"], s["dir"], turned_at(s), reject_near, k):
+            continue
+        first.setdefault(s["dir"], s)
     out = sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
-    if out:
-        higher = cb.resample(series, TARGET_TF, max(1, bar // 60))
-        swings = _swings(higher, "h", TARGET_PIVOT) + _swings(higher, "l", TARGET_PIVOT)
-        day_ends = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)]
-        for s in out:
-            closed = sum(1 for c in higher if c["t"] + TARGET_TF * 60 <= s["t"] + bar)            # only 15-minute candles over by the entry
-            prices = day_ends + [p for j, p in swings if j + TARGET_PIVOT < closed]
-            s["target"], s["at_level"] = target_for(s["entry"], s["dir"], prices, k)
-            s["bar"] = bar
+    for s in out:
+        s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), k)
+        s["bar"] = bar
     return out
 
 
@@ -277,6 +292,8 @@ async def loop(pool) -> None:
             now = autotrader.now_ist()
             minute = now.hour * 60 + now.minute
             if now.weekday() >= 5 or not 9 * 60 + 30 <= minute <= LAST_ENTRY + 10:
+                continue
+            if hooks["approved"] and hooks["approved"]():                        # strategy_live sends that strategy's signals instead
                 continue
             cfg = await notify.load_settings(pool)
             if not (cfg["enabled"] and cfg.get(KIND) and notify.configured()):

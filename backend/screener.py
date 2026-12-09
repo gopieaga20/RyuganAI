@@ -412,17 +412,22 @@ def seconds_to_next_night_run(now_ist: dt.datetime) -> float:
     return (t - now_ist).total_seconds()
 
 
+async def nightly(pool, today: dt.date) -> str:
+    """Tonight's run: what happened, for daily_jobs."""
+    import daily_jobs
+    import notify
+    res = await run_screen(pool)
+    if not res.get("started"):
+        return "failed: a screener run was already in progress"
+    if res.get("error"):
+        return f"failed: {res['error']}"[:200]
+    return daily_jobs.SENT if await notify.wanted(pool, "screener") else "screener ran; its Telegram message is switched off"
+
+
 async def screener_loop(pool) -> None:
-    import autotrader
-    while True:
-        try:
-            await asyncio.sleep(seconds_to_next_night_run(autotrader.now_ist()))
-            await run_screen(pool)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            print(f"[WARN] screener loop: {e}")
-            await asyncio.sleep(600)
+    """18:30 IST on weekdays (later that evening if the app was not running then)."""
+    import daily_jobs
+    await daily_jobs.loop(pool, "screener", lambda today: nightly(pool, today), retry_s=1800)
 
 
 # ───────────── endpoints ─────────────

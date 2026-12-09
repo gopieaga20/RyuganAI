@@ -3,13 +3,13 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide, SR_SETTINGS, isSr } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide, SR_SETTINGS, isSr, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { sr_rules: 'cbt-sr-rules', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -190,6 +190,36 @@ function applyState(s) {
   showSltp(); showUnit();
 }
 let presets = [];
+/** The setting approved for auto paper-trading and Telegram (backend/strategy_live.py). */
+async function showApproved() {
+  try {
+    const d = await (await fetch(`${base()}/api/strategy`, { cache: 'no-store' })).json();
+    $('cbt-approved').textContent = d.approved ? `Approved: ${d.name}` : 'Nothing approved';
+    $('cbt-unapprove').style.display = d.approved ? '' : 'none';
+  } catch { $('cbt-approved').textContent = ''; }
+}
+async function strategyCall(body) {
+  const r = await fetch(`${base()}/api/strategy/enable`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not change it');
+  return j;
+}
+async function approvePreset() {
+  const p = presets.find(x => x.name === $('cbt-preset').value);
+  if (!p) return presetMsg('Save these settings first, pick them in "Saved settings", then Approve.', true);
+  const bad = liveProblem(p.settings);
+  if (bad) return presetMsg(`Cannot approve "${p.name}": it ${bad}.`, true);
+  try {
+    const d = await strategyCall({ enabled: true, preset: p.name, approve: true });
+    const tg = { on: `Telegram signals on for ${d.symbols} symbols.`, off: 'Telegram is OFF: switch alerts on under Paper Trade > Settings.', 'not set up': 'Telegram is not set up on this server.' }[d.telegram];
+    presetMsg(`Approved "${p.name}" as saved. Auto paper-trading is on (Nifty, virtual money). ${tg} Approve again after changing it.`, d.telegram !== 'on');
+  } catch (e) { presetMsg(e.message, true); }
+  showApproved();
+}
+async function removeApproval() {
+  try { await strategyCall({ enabled: false }); presetMsg('Approval removed. Auto paper-trading, if on, is back on the CPR sweep.'); } catch (e) { presetMsg(e.message, true); }
+  showApproved();
+}
 function presetMsg(t, bad = false) { const e = $('cbt-preset-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
 function showPresets(pick) {
   $('cbt-preset').innerHTML = presets.length ? presets.map(p => `<option value="${DOM.esc(p.name)}">${DOM.esc(p.name)}${p.saved ? ' · ' + DOM.esc(p.saved) : ''}</option>`).join('')
@@ -394,6 +424,7 @@ export function initBacktest() {
   $('cbt-vwap-entry').onchange = showSltp;
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}-on`).onchange = showSltp;
   $('cbt-sectors').onchange = showSltp;
+  $('cbt-approve').onclick = approvePreset; $('cbt-unapprove').onclick = removeApproval; showApproved();
   $('cbt-preset-save').onclick = savePreset; $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
   $('cbt-preset').ondblclick = loadPreset;
   loadPresets();

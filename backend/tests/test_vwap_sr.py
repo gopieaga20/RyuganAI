@@ -217,3 +217,25 @@ def test_the_cpr_strategy_runs_in_the_backtest():
     rows = RETEST + [(25071, 25075, 25000, 25005)]
     assert [t["rule"] for t in cb.simulate(two_days + day(TODAY, rows), "NIFTY", 65, 0.5, TODAY, TODAY, cfg)["trades"]] == [1]
     assert cb.BacktestReq(symbols=["NIFTY 50"], start=TODAY, end=TODAY, strategy="vwap_sr_cpr", tf=1).strategy == "vwap_sr_cpr"
+
+
+def test_rejected_ahead_means_20_to_30_points_the_trades_way():
+    assert [v.rejected_ahead(25000, 1, [p], 30) for p in (25019, 25020, 25030, 25031, 24975)] == [False, True, True, False, False]
+    assert [v.rejected_ahead(25000, -1, [p], 30) for p in (24981, 24980, 24970, 24969, 25025)] == [False, True, True, False, False]
+
+
+def test_an_entry_under_an_earlier_rejection_is_skipped_only_when_asked():
+    def prev(high):
+        return day(YESTERDAY, [(24900, high, 24890, 24900)] + [(24900, 24910, 24890, 24900)] * 19)
+
+    near = prev(25095) + day(TODAY, RETEST)                               # yesterday's high 25 points above the CE entry at 25,070
+    assert [s["target"] for s in v.signals(near, "NIFTY", "1")] == [25095]
+    assert v.signals(near, "NIFTY", "1", reject_near=30) == []
+    assert [s["dir"] for s in v.signals(prev(25200) + day(TODAY, RETEST), "NIFTY", "1", reject_near=30)] == [1]
+
+
+def test_the_backtest_passes_the_rejection_setting_on():
+    import cpr_backtest as cb
+    assert cb.Settings().sr_skip == 0
+    req = cb.BacktestReq(symbols=["NIFTY 50"], start=TODAY, end=TODAY, strategy="vwap_sr", tf=1, sr_skip=30)
+    assert req.settings().sr_skip == 30

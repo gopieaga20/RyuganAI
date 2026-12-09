@@ -16,6 +16,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 
 import autotrader
+import daily_jobs
 import notify
 import premarket
 
@@ -225,20 +226,23 @@ async def send(pool, kind: str, today: dt.date) -> bool:
     return await notify.notify(pool, "trend", build_report(d), key=f"trend:{kind}:{today.isoformat()}")
 
 
+async def daily(pool, kind: str, today: dt.date) -> str:
+    """Today's report of one kind ("pre" | "open"): what happened, for daily_jobs."""
+    if not await notify.wanted(pool, "trend"):
+        return daily_jobs.OFF
+    ok, _ = await premarket.should_send(today)                    # skips weekends and NSE holidays
+    if not ok:
+        return daily_jobs.HOLIDAY
+    d = await (collect("daily") if kind == "pre" else collect("intraday", cutoff_min=OPEN_TIME[0] * 60 + OPEN_TIME[1]))
+    if not any(r["data"] for r in d["rows"]):
+        return "failed: no market data"
+    return await notify.report(pool, "trend", build_report(d))
+
+
 async def trend_loop(pool) -> None:
-    while True:
-        try:
-            wait, kind = next_run(autotrader.now_ist())
-            await asyncio.sleep(wait + 10)                        # 10 s late: the 09:40 candle is complete
-            today = autotrader.now_ist().date()
-            ok, _ = await premarket.should_send(today)            # skips weekends and NSE holidays
-            if ok:
-                await send(pool, kind, today)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            print(f"[WARN] trend loop: {e}")
-            await asyncio.sleep(600)
+    """09:00 and 09:45 IST on trading days (later the same morning if the app was not running then)."""
+    await asyncio.gather(daily_jobs.loop(pool, "trend_pre", lambda today: daily(pool, "pre", today)),
+                         daily_jobs.loop(pool, "trend_open", lambda today: daily(pool, "open", today)))
 
 
 # ───────────── endpoints ─────────────

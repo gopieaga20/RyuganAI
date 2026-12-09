@@ -64,6 +64,7 @@ import trend
 import cpr_sweep
 import strategy_live
 import vwap_sr
+import daily_jobs
 import cpr_backtest
 import crypto
 import ai_providers
@@ -114,9 +115,10 @@ async def lifespan(app: FastAPI):
     cpr_task = asyncio.create_task(cpr_sweep.cpr_loop(pool))
     strat_task = asyncio.create_task(strategy_live.strat_loop(pool))
     vwap_sr_task = asyncio.create_task(vwap_sr.loop(pool))
+    approved_task = asyncio.create_task(strategy_live.alert_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task):
         task.cancel()
         try:
             await task
@@ -190,25 +192,26 @@ async def _scan_candles(symbol: str) -> list:
     return candles
 
 
-_sr_cache: dict = {}                     # price symbol -> (minute, candles)
+_live_cache: dict = {}                   # (price symbol, minutes) -> (half-minute, candles)
 
 
-async def _sr_candles(symbol: str) -> list:
-    """About 9 days of 1-minute candles for the VWAP + S/R alerts and its auto paper-trading, asked once a minute."""
+async def _live_candles(symbol: str, tf: int = 1) -> list:
+    """About 9 days of 1, 3 or 5-minute candles for the VWAP + S/R alerts and the approved / picked strategy."""
     price_sym = _to_price_symbol(symbol)
-    bucket = int(time.time()) // 60
-    hit = _sr_cache.get(price_sym)
+    bucket = int(time.time()) // 30
+    hit = _live_cache.get((price_sym, tf))
     if hit and hit[0] == bucket:
         return hit[1]
     async with _cpr_gate:
-        candles = await asyncio.to_thread(get_angel_historical, price_sym, "1m", 9)
+        candles = await asyncio.to_thread(get_angel_historical, price_sym, f"{tf}m", 9)
         await asyncio.sleep(0.35)
     if candles:
-        _sr_cache[price_sym] = (bucket, candles)
+        _live_cache[(price_sym, tf)] = (bucket, candles)
     return candles
 
 
-vwap_sr.hooks["candles"] = _sr_candles
+vwap_sr.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
+strategy_live.hooks["candles"] = _live_candles
 
 
 async def _cpr_signal(symbol: str) -> dict:
@@ -1172,6 +1175,7 @@ class NotifySettings(BaseModel):
     week52: bool = True
     trend: bool = True
     vwap_sr: bool = True
+    approved: bool = True
     loss_alert_pct: float = Field(default=5, ge=1, le=90)
     near_pct: float = Field(default=80, ge=50, le=99)
     call_min_confidence: float = Field(default=80, ge=1, le=100)
@@ -1187,6 +1191,12 @@ async def notify_get(request: Request):
 async def notify_set(req: NotifySettings, request: Request):
     pool = _get_pool(request)
     return {**await notify.save_settings(pool, req.model_dump()), "configured": notify.configured()}
+
+
+@app.get("/api/notify/reports")
+async def notify_reports(request: Request):
+    """When each scheduled report last ran and what happened."""
+    return {"reports": await daily_jobs.report(_get_pool(request))}
 
 
 @app.post("/api/notify/test")
