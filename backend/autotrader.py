@@ -379,7 +379,7 @@ async def run_cycle(store: Store, cfg: dict, deps: Deps, now: Optional[dt.dateti
         row = {"symbol": r["sym"], "call": r.get("call", "WAIT"), "confidence": r.get("confidence", 0),
                "candle_ts": r.get("candle_ts"), "action": "SKIP", "detail": r.get("note") or "", "position_id": None,
                "price": r.get("price"), "score": r.get("score"), "max_score": r.get("maxScore"), "adx": r.get("adx"),
-               "news": r.get("news"), "rule": r.get("rule")}
+               "news": r.get("news"), "rule": r.get("rule"), "atr": (r.get("levels") or {}).get("atr") or r.get("atr")}
         if r.get("call") in ("BUY CE", "BUY PE"):
             open_auto = await store.open_auto_positions() + previewed
             acted = bool(r.get("candle_ts")) and await store.acted_on(r["sym"], r["candle_ts"])

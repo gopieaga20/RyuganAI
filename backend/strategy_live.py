@@ -29,6 +29,7 @@ import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
 import notify
+import signal_followup
 import vwap_sr
 
 router = APIRouter(prefix="/api/strategy")
@@ -293,6 +294,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
                     continue
                 if await notify.notify(pool, "approved", alert_text(name, symbol, t, tf), key=f"approved:{symbol}:{t['entry_t']}:{t['dir']}"):
                     sent.append((symbol, t))
+                    await signal_followup.register(pool, f"approved:{symbol}:{t['entry_t']}:{t['dir']}", "approved strategy", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
         except Exception as e:                                                    # one bad symbol must never stop the others
             print(f"[WARN] Approved strategy alert {symbol}: {e}")
     return sent

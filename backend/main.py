@@ -54,6 +54,7 @@ import live_rules
 import live_exits
 import notify
 import outcomes
+import signal_followup
 import auth
 import account
 import screener
@@ -116,9 +117,11 @@ async def lifespan(app: FastAPI):
     strat_task = asyncio.create_task(strategy_live.strat_loop(pool))
     vwap_sr_task = asyncio.create_task(vwap_sr.loop(pool))
     approved_task = asyncio.create_task(strategy_live.alert_loop(pool))
+    followup_task = asyncio.create_task(signal_followup.loop(pool))
+    summary_task = asyncio.create_task(signal_followup.summary_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, followup_task, summary_task):
         task.cancel()
         try:
             await task
@@ -211,6 +214,7 @@ async def _live_candles(symbol: str, tf: int = 1) -> list:
 
 
 vwap_sr.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
+signal_followup.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
 strategy_live.hooks["candles"] = _live_candles
 
 
@@ -286,7 +290,12 @@ async def _notify_scan(pool, rows: list):
             if rule and autotrader.underlying_of(row.get("symbol") or "") == "NIFTY":
                 continue                                           # the Nifty call alert is sent by cpr_sweep itself
             if row.get("call") in ("BUY CE", "BUY PE") and (rule or (row.get("confidence") or 0) >= min_conf):
-                await notify.notify(pool, "calls", notify.strong_call(row), key=f"call:{row['symbol']}:{row.get('candle_ts')}:{row['call']}")
+                key = f"call:{row['symbol']}:{row.get('candle_ts')}:{row['call']}"
+                if await notify.notify(pool, "calls", notify.strong_call(row), key=key) and row.get("price") and row.get("candle_ts"):
+                    d = outcomes.direction(row["call"])
+                    lv = signal_followup.levels_from_atr(float(row["price"]), d, float(row.get("atr") or 0))
+                    if lv:
+                        await signal_followup.register(pool, key, "scanner call", row["symbol"], d, float(row["price"]), lv[0], lv[1], int(row["candle_ts"]) + 900)
     except Exception as e:
         print(f"[WARN] scan alerts skipped: {e}")
 
@@ -302,7 +311,7 @@ async def _alert_only_scan(pool, cfg):
 
     results = await asyncio.gather(*(one(s) for s in cfg["universe"]), return_exceptions=True)
     rows = [{"symbol": r["sym"], "call": r.get("call"), "confidence": r.get("confidence", 0), "candle_ts": r.get("candle_ts"),
-             "price": r.get("price"), "news": r.get("news"), "rule": r.get("rule")} for r in results if isinstance(r, dict) and r.get("ok", True)]
+             "price": r.get("price"), "news": r.get("news"), "rule": r.get("rule"), "atr": (r.get("levels") or {}).get("atr") or r.get("atr")} for r in results if isinstance(r, dict) and r.get("ok", True)]
     for r in results:
         if isinstance(r, dict) and r.get("ok", True):
             rec = outcomes.signal_record(r, {"action": "ALERT"})
@@ -357,9 +366,22 @@ def required_margin(symbol: str, pos_type: str, qty: int, price: float, product:
     return round(notional / PAPER_LEVERAGE, 2)
 
 
-def order_fills(order_type: str, pos_type: str, price: float, ltp: float) -> bool:
+def limit_cross(pos_type: str, price: float, ltp: float) -> Optional[str]:
+    """Which way the market must move to reach a LIMIT price that is on the far side of it (a buy above the market, a sell below it): 'up' / 'down'.
+    None when the price is on the usual side (a buy at or below the market waits for a fall; a sell at or above it for a rise)."""
+    if pos_type == "LONG" and price > ltp:
+        return "up"
+    if pos_type == "SHORT" and price < ltp:
+        return "down"
+    return None
+
+
+def order_fills(order_type: str, pos_type: str, price: float, ltp: float, cross: Optional[str] = None) -> bool:
     """Whether a pending LIMIT / SL / SL-M order at `price` is executable at market price `ltp`.
-    LIMIT buys at or below, sells at or above. Stop orders trigger on the way up for buys, down for sells."""
+    LIMIT buys at or below, sells at or above (`cross` 'up' / 'down': a price on the far side waits until the market reaches it from that side).
+    Stop orders trigger on the way up for buys, down for sells."""
+    if order_type == "LIMIT" and cross:
+        return ltp >= price if cross == "up" else ltp <= price
     if order_type == "LIMIT":
         return ltp <= price if pos_type == "LONG" else ltp >= price
     return ltp >= price if pos_type == "LONG" else ltp <= price
@@ -655,7 +677,7 @@ async def _fill_pending_orders(pool: asyncpg.Pool):
     prices = await _batch_ltp([o["price_symbol"] or o["symbol"] for o in orders])
     for o in orders:
         ltp = prices.get(o["price_symbol"] or o["symbol"])
-        if ltp is None or not order_fills(o["order_type"], o["type"], float(o["price"]), ltp):
+        if ltp is None or not order_fills(o["order_type"], o["type"], float(o["price"]), ltp, o["cross_dir"]):
             continue
         try:
             async with pool.acquire() as conn:
@@ -807,6 +829,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
             )
         """)
         await outcomes.ensure_schema(conn)
+        await conn.execute(signal_followup.SCHEMA)
         await auth.ensure_schema(conn)
         await screener.ensure_schema(conn)
         await delivery.ensure_schema(conn)
@@ -824,6 +847,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
             "ALTER TABLE positions ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual'",
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual'",
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS entry_time TIMESTAMPTZ",
+            "ALTER TABLE orders    ADD COLUMN IF NOT EXISTS cross_dir TEXT",               # a LIMIT price on the far side of the market waits for it: 'up' / 'down'
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS sl NUMERIC(12,2)",             # the stop and target the trade had, for the charts
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS tp NUMERIC(12,2)",
         ]:
@@ -1067,9 +1091,12 @@ async def execute_trade(req: TradeRequest, request: Request):
         ltp = await _fetch_ltp(req.price_symbol or symbol)
         if ltp is None:
             raise HTTPException(status_code=400, detail="No live price available, so a LIMIT/SL order cannot be placed now.")
-        if order_fills(order_type, pos_type, price, ltp):
+        cross = limit_cross(pos_type, price, ltp) if order_type == "LIMIT" else None
+        if cross:
+            pending = True                     # e.g. a buy limit above the market waits until the price rises to it
+        elif order_fills(order_type, pos_type, price, ltp):
             if order_type == "LIMIT":
-                price = ltp                    # marketable limit: fills at the better market price
+                price = ltp                    # a limit at the market: fills now
             else:
                 raise HTTPException(
                     status_code=400,
@@ -1086,9 +1113,9 @@ async def execute_trade(req: TradeRequest, request: Request):
         async with conn.transaction():
             if pending:
                 row = await conn.fetchrow(
-                    """INSERT INTO orders (symbol, type, qty, price, sl, tp, order_type, product, price_symbol)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id""",
-                    symbol, pos_type, req.qty, price, req.sl, req.tp, order_type, req.product, req.price_symbol)
+                    """INSERT INTO orders (symbol, type, qty, price, sl, tp, order_type, product, price_symbol, cross_dir)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id""",
+                    symbol, pos_type, req.qty, price, req.sl, req.tp, order_type, req.product, req.price_symbol, cross)
                 return {"status": "pending", "order_id": row["id"], "id": row["id"], "margin_used": 0}
             pos_id, margin = await _open_position(
                 conn, symbol, pos_type, req.qty, price, req.sl, req.tp, order_type, req.product, req.price_symbol)

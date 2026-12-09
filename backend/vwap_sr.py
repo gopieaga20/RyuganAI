@@ -38,6 +38,7 @@ import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
 import notify
+import signal_followup
 
 KIND = "vwap_sr"
 STRATEGIES = ("vwap_sr", "vwap_sr_cpr")     # on the Backtest page
@@ -279,6 +280,7 @@ async def scan(pool, symbols: list, now: Optional[dt.datetime] = None) -> list:
                     continue
                 if await notify.notify(pool, KIND, message(symbol, s), key=f"{KIND}:{symbol}:{s['rule']}:{s['dir']}:{s['t']}"):
                     sent.append((symbol, s))
+                    await signal_followup.register(pool, f"{KIND}:{symbol}:{s['rule']}:{s['dir']}:{s['t']}", "VWAP + S/R", symbol, s["dir"], s["entry"], s["stop"], s["target"], s["t"] + s["bar"])
         except Exception as e:                                                    # one bad symbol must never stop the others
             print(f"[WARN] VWAP + S/R scan {symbol}: {e}")
     return sent

@@ -89,3 +89,19 @@ def test_one_nifty_lot_fits_the_default_account():
 ])
 def test_pending_order_triggers(otype, side, price, ltp, fills):
     assert order_fills(otype, side, price, ltp) is fills
+
+
+@pytest.mark.parametrize("side,price,ltp,cross", [
+    ("LONG", 105, 100, "up"), ("LONG", 95, 100, None), ("LONG", 100, 100, None),
+    ("SHORT", 95, 100, "down"), ("SHORT", 105, 100, None),
+])
+def test_limit_on_the_far_side_waits_for_the_market(side, price, ltp, cross):
+    from main import limit_cross
+    assert limit_cross(side, price, ltp) == cross
+
+
+def test_far_side_limit_fills_only_once_the_market_reaches_it():
+    assert order_fills("LIMIT", "LONG", 105, 100, "up") is False
+    assert order_fills("LIMIT", "LONG", 105, 105, "up") is True
+    assert order_fills("LIMIT", "SHORT", 95, 100, "down") is False
+    assert order_fills("LIMIT", "SHORT", 95, 94.5, "down") is True

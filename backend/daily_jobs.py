@@ -24,6 +24,7 @@ JOBS = {
     "premarket": ("Pre-market report", (8, 45), (11, 0)),
     "trend_pre": ("Heavyweights trend 9:00", (9, 0), (9, 44)),
     "trend_open": ("Heavyweights trend 9:45", (9, 45), (12, 0)),
+    "signal_summary": ("Signals of the day: target / stop-loss / pending", (15, 25), (18, 0)),
     "screener": ("Evening screener and 52-week lists", (18, 30), (23, 55)),
 }
 

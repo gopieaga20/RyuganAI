@@ -255,3 +255,10 @@ Pre-market report (08:45, latest 11:00), heavyweights trend (09:00 to 09:44, and
 
 ## Paper position prices (`main._batch_ltp`, `angel_broker.get_ltps`)
 Open positions' prices come from one batched Angel `getMarketData` (mode LTP, up to 50 tokens of any exchanges per call, 0.6 s apart) instead of one `ltpData` call per symbol; a symbol Angel cannot price falls back to the single lookup. A price younger than 1.5 s is shared by the page's socket (`/ws/prices`, a push every 2 s), the SL / TP watcher (every 5 s, was 20 s) and the pending-order check. The page's own 5-second poll pauses while the socket is pushing, so an older price cannot overwrite a newer one.
+
+## Signal results (Telegram)
+
+`backend/signal_followup.py` follows every signal alert that was sent (VWAP + S/R, the approved strategy, the scanner's strong calls) in the `signal_watch` table:
+entry, stop and target on the underlying (scanner calls: 1 ATR against / for, like the outcome log). Every minute (09:15–15:20) the 1-minute candles since the entry are
+read; the first to touch the stop or the target sends "TARGET HIT" / "STOP-LOSS HIT" once (one candle touching both counts as the stop). At 15:25 (daily job
+`signal_summary`) one message lists the day's signals as target hit, stop hit or pending (neither level by 15:15). Telegram setting kind: `results`.

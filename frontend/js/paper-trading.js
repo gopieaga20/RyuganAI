@@ -405,7 +405,9 @@ export async function ptPlaceOrder() {
     });
     if (res.ok) {
       const data = await res.json();
-      setStatus(`\u2713 Order placed! ID #${data.id} | Margin: \u20b9${data.margin_used?.toLocaleString('en-IN')}`, 'var(--clr-green)');
+      setStatus(data.status === 'pending'
+        ? `\u2713 Order #${data.id} is waiting: it enters when the price reaches \u20b9${entryPrice}`
+        : `\u2713 Order placed! ID #${data.id} | Margin: \u20b9${data.margin_used?.toLocaleString('en-IN')}`, 'var(--clr-green)');
       refreshPaperTrading();
       // Clear form
       ['pt-sym','pt-price','pt-sl-input','pt-target-input','pt-trigger'].forEach(id => {
