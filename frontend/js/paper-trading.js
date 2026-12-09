@@ -7,6 +7,7 @@ import { yahooFetch, getPrice, _toYahooSym } from './market-data.js';
 import { switchTab } from './app.js';
 import { subscribeLivePrices } from './ws-prices.js';
 import { loadLotSizes, lotSizeFor, tradedInLots } from './lot-sizes.js';
+import { hasNoTarget } from './paper-utils.js';
 
 /* ═══════════════════════════════════════════
    MODULE: PAPER TRADING
@@ -92,7 +93,7 @@ export function renderPTPositions() {
       <td style="font-family:var(--font-mono)">${p.entry_price.toFixed(2)}</td>
       <td style="font-family:var(--font-mono)" id="pt-ltp-${p.id}">--</td>
       <td style="color:var(--down);font-family:var(--font-mono)">${p.sl.toFixed(2)}</td>
-      <td style="color:var(--green);font-family:var(--font-mono)">${p.tp.toFixed(2)}${p.source === 'delivery' && p.t1 != null ? `<div class="sc-s">T1 ${(+p.t1).toFixed(2)}</div>` : ''}</td>
+      <td style="color:var(--green);font-family:var(--font-mono)"${hasNoTarget(p) ? ' title="No target: exits at the stop, the 15:15 square-off or when you exit"' : ''}>${hasNoTarget(p) ? 'No target' : p.tp.toFixed(2)}${p.source === 'delivery' && p.t1 != null ? `<div class="sc-s">T1 ${(+p.t1).toFixed(2)}</div>` : ''}</td>
       <td style="font-weight:600;font-family:var(--font-mono)" id="pt-pnl-${p.id}">--</td>
       <td>
         <button class="btn btn-sm btn-ghost" onclick="ptModifyPosition(${p.id}, ${p.sl.toFixed(2)}, ${p.tp.toFixed(2)})" style="margin-right:4px">Modify</button>
@@ -344,7 +345,11 @@ export async function ptFetchLTP() {
   const status = document.getElementById('pt-order-status');
   if (status) status.textContent = 'Fetching LTP...';
   const d = await getPrice(_toYahooSym(sym));
-  if (!d) { if (status) status.textContent = '\u26a0 Could not fetch price'; return; }
+  if (!d) {
+    const optionLike = /(CE|PE)$/i.test(sym);                       // an option name: the underlying, the expiry (15DEC26), then the strike, e.g. NIFTY15DEC2626000CE
+    if (status) status.textContent = optionLike ? `\u26a0 No price for ${sym}: check the name (like NIFTY15DEC2626000CE: expiry 15DEC26, then the strike 26000) or use the search button` : '\u26a0 Could not fetch price';
+    return;
+  }
   const ltp = d.c.toFixed(2);
   const priceInp = document.getElementById('pt-price');
   if (priceInp) priceInp.value = ltp;
