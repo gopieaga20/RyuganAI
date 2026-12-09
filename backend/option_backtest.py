@@ -147,7 +147,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
                 if got:
                     entry, exit_ = got
                     if by_day:                                          # the option's own levels decide the exit
-                        if t["entry_t"] <= open_until:
+                        if t["entry_t"] <= open_until and req.strategy != "vwap_sr":      # vwap_sr: one CE and one PE, side by side
                             overlap += 1
                             break
                         x = exit_on_option(await _history(contract["symbol"], cache), t["entry_t"], entry)

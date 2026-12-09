@@ -262,6 +262,6 @@ test('VWAP + support / resistance: its own words, time limit and VWAP stop', asy
   assert.equal(u.formProblem(p), null);
   assert.match(u.formProblem({ ...p, strategy: 'cpr', stop_mode: 'sweep' }), /09:30 to 14:30/);
   assert.equal(u.formProblem({ ...p, stop_mode: 'vwap' }), null);
-  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · the rule's stop · the rule's target · up to 10 trades a day, one open at a time · no new trades after 15:00");
+  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · the rule's stop · the rule's target · one CE and one PE a day · no new trades after 15:00");
   assert.match(u.sltpText({ ...p, sr_rules: '2', target_mode: 'none' }), /^Rule 2 only .* no target/);
 });

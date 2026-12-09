@@ -146,7 +146,7 @@ class Settings:
     max_trades: int = 1               # trades a day (the strategy: 1)
     candle: str = "any"               # any (the strategy) | match: the signal candle must be red for a PE, green for a CE
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
-    sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; its stop and target are "rule"
+    sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; one CE and one PE a day; stop and target "rule"
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -617,7 +617,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             import vwap_sr                                                        # it imports this module
             recent5 = [c for d in days[max(0, k - vwap_sr.DAYS + 1): k + 1] for c in by[d]]
             sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
-                    for s in vwap_sr.signals(recent5, und) if cfg.sr_rules in ("both", str(s["rule"]))]
+                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules)]
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -627,7 +627,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             sigs = vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]
         flips = {s["t"]: s["dir"] for s in sigs} if cfg.strategy == "vwap_early" and cfg.early_reverse == "on" else {}
         for sig in sigs:
-            if sig["t"] < free_from:
+            if sig["t"] < free_from and not sr:                                # vwap_sr: its one CE and one PE are each taken, as alerted
                 continue
             if cfg.strategy in ("cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules") and not cpr_side_ok(sig, r["levels"], cfg.cpr_side):
                 row["skipped"] += 1
@@ -656,7 +656,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     row["skipped"] += 1
                     continue
                 sig = {**sig, "t": got[0]["t"], "close": got[0]["c"], "extreme": got[1], "breakout_t": sig["t"]}
-            if sig["t"] < free_from:
+            if sig["t"] < free_from and not sr:
                 continue
             if _minute(sig) > last_min:                                       # later than "no new trades after"
                 break

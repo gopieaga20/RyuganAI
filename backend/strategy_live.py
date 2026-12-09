@@ -139,7 +139,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 await _record(pool, today, t, s, "MISSED", "The app was not running when this trade began")
                 did.append("missed")
                 continue
-            if any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time
+            if cfg.strategy != "vwap_sr" and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
                 await _record(pool, today, t, s, "SKIPPED", "The previous option position was still open")
                 did.append("skipped")
                 continue

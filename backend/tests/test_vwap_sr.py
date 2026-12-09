@@ -37,7 +37,7 @@ def flip(rows, about=25000):
 
 
 def run(rows, rule, prev=PREV):
-    return [s for s in v.signals(prev + day(TODAY, rows), "NIFTY") if s["rule"] == rule]
+    return v.signals(prev + day(TODAY, rows), "NIFTY", str(rule))
 
 
 def test_a_price_several_candles_stopped_at_is_a_level():
@@ -153,3 +153,17 @@ def test_the_rules_own_stop_is_refused_for_other_strategies():
     body = {"symbols": ["NIFTY 50"], "start": "2026-12-01", "end": "2026-12-08", "strategy": "cpr", "stop_mode": "rule"}
     r = TestClient(main.app).post("/api/cpr/backtest", json=body)
     assert r.status_code == 422 and "support / resistance" in r.json()["detail"]
+
+
+def test_only_the_first_ce_and_the_first_pe_of_a_day(monkeypatch):
+    def fake(found):                                          # candle index -> as the rule would report it (upside down for the other side)
+        return lambda today, vw, level_at, k: [{"rule": found[0], "i": i, "t": today[i]["t"], "entry": today[i]["c"], "level": 1, "vwap": 1,
+                                                "stop": 1, "target": None} for i in found[1]]
+
+    monkeypatch.setattr(v, "_rule1_up", fake((1, [4, 9])))     # CE (and its mirror, PE) at candles 4 and 9
+    monkeypatch.setattr(v, "_rule2_down", fake((2, [6])))      # PE (mirror: CE) at candle 6
+    candles = PREV + day(TODAY, RETEST + RETEST)
+    t = [c["t"] for c in day(TODAY, RETEST + RETEST)]
+    got = v.signals(candles, "NIFTY")
+    assert [(s["dir"], s["rule"], s["t"]) for s in got] == [(1, 1, t[4]), (-1, 1, t[4])]
+    assert [(s["dir"], s["t"]) for s in v.signals(candles, "NIFTY", "2")] == [(-1, t[6]), (1, t[6])]

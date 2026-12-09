@@ -16,6 +16,8 @@ Rule 2, from the day's high (PE; CE mirrored from the day's low)
   HH1 = the day's high so far -> a pullback of at least DEPTH -> a second push takes out HH1 (the liquidity sweep) and fails back below it within
   SWEEP candles -> entry when a candle closes below the pullback low. Stop HH1. Target the last higher low before HH1 that is below the entry.
 
+A symbol gets at most two signals a day: the first CE and the first PE, from whichever rule comes first.
+
 Distances are Nifty points; another symbol uses the same share of its price (price / 25,000).
 """
 from __future__ import annotations
@@ -157,8 +159,8 @@ def _rule2_down(today: list, vw: list, level_at, k: float) -> list:
     return out
 
 
-def signals(candles: list, und: Optional[str]) -> list:
-    """Every Rule 1 / Rule 2 signal of the last session in `candles` (closed 5-minute candles only), oldest first.
+def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
+    """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
     Each: {rule, dir (+1 CE, -1 PE), t (candle start), entry (its close), level, stop, target (or None), vwap, [pullback, sweep]}."""
     days = cs.sessions(candles)
     dates = sorted(days)
@@ -191,10 +193,11 @@ def signals(candles: list, und: Optional[str]) -> list:
                         if s.get(key) is not None:
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
-    once = {}                                                                     # two levels left on the same candle are one signal
+    first: dict = {}                                                              # one CE and one PE a day
     for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
-        once.setdefault((s["t"], s["rule"], s["dir"]), s)
-    return list(once.values())
+        if rules in ("both", str(s["rule"])):
+            first.setdefault(s["dir"], s)
+    return sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
 
 
 HEADINGS = {1: "RULE 1: VWAP OPENING + RETEST BREAKOUT", 2: "RULE 2: LIQUIDITY SWEEP REVERSAL"}

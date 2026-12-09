@@ -15,8 +15,8 @@ export function contractsFor(rows, strike, side) {
 export const tradeSide = t => t.side || (t.dir > 0 ? 'CE' : 'PE');
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
-/** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one trade open at a time). */
-export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 10, last_signal: '15:00' };
+/** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one CE and one PE a day). */
+export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 2, last_signal: '15:00' };
 /** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
 const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cpr_vwap_rules', r2_on: true, flat_on: true } : p;
 /** Plain words for the stop / target settings of a run (exported for tests). */
@@ -28,7 +28,7 @@ export function sltpText(p) {
     const sl = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP` : "the rule's stop";
     const tp = { day: 'target at its day high (none when already there)', none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || "the rule's target";
     const tr = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}` : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
-    return `${which} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day, one open at a time` : ''}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
+    return `${which} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ' · one CE and one PE a day' : ' · the first trade of the day only'}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
   }
   const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline'].includes(p.strategy);
   const stop = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
