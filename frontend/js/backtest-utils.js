@@ -26,7 +26,7 @@ export function sltpText(p) {
   if (p.strategy === 'vwap_sr') {                                    // its own entries; only the stop / target / trailing can be changed
     const which = { 1: 'Rule 1 only', 2: 'Rule 2 only' }[p.sr_rules] || 'Rule 1 and Rule 2';
     const sl = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP` : "the rule's stop";
-    const tp = { day: 'target at its day high (none when already there)', none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || "the rule's target";
+    const tp = { day: 'target at its day high (none when already there)', none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'target 100 pts, or a 15-minute support / resistance before it';
     const tr = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}` : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
     return `${which} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ' · one CE and one PE a day' : ' · the first trade of the day only'}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
   }
@@ -147,7 +147,8 @@ export function tradeDrawing(trades, candles) {
 /** Why a saved setting cannot run live, or null (5-minute candles, no sector check). */
 export function liveProblem(s) {
   if (!s || typeof s !== 'object') return 'Pick a saved setting.';
-  if (+s.tf && +s.tf !== 5) return `uses ${s.tf}-minute candles (live needs 5)`;
+  const need = s.strategy === 'vwap_sr' ? 1 : 5;
+  if (+s.tf && +s.tf !== need) return `uses ${s.tf}-minute candles (live needs ${need})`;
   if (s.sectors && s.sectors !== 'off') return 'uses the sector check (live needs it off)';
   return null;
 }

@@ -190,7 +190,25 @@ async def _scan_candles(symbol: str) -> list:
     return candles
 
 
-vwap_sr.hooks["candles"] = _scan_candles
+_sr_cache: dict = {}                     # price symbol -> (minute, candles)
+
+
+async def _sr_candles(symbol: str) -> list:
+    """About 9 days of 1-minute candles for the VWAP + S/R alerts and its auto paper-trading, asked once a minute."""
+    price_sym = _to_price_symbol(symbol)
+    bucket = int(time.time()) // 60
+    hit = _sr_cache.get(price_sym)
+    if hit and hit[0] == bucket:
+        return hit[1]
+    async with _cpr_gate:
+        candles = await asyncio.to_thread(get_angel_historical, price_sym, "1m", 9)
+        await asyncio.sleep(0.35)
+    if candles:
+        _sr_cache[price_sym] = (bucket, candles)
+    return candles
+
+
+vwap_sr.hooks["candles"] = _sr_candles
 
 
 async def _cpr_signal(symbol: str) -> dict:

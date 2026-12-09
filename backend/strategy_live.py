@@ -25,6 +25,7 @@ import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
 import notify
+import vwap_sr
 
 router = APIRouter(prefix="/api/strategy")
 SOURCE, UNDERLYING = "strat", "NIFTY"
@@ -67,8 +68,9 @@ def to_settings(saved: dict) -> cb.Settings:
     keys = set(cb.BacktestReq.model_fields)
     today = autotrader.now_ist().date()
     req = cb.BacktestReq(symbols=["NIFTY 50"], start=today, end=today, **{k: v for k, v in saved.items() if k in keys and k not in ("symbols", "start", "end")})
-    if req.tf != 5:
-        raise ValueError("Only 5-minute candles can run live (this setting uses %d-minute candles)." % req.tf)
+    need = 1 if req.strategy == "vwap_sr" else 5
+    if req.tf != need:
+        raise ValueError("Only %d-minute candles can run this live (this setting uses %d-minute candles)." % (need, req.tf))
     if req.sectors != "off":
         raise ValueError("The sector check cannot run live yet: set it to off in the saved setting.")
     return req.settings()
@@ -92,12 +94,12 @@ def _plain(r) -> dict:
 
 
 # ───────────── the engine's view of today ─────────────
-def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime) -> list:
+def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, bar: int = 300) -> list:
     """Today's trades from the engine, each with `final` (its exit is certain: a stop / target touched, or 15:15) and `open` (it has not exited yet).
     A trade whose signal candle is still forming is left out."""
     if not candles:
         return []
-    forming = candles[-1]["t"] if candles[-1]["t"] + 300 > now.timestamp() else None
+    forming = candles[-1]["t"] if candles[-1]["t"] + bar > now.timestamp() else None
     today = now.date()
     out = []
     for t in cb.simulate(candles, UNDERLYING, lot, 0.0, today, today, cfg)["trades"]:
@@ -126,16 +128,18 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     by_option = auto.get("exit_levels") == "option_day"
     cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
-    candles = await _fetch(now)
+    sr = bool(cfg) and cfg.strategy == "vwap_sr"                                  # 1-minute candles
+    bar = 60 if sr else 300
+    candles = (await vwap_sr.hooks["candles"]("NIFTY 50") or []) if sr else await _fetch(now)
     if not cfg or not lot or not candles or cs._ist(candles[-1]).date() != now.date():
         return []
     today, did = now.date(), []
     async with pool.acquire() as conn:
         rows = {int(r["entry_t"]): dict(r) for r in await conn.fetch("SELECT * FROM strat_trades WHERE day = $1", today)}
-    for t in todays_trades(candles, lot, cfg, now):
+    for t in todays_trades(candles, lot, cfg, now, bar):
         row = rows.get(t["entry_t"])
         if row is None:
-            if now.timestamp() - (t["entry_t"] + 300) > STALE_ENTRY:
+            if now.timestamp() - (t["entry_t"] + bar) > STALE_ENTRY:
                 await _record(pool, today, t, s, "MISSED", "The app was not running when this trade began")
                 did.append("missed")
                 continue

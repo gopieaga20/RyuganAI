@@ -961,7 +961,7 @@ async def backtest(req: BacktestReq):
             raise HTTPException(status_code=422, detail="Pick an option contract (expiry, strike, CE or PE).")
     elif not req.symbols:
         raise HTTPException(status_code=422, detail="Add at least one symbol.")
-    if req.option_mode and req.tf != 5:
+    if req.option_mode and req.tf != 5 and not (req.strategy == "vwap_sr" and req.tf == 1):
         raise HTTPException(status_code=422, detail="The option backtest uses 5-minute candles.")
     if any(n not in SECTORS for n in req.sector_list):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")

@@ -1,20 +1,23 @@
 """VWAP + support / resistance signals, sent to Telegram (the alerts place no order). The Backtest page runs the same rules (strategy "vwap_sr").
 
-On the 5-minute candles of every symbol in the auto-trader's scan list. Both rules are written for one direction and mirrored for the other.
+On the 1-minute candles of every symbol in the auto-trader's scan list. Both rules are written for one direction and mirrored for the other.
 
-Levels (support and resistance alike), from the last 5 sessions, today's included:
+Levels for the entries (support and resistance alike), from the last 5 sessions, today's included:
   - tested prices: TESTS or more of RANGE candles stopped within TOUCH of the same high (or low) and none closed past it;
   - the previous day's high and low, and swing highs / lows (no candle within SWING each side goes beyond).
 Levels closer together than MERGE are one level (a tested price keeps its own value).
 
 Rule 1, market opening (CE; PE mirrored below VWAP)
-  the day opened above VWAP (the third candle, 09:25, closed above it) -> a candle closes above a resistance -> within WAIT candles price comes back
+  the day opened above VWAP (the candle ending at 09:30 closed above it) -> a candle closes above a resistance -> within WAIT candles price comes back
   to that level and holds -> entry on that candle when it already closes up and above the level, else when a later one closes above its high.
-  Stop VWAP - VWAP_STOP. Target the next resistance.
+  Stop VWAP - VWAP_STOP.
 
 Rule 2, from the day's high (PE; CE mirrored from the day's low)
   HH1 = the day's high so far -> a pullback of at least DEPTH -> a second push takes out HH1 (the liquidity sweep) and fails back below it within
-  SWEEP candles -> entry when a candle closes below the pullback low. Stop HH1. Target the last higher low before HH1 that is below the entry.
+  SWEEP candles -> entry when a candle closes below the pullback low. Stop HH1.
+
+Target (both rules): TARGET points, or the first 15-minute support / resistance before that (previous day high / low and swings of the closed
+15-minute candles of the same sessions), whichever comes first. A level nearer than ROOM is passed over.
 
 A symbol gets at most two signals a day: the first CE and the first PE, from whichever rule comes first.
 
@@ -43,12 +46,15 @@ TOUCH = 8.0            # points: this close to a level counts as touching it
 WAIT = 12              # candles allowed for the retest, and again for the entry after it
 VWAP_STOP = 20.0       # points beyond VWAP (Rule 1)
 ROOM = 20.0            # points: a target nearer than this is passed over
+TARGET = 100.0         # points: the fixed target, unless a 15-minute level comes first
+TARGET_TF = 15         # minutes of the candles the target levels come from
+TARGET_PIVOT = 2       # 15-minute candles each side of a target level's swing high / low
 DEPTH = 20.0           # points: the least pullback between HH1 and the sweep
 SWEEP = 6              # candles the sweep may close beyond HH1 before it counts as a real breakout
-OPEN_BARS = 3          # candles that decide which side of VWAP the day opened on
+OPEN_END = 9 * 60 + 30 # the candle closing then says which side of VWAP the day opened on
 LAST_ENTRY = 15 * 60   # no signal on a candle starting after 15:00 IST
-FRESH_S = 600          # a signal older than this (app was not running) is not sent
-hooks: dict = {"candles": None}        # set by main.py: async (symbol) -> 5-minute candles {t (s), o, h, l, c, v}, about 10 days
+FRESH_S = 180          # a signal older than this (app was not running) is not sent
+hooks: dict = {"candles": None}        # set by main.py: async (symbol) -> 1-minute candles {t (s), o, h, l, c, v}, about 9 days
 
 
 def _mirror(c: dict) -> dict:
@@ -101,12 +107,12 @@ def levels(before: list, prev_day: list, k: float) -> list:
     return Levels(before, prev_day, k).after(len(before))
 
 
-def _rule1_up(today: list, vw: list, level_at, k: float) -> list:
-    """Opening above VWAP, resistance broken, retested and left upwards."""
-    if len(today) <= OPEN_BARS or today[OPEN_BARS - 1]["c"] <= vw[OPEN_BARS - 1]:
+def _rule1_up(today: list, vw: list, level_at, k: float, opened: int) -> list:
+    """Opening above VWAP, resistance broken, retested and left upwards. `opened`: the candles up to 09:30."""
+    if len(today) <= opened or today[opened - 1]["c"] <= vw[opened - 1]:
         return []
     out, watching, used = [], [], set()
-    for i in range(OPEN_BARS, len(today)):
+    for i in range(opened, len(today)):
         c, prev = today[i], today[i - 1]
         lv = level_at(i)
         for w in list(watching):
@@ -116,10 +122,8 @@ def _rule1_up(today: list, vw: list, level_at, k: float) -> list:
             elif ((w["retest"] is not None and c["c"] > w["retest"]["h"])
                   or (w["retest"] is None and c["l"] <= L + TOUCH * k and c["c"] > max(L, c["o"]))) and c["c"] > vw[i]:
                 watching.remove(w)
-                ahead = [x for x in lv if x - c["c"] >= ROOM * k]
                 stop = vw[i] - VWAP_STOP * k
-                out.append({"rule": 1, "i": i, "t": c["t"], "entry": c["c"], "level": L, "vwap": vw[i], "stop": stop,
-                            "target": min(ahead) if ahead else None})
+                out.append({"rule": 1, "i": i, "t": c["t"], "entry": c["c"], "level": L, "vwap": vw[i], "stop": stop})
             elif w["retest"] is None and c["l"] <= L + TOUCH * k:
                 w["retest"], w["since"] = c, i
         for L in lv:
@@ -129,7 +133,7 @@ def _rule1_up(today: list, vw: list, level_at, k: float) -> list:
     return out
 
 
-def _rule2_down(today: list, vw: list, level_at, k: float) -> list:
+def _rule2_down(today: list, vw: list, level_at, k: float, opened: int = 0) -> list:
     """The day's high swept by a second push, then the pullback low broken."""
     out, used = [], set()
     for i in range(PIVOT * 2 + 2, len(today)):
@@ -147,21 +151,23 @@ def _rule2_down(today: list, vw: list, level_at, k: float) -> list:
             if not (c["c"] < low <= prev["c"]) or c["c"] >= high:
                 continue
             used.add(h1)
-            under = [p for j, p in _swings(today[:h1], "l", 1) if c["c"] - p >= ROOM * k]
-            if under:
-                target = under[-1]                                                # the last higher low before HH1
-            else:
-                ahead = [x for x in level_at(i) if c["c"] - x >= ROOM * k]
-                target = max(ahead) if ahead else None
-            out.append({"rule": 2, "i": i, "t": c["t"], "entry": c["c"], "level": high, "vwap": vw[i], "stop": high, "target": target,
+            out.append({"rule": 2, "i": i, "t": c["t"], "entry": c["c"], "level": high, "vwap": vw[i], "stop": high,
                         "pullback": low, "sweep": max(x["h"] for x in today[h2:i])})
             break
     return out
 
 
+def target_for(entry: float, d: int, prices: list, k: float) -> tuple:
+    """(target, from a level?): TARGET points ahead, or the first of `prices` before that and at least ROOM away."""
+    ahead = [x for x in prices if ROOM * k <= d * (x - entry) < TARGET * k]
+    if ahead:
+        return (min(ahead) if d > 0 else max(ahead)), True
+    return entry + d * TARGET * k, False
+
+
 def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
     """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
-    Each: {rule, dir (+1 CE, -1 PE), t (candle start), entry (its close), level, stop, target (or None), vwap, [pullback, sweep]}."""
+    Each: {rule, dir (+1 CE, -1 PE), t (candle start), bar (its seconds), entry (its close), level, stop, target, at_level, vwap, [pullback, sweep]}."""
     days = cs.sessions(candles)
     dates = sorted(days)
     if len(dates) < 2:
@@ -172,6 +178,9 @@ def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
     weighted = und not in ("NIFTY", "BANKNIFTY", None) and any(c.get("v") for c in today)
     vw = cb._vwap_line(today, weighted)
     k = 1.0 if und in ("NIFTY", "OPTION") else today[0]["o"] / 25000
+    series = history + today
+    bar = min((b["t"] - a["t"] for a, b in zip(series, series[1:]) if b["t"] > a["t"]), default=60)
+    opened = max(1, sum(1 for c in today if cb._minute(c) * 60 + bar <= OPEN_END * 60))
 
     out = []
     for flip in (False, True):                                                    # once as written, once upside down
@@ -185,11 +194,11 @@ def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
             return known.after(base + i)
 
         for rule, direction in ((_rule1_up, 1), (_rule2_down, -1)):              # as written: Rule 1 buys CE, Rule 2 buys PE
-            for s in rule(bars, line, level_at, k):
+            for s in rule(bars, line, level_at, k, opened):
                 if cb._minute(today[s["i"]]) > LAST_ENTRY:
                     continue
                 if flip:
-                    for key in ("entry", "level", "vwap", "stop", "target", "pullback", "sweep"):
+                    for key in ("entry", "level", "vwap", "stop", "pullback", "sweep"):
                         if s.get(key) is not None:
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
@@ -197,7 +206,17 @@ def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
     for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
         if rules in ("both", str(s["rule"])):
             first.setdefault(s["dir"], s)
-    return sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
+    out = sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
+    if out:
+        higher = cb.resample(series, TARGET_TF, max(1, bar // 60))
+        swings = _swings(higher, "h", TARGET_PIVOT) + _swings(higher, "l", TARGET_PIVOT)
+        day_ends = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)]
+        for s in out:
+            closed = sum(1 for c in higher if c["t"] + TARGET_TF * 60 <= s["t"] + bar)            # only 15-minute candles over by the entry
+            prices = day_ends + [p for j, p in swings if j + TARGET_PIVOT < closed]
+            s["target"], s["at_level"] = target_for(s["entry"], s["dir"], prices, k)
+            s["bar"] = bar
+    return out
 
 
 HEADINGS = {1: "RULE 1: VWAP OPENING + RETEST BREAKOUT", 2: "RULE 2: LIQUIDITY SWEEP REVERSAL"}
@@ -205,20 +224,17 @@ HEADINGS = {1: "RULE 1: VWAP OPENING + RETEST BREAKOUT", 2: "RULE 2: LIQUIDITY S
 
 def message(symbol: str, s: dict) -> str:
     up = s["dir"] > 0
-    at = dt.datetime.fromtimestamp(s["t"] + 300, autotrader.IST).strftime("%H:%M")
+    at = dt.datetime.fromtimestamp(s["t"] + s["bar"], autotrader.IST).strftime("%H:%M")
     if s["rule"] == 1:
         why = f"Broke and retested {'resistance' if up else 'support'} {s['level']:,.2f}, {'above' if up else 'below'} VWAP {s['vwap']:,.2f}"
         stop = f"Stop {s['stop']:,.2f} ({'below' if up else 'above'} VWAP)"
-        goal = f"next {'resistance' if up else 'support'}"
     else:
         name = "LL1" if up else "HH1"
         why = f"{name} {s['level']:,.2f} swept to {s['sweep']:,.2f}, then {'lower high' if up else 'higher low'} {s['pullback']:,.2f} broken"
         stop = f"Stop {s['stop']:,.2f} ({name} {'support' if up else 'resistance'})"
-        goal = f"previous {'LH' if up else 'HL'} from {name}"
-    target = f"Target {s['target']:,.2f} ({goal})" if s["target"] is not None else "Target: no level ahead"
-    risk = abs(s["entry"] - s["stop"])
-    size = f"Risk {risk:,.2f}" + (f" · reward {abs(s['target'] - s['entry']):,.2f}" if s["target"] is not None else "")
-    return "\n".join([HEADINGS[s["rule"]], f"BUY {'CE' if up else 'PE'} · {symbol}", f"Price {s['entry']:,.2f} at {at} (5-minute close)",
+    target = f"Target {s['target']:,.2f} ({'15-minute ' + ('resistance' if up else 'support') if s['at_level'] else 'fixed target'})"
+    size = f"Risk {abs(s['entry'] - s['stop']):,.2f} · reward {abs(s['target'] - s['entry']):,.2f}"
+    return "\n".join([HEADINGS[s["rule"]], f"BUY {'CE' if up else 'PE'} · {symbol}", f"Price {s['entry']:,.2f} at {at} ({s['bar'] // 60}-minute close)",
                       why, stop, target, size, "A signal only, not a recommendation. Nothing was ordered."])
 
 
@@ -228,11 +244,11 @@ async def scan(pool, symbols: list, now: Optional[dt.datetime] = None) -> list:
     sent = []
     for symbol in symbols:
         try:
-            candles = [c for c in await hooks["candles"](symbol) or [] if c["t"] + 300 <= now.timestamp()]
+            candles = [c for c in await hooks["candles"](symbol) or [] if c["t"] + 60 <= now.timestamp()]
             if not candles or cs._ist(candles[-1]).date() != now.date():
                 continue
-            for s in signals(candles, autotrader.underlying_of(symbol)):
-                if now.timestamp() - (s["t"] + 300) > FRESH_S:
+            for s in await asyncio.to_thread(signals, candles, autotrader.underlying_of(symbol)):
+                if now.timestamp() - (s["t"] + s["bar"]) > FRESH_S:
                     continue
                 if await notify.notify(pool, KIND, message(symbol, s), key=f"{KIND}:{symbol}:{s['rule']}:{s['dir']}:{s['t']}"):
                     sent.append((symbol, s))
@@ -242,10 +258,10 @@ async def scan(pool, symbols: list, now: Optional[dt.datetime] = None) -> list:
 
 
 async def loop(pool) -> None:
-    """Just after every 5-minute candle in market hours, when the alert is switched on."""
+    """Just after every 1-minute candle in market hours, when the alert is switched on."""
     while True:
         try:
-            await asyncio.sleep(autotrader.seconds_to_next_run(time.time()))
+            await asyncio.sleep(autotrader.seconds_to_next_run(time.time(), every=60, settle=5))
             now = autotrader.now_ist()
             minute = now.hour * 60 + now.minute
             if now.weekday() >= 5 or not 9 * 60 + 30 <= minute <= LAST_ENTRY + 10:

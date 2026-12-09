@@ -643,7 +643,7 @@
           </div></div>
           <div class="bt-sec"><div class="bt-sec-h">Target and filters</div>
           <div class="bt-grid">
-            <div class="fg"><label>Target</label><select id="cbt-target-mode"><option value="none">None: stop or 15:15 (strategy)</option><option value="points">Fixed points</option> <option value="rr">Multiple of the risk (R)</option><option value="level">Next resistance (CE) / support (PE)</option><option value="sr">Fixed points, or support / resistance before it</option><option value="rule" hidden disabled>The rule's own (next level / previous HL)</option></select></div>
+            <div class="fg"><label>Target</label><select id="cbt-target-mode"><option value="none">None: stop or 15:15 (strategy)</option><option value="points">Fixed points</option> <option value="rr">Multiple of the risk (R)</option><option value="level">Next resistance (CE) / support (PE)</option><option value="sr">Fixed points, or support / resistance before it</option><option value="rule" hidden disabled>15-minute support / resistance, or 100 points (strategy)</option></select></div>
             <div class="fg cbt-t-points" style="display:none"><label>Target (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-target-pts" value="40" min="0" max="5000" step="any"></div>
             <div class="fg cbt-t-sr" style="display:none"><label title="The target is the fixed points; a support / resistance (CPR, pivot, R1/R2, S1/S2, previous high/low, swing highs/lows) between this distance and the fixed target ends the trade there instead">S/R counts from (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-target-min" value="30" min="0" max="5000" step="any"></div>
             <div class="fg cbt-t-rr" style="display:none"><label>Target (R)</label><input type="number" id="cbt-target-rr" value="2" min="0.1" max="20" step="0.1"></div>
@@ -1213,7 +1213,7 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="pm-preview" style="margin-left:6px">Preview</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="pm-send">Send now</button></label>
               <pre id="pm-text" class="sc-s" style="display:none;white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0 8px"></pre>
-              <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 5-minute candles)</label>
+              <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 1-minute candles)</label>
               <label class="nf-check"><input type="checkbox" id="nf-trend"> Nifty heavyweights trend at 9:00 and 9:45 on trading days</label>
               <label class="nf-check"><input type="checkbox" id="nf-week52"> Evening 52-week high / low lists (after the 18:30 Screener run)</label>
               <label class="nf-check"><input type="checkbox" id="nf-screener"> Nightly Screener summary (stocks at the feed score, with their setups)</label>

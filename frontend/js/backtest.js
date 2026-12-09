@@ -127,7 +127,7 @@ function showView(next) {
   const trend = $('cbt-strategy').querySelector('option[value=vwap_trendline]');      // offered on the Option chain tab only
   trend.hidden = trend.disabled = !options;
   if (!options && $('cbt-strategy').value === 'vwap_trendline') { $('cbt-strategy').value = 'vwap'; showSltp(); }
-  if (options) $('cbt-tf').value = '5';
+  if (options) $('cbt-tf').value = optionTf();
   $('cbt-tf').disabled = options;
   if (chart !== onChart) {                                    // premium points and prices of the stock are different things: each keeps its own
     kept[onChart] = sltp();
@@ -148,17 +148,21 @@ function resetSltp() {                                   // the live rules, show
   srSettings(); showSltp(); showUnit();
 }
 let wasSr = false;
+/** The Option chain tab's candles: 1-minute for VWAP + support / resistance, else 5-minute. */
+const optionTf = () => $('cbt-strategy').value === 'vwap_sr' ? '1' : '5';
 /** Picking VWAP + support / resistance sets its own stop, target, trades a day and last time; leaving it puts the usual ones back. */
 function srSettings() {
   const sr = $('cbt-strategy').value === 'vwap_sr';
   if (sr) {
     for (const [k, v] of Object.entries(SR_SETTINGS)) setField(SLTP_IDS[k], v);
     $('cbt-opt-exits').value = 'strategy';
+    $('cbt-tf').value = '1';                                          // the strategy's candles
   } else if (wasSr) {
     const vw = $('cbt-strategy').value !== 'cpr';
     setField('cbt-stop-mode', vw ? 'vwap' : 'sweep'); setField('cbt-target-mode', SLTP_DEFAULTS.target_mode);
     setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-last', SLTP_DEFAULTS.last_signal);
     $('cbt-opt-exits').value = 'option_day';
+    $('cbt-tf').value = '5';
   }
   wasSr = sr;
 }
@@ -215,7 +219,7 @@ function loadPreset() {
   const premiums = onChart ? Object.fromEntries(Object.keys(CHART_DISTANCES).map(k => [k, sltp()[k]]).filter(([k]) => !k.endsWith('_mode'))) : null;
   applyState(p.settings || {});
   if (premiums) applySltp(premiums);
-  if (view === 'options') $('cbt-tf').value = '5';
+  if (view === 'options') $('cbt-tf').value = optionTf();
   presetMsg(`Loaded "${p.name}".${premiums ? ' The distances stay in premium points.' : ''} Pick the dates and run.`);
 }
 async function deletePreset() {
@@ -230,7 +234,7 @@ async function run() {
   const body = { ...formState(), start: $('cbt-from').value, end: $('cbt-to').value };
   let err = null;
   if (view === 'options') {
-    Object.assign(body, { option_mode: $('cbt-opt-mode').value, exit_levels: $('cbt-opt-exits').value, strike_offset: +$('cbt-opt-offset').value, tf: 5 });
+    Object.assign(body, { option_mode: $('cbt-opt-mode').value, exit_levels: $('cbt-opt-exits').value, strike_offset: +$('cbt-opt-offset').value, tf: +optionTf() });
     if (onChart) {
       Object.assign(body, { symbols: [], sectors: 'off', contracts: ContractPicker.contracts() });
       if (!body.contracts.length) err = 'Pick a contract (underlying, expiry and strike) first.';

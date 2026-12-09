@@ -69,13 +69,13 @@ def test_rule_1_mirrored_buys_pe_below_vwap():
 def test_rule_2_buys_pe_after_the_sweep_of_the_days_high():
     (s,) = run(SWEEP, 2)
     assert (s["dir"], s["entry"], s["level"], s["stop"]) == (-1, 25135, 25200, 25200)
-    assert (s["pullback"], s["sweep"], s["target"]) == (25150, 25212, 25050)
+    assert (s["pullback"], s["sweep"], s["target"], s["at_level"]) == (25150, 25212, 25135 - v.TARGET, False)
     assert run(SWEEP[:-1], 2) == []                          # nothing until the pullback low breaks
 
 
 def test_rule_2_mirrored_buys_ce_from_the_days_low():
     (s,) = run(flip(SWEEP), 2)
-    assert (s["dir"], s["entry"], s["stop"], s["target"]) == (1, 24865, 24800, 24950)
+    assert (s["dir"], s["entry"], s["stop"], s["target"]) == (1, 24865, 24800, 24890)      # the previous day's low comes first
 
 
 def test_a_real_breakout_is_not_a_sweep():
@@ -87,7 +87,7 @@ def test_each_rule_has_its_own_heading():
     one, two = v.message("NIFTY 50", run(RETEST, 1)[0]), v.message("RELIANCE", run(SWEEP, 2)[0])
     assert one.startswith("RULE 1: VWAP OPENING + RETEST BREAKOUT\nBUY CE · NIFTY 50")
     assert two.startswith("RULE 2: LIQUIDITY SWEEP REVERSAL\nBUY PE · RELIANCE")
-    assert "Stop 25,200.00 (HH1 resistance)" in two and "Target 25,050.00" in two and "Nothing was ordered" in two
+    assert "Stop 25,200.00 (HH1 resistance)" in two and "Target 25,035.00 (fixed target)" in two and "(5-minute close)" in two and "Nothing was ordered" in two
 
 
 def test_scan_sends_a_fresh_signal_once_and_skips_old_ones(monkeypatch):
@@ -130,10 +130,10 @@ def backtest(rows, **settings):
 
 
 def test_backtest_enters_at_the_next_open_with_the_rules_stop_and_target():
-    rows = SWEEP + [(25134, 25136, 25100, 25105), (25105, 25106, 25040, 25045)]
+    rows = SWEEP + [(25134, 25136, 25100, 25105), (25105, 25106, 25030, 25045)]
     t = [x for x in backtest(rows) if x["rule"] == 2][0]
-    assert (t["dir"], t["entry"], t["stop"], t["target"]) == (-1, 25134, 25200, 25050)
-    assert (t["why"], t["exit"], t["points"]) == ("Target", 25050, 84)
+    assert (t["dir"], t["entry"], t["stop"], t["target"]) == (-1, 25134, 25200, 25035)
+    assert (t["why"], t["exit"], t["points"]) == ("Target", 25035, 99)
 
 
 def test_backtest_can_run_one_rule_and_swap_the_stop():
@@ -157,7 +157,7 @@ def test_the_rules_own_stop_is_refused_for_other_strategies():
 
 def test_only_the_first_ce_and_the_first_pe_of_a_day(monkeypatch):
     def fake(found):                                          # candle index -> as the rule would report it (upside down for the other side)
-        return lambda today, vw, level_at, k: [{"rule": found[0], "i": i, "t": today[i]["t"], "entry": today[i]["c"], "level": 1, "vwap": 1,
+        return lambda today, vw, level_at, k, opened: [{"rule": found[0], "i": i, "t": today[i]["t"], "entry": today[i]["c"], "level": 1, "vwap": 1,
                                                 "stop": 1, "target": None} for i in found[1]]
 
     monkeypatch.setattr(v, "_rule1_up", fake((1, [4, 9])))     # CE (and its mirror, PE) at candles 4 and 9
@@ -167,3 +167,30 @@ def test_only_the_first_ce_and_the_first_pe_of_a_day(monkeypatch):
     got = v.signals(candles, "NIFTY")
     assert [(s["dir"], s["rule"], s["t"]) for s in got] == [(1, 1, t[4]), (-1, 1, t[4])]
     assert [(s["dir"], s["t"]) for s in v.signals(candles, "NIFTY", "2")] == [(-1, t[6]), (1, t[6])]
+
+
+def test_a_15_minute_level_before_100_points_is_the_target():
+    prev = day(YESTERDAY, [(24900, 24910, 24890, 24900)] * 19 + [(25090, 25095, 25080, 25090)])
+    (s,) = run(SWEEP, 2, prev)
+    assert (s["target"], s["at_level"]) == (25095, True)
+    assert "Target 25,095.00 (15-minute support)" in v.message("NIFTY 50", s)
+
+
+def test_target_is_whichever_comes_first_and_passes_over_a_level_too_close():
+    assert v.target_for(25000, 1, [25010, 25060, 25090, 25300], 1.0) == (25060, True)
+    assert v.target_for(25000, 1, [25010, 25130], 1.0) == (25100, False)
+    assert v.target_for(25000, -1, [24990, 24950, 24920], 1.0) == (24950, True)
+
+
+def test_on_1_minute_candles_the_opening_is_judged_at_0930():
+    start = int(day(TODAY, RETEST[:1])[0]["t"])
+    rise = [(25000 + i, 25002 + i, 24999 + i, 25001 + i) for i in range(15)]
+    later = [(25016, 25050, 25015, 25040), (25040, 25049, 25030, 25036), (25036, 25050, 25032, 25042), (25042, 25068, 25040, 25065), (25058, 25075, 25052, 25070)]
+
+    def minute(rows):
+        return [{"t": start + 60 * i, "o": o, "h": h, "l": l, "c": c, "v": 0} for i, (o, h, l, c) in enumerate(rows)]
+
+    (s,) = v.signals(PREV + minute(rise + later), "NIFTY", "1")
+    assert (s["dir"], s["level"], s["bar"], s["entry"]) == (1, 25050, 60, 25070)
+    weak = rise[:14] + [(25014, 25015, 24950, 24955)]
+    assert [x for x in v.signals(PREV + minute(weak + later), "NIFTY", "1") if x["dir"] == 1] == []
