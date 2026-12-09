@@ -329,7 +329,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
     now = now or autotrader.now_ist()
     s = await load(pool)
     minute = now.hour * 60 + now.minute
-    running = list(s["strategies"])                                              # picked ones too: stocks are alert-only, the Nifty needs the approval
+    running = [e for e in s["strategies"] if e["approved"]]
     if not running or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
         return []
     universe = (await autotrader.load_settings(pool))["universe"]
@@ -338,7 +338,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
         und = autotrader.underlying_of(symbol) or symbol.strip().upper()
         found: dict = {}                                                          # strategy -> today's trades on this symbol
         for e in running:
-            if und in INDEX_NAMES and (e["settings"].strategy in vwap_sr.STOCK_STRATEGIES or not e["approved"]):
+            if und in INDEX_NAMES and e["settings"].strategy in vwap_sr.STOCK_STRATEGIES:
                 continue
             try:
                 candles = await hooks["candles"](symbol, e["tf"]) or []
@@ -370,6 +370,32 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
     except Exception:
         pass                                                                      # only a diagnostic
     return sent
+
+
+async def scan_call(symbol: str, now: Optional[dt.datetime] = None) -> dict:
+    """The scanner's answer for one symbol while strategies are picked: a call (confidence 100) only when a picked strategy has an entry open on it, in the
+    same rules as the alerts (approved strategies only; a stock strategy leaves the indices out). Otherwise WAIT with the reason."""
+    now = now or autotrader.now_ist()
+    und = autotrader.underlying_of(symbol) or symbol.strip().upper()
+    base = {"sym": symbol, "ok": True, "rule": "strategy", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None}
+    found = []                                                                    # (entry_t, name, trade)
+    for e in _active["list"]:
+        if not e["approved"] or (und in INDEX_NAMES and e["settings"].strategy in vwap_sr.STOCK_STRATEGIES):
+            continue
+        candles = await hooks["candles"](symbol, e["tf"]) or []
+        if not candles or cs._ist(candles[-1]).date() != now.date():
+            continue
+        for t in await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und):
+            if t["open"]:
+                found.append((t["entry_t"], e["name"], t))
+    if not found:
+        return {**base, "note": "No picked strategy has an open entry on this symbol"}
+    last = max(f[0] for f in found)
+    side = next(f[2]["dir"] for f in found if f[0] == last)
+    names = sorted({f[1] for f in found if f[2]["dir"] == side})
+    t = next(f[2] for f in found if f[0] == last)
+    return {**base, "call": "BUY CE" if side > 0 else "BUY PE", "confidence": 100, "candle_ts": last, "price": t["entry"],
+            "note": "Confirmed by " + ", ".join(names)}
 
 
 async def alert_loop(pool) -> None:

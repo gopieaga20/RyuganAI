@@ -291,10 +291,41 @@ def test_a_single_strategy_saved_by_the_earlier_version_still_loads(live):
     assert [e["name"] for e in s["strategies"]] == ["My setup"] and s["max_open"] == 2 and s["enabled"]
 
 
-def test_a_picked_strategy_alerts_the_stocks_but_not_the_nifty(live, monkeypatch):
+def test_only_an_approved_strategy_alerts_and_it_alerts_stocks_and_the_nifty(live, monkeypatch):
     _, state = live
     state["saved"] = two(approved=False)
     state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
     sent = approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
+    assert asyncio.run(sl.alerts(None, at(9, 46))) == [] and sent == []               # only picked: nothing is sent
+    state["saved"] = two(approved=True)
     got = asyncio.run(sl.alerts(None, at(9, 46)))
-    assert sorted({sym for _, sym, _ in got}) == ["RELIANCE"] and {k.split(":")[2] for _, _, k in sent} == {"RELIANCE"}
+    assert sorted({sym for _, sym, _ in got}) == ["NIFTY 50", "RELIANCE"]
+
+
+def test_the_scanner_call_follows_the_picked_strategies(live, monkeypatch):
+    pool, state = live
+    state["saved"] = two(approved=True)
+    approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
+    asyncio.run(sl.load(pool))
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    r = asyncio.run(sl.scan_call("NIFTY 50", at(9, 46)))
+    assert r["call"] == "BUY CE" and r["confidence"] == 100 and r["rule"] == "strategy" and "A" in r["note"] and "B" in r["note"]
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day()
+    r = asyncio.run(sl.scan_call("NIFTY 50", at(9, 46)))
+    assert r["call"] == "WAIT" and r["confidence"] == 0
+
+
+def test_a_picked_but_unapproved_strategy_confirms_nothing(live, monkeypatch):
+    pool, state = live
+    state["saved"] = two(approved=False)
+    approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
+    asyncio.run(sl.load(pool))
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.scan_call("NIFTY 50", at(9, 46)))["call"] == "WAIT"
+    assert asyncio.run(sl.scan_call("RELIANCE", at(9, 46)))["call"] == "WAIT"
+
+
+def test_the_auto_trader_does_not_order_a_strategy_confirmed_call():
+    import autotrader as at_
+    ok, why = at_.decide({"ok": True, "sym": "RELIANCE", "call": "BUY CE", "rule": "strategy", "confidence": 100}, at_.DEFAULTS, [], dt.datetime(2026, 11, 5, 10, 0, tzinfo=IST))
+    assert not ok and "strategy" in why

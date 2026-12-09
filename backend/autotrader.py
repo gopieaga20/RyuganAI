@@ -229,6 +229,8 @@ def decide(result: dict, cfg: dict, open_auto: list, now: dt.datetime, acted_on_
     `by_und` is {underlying: orders today}, for the per-underlying daily limit."""
     if not result.get("ok", False) or result.get("call") not in ("BUY CE", "BUY PE"):
         return False, result.get("note") or "no call"
+    if result.get("rule") == "strategy":
+        return False, "Confirmed by the picked strategy. Its trades are placed by the strategy engine (the Nifty); stocks are alerts only"
     rule = result.get("rule") == "cpr"          # a yes/no rule: no confidence score, its own entry window, one a day
     if not rule and result["confidence"] < cfg["min_confidence"]:
         return False, f"confidence {result['confidence']}% is below {cfg['min_confidence']}%"

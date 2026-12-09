@@ -38,7 +38,7 @@ function renderScan(scan) {
   const rows = [...scan.rows].sort((a, b) => (a.call === 'WAIT') - (b.call === 'WAIT') || (b.confidence || 0) - (a.confidence || 0));
   tb.innerHTML = rows.map(r => `<tr>
     <td><b>${DOM.esc(r.symbol)}</b></td>
-    <td>${callChip(r.call)} <span class="muted">${r.rule ? 'CPR sweep' : `${r.confidence ?? 0}%`}</span></td>
+    <td>${callChip(r.call)} <span class="muted">${r.rule === 'strategy' ? 'Strategy' : r.rule ? 'CPR sweep' : `${r.confidence ?? 0}%`}</span></td>
     <td class="mono muted">${r.score == null ? '' : `${r.score > 0 ? '+' : ''}${r.score}/${r.max_score}`}${r.adx == null ? '' : ` · ADX ${Math.round(r.adx)}`}</td>
     <td>${actionChip(r.action)}</td><td class="at-detail">${DOM.esc(r.detail || '')}</td></tr>`).join('');
 }

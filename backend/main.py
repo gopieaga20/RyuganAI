@@ -165,9 +165,11 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
 # ───── CPR + sweep + VWAP strategy: paper orders only ─────
 async def _auto_signal(symbol: str) -> dict:
     """The auto-trader's call: the CPR sweep, unless a saved Backtest setting is picked (strategy_live trades that instead)."""
-    if strategy_live.selected():
-        return {"sym": symbol, "ok": True, "rule": "cpr", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None,
-                "note": "The auto-trader follows the saved strategy picked on the Paper Trading page"}
+    if strategy_live.selected():                  # the picked strategies decide the call; the scanner shows what they confirm
+        try:
+            return await strategy_live.scan_call(symbol)
+        except Exception as e:
+            return {"sym": symbol, "ok": False, "rule": "strategy", "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}
     return await _cpr_signal(symbol)
 
 
@@ -286,6 +288,8 @@ async def _notify_scan(pool, rows: list):
         for row in rows:
             if row.get("action") == "ORDER":
                 await notify.notify(pool, "paper", notify.paper_order(row), key=f"paperorder:{row.get('position_id')}")
+            if row.get("rule") == "strategy":
+                continue                                           # the picked strategies send their own (named) alerts
             rule = row.get("rule") == "cpr"
             if rule and autotrader.underlying_of(row.get("symbol") or "") == "NIFTY":
                 continue                                           # the Nifty call alert is sent by cpr_sweep itself
