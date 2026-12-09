@@ -280,8 +280,9 @@ function _renderTotalUnrealized() {
 // Fallback poller (every 5s regardless of the live feed). Prices are fetched in parallel, and a new run
 // doesn't start while the previous one is still going, so slow lookups can't pile up.
 let _loopRunning = false;
+let _wsAt = 0;                                   // when the socket last pushed prices: the poll below must not overwrite them with an older one
 export async function paperTradingLoop() {
-  if (!State.ptPositions.length || _loopRunning) return;
+  if (!State.ptPositions.length || _loopRunning || Date.now() - _wsAt < 6000) return;
   _loopRunning = true;
   try {
     await Promise.all(State.ptPositions.map(async pos => {
@@ -306,6 +307,7 @@ function _subscribeWsForPositions() {
 
   const symbols = [...new Set(State.ptPositions.map(_posToLiveSymbol))];
   _unsubscribeWs = subscribeLivePrices(symbols, (prices) => {
+    _wsAt = Date.now();
     for (const pos of State.ptPositions) {
       const ltp = prices[_posToLiveSymbol(pos)];
       if (ltp != null) _applyLtpToPosition(pos, ltp);

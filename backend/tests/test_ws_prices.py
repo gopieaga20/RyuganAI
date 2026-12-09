@@ -20,6 +20,8 @@ def client(monkeypatch):
 
     monkeypatch.setattr(main, "_fetch_ltp", fake_ltp)
     monkeypatch.setattr(main, "_WS_PUSH_SECONDS", 0.05)
+    monkeypatch.setattr(main._angel_broker, "get_ltps", lambda symbols: {})        # no real Angel call: the single-symbol fallback above answers
+    monkeypatch.setattr(main, "_ltp_cache", {})
     # Not used as a context manager on purpose: that would start the app lifespan (database, network).
     return TestClient(main.app)
 

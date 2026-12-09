@@ -531,6 +531,57 @@ def _lookup_with_fuzzy(symbol: str):
 
 # ── LTP fetching ──────────────────────────────────────────────────────────────
 
+_md_lock = threading.Lock()
+_md_last = 0.0
+MD_GAP_S = 0.6                      # Angel's market-data call is limited to about one a second: space them out
+
+
+def get_ltps(symbols: list) -> dict:
+    """{symbol: last traded price} for many symbols in as few Angel calls as possible (one call carries up to 50 tokens, of any exchanges).
+    A symbol Angel cannot price (unknown contract, no session) is left out so the caller can use another source."""
+    global _md_last
+    if not symbols or not get_angel_client():
+        return {}
+    if not _is_loaded:
+        ensure_master_loading()
+        return {}
+    asked: dict = {}                                            # (exchange, token) -> [symbols asked]
+    for s in dict.fromkeys(symbols):
+        idx = _INDEX_TOKENS.get(_map_symbol(s))
+        if idx:
+            exch, token = idx
+        else:
+            _, info = _lookup_with_fuzzy(s)
+            if not info:
+                continue
+            exch, token = info["exch"], info["token"]
+        asked.setdefault((exch, str(token)), []).append(s)
+    out: dict = {}
+    keys = list(asked)
+    for i in range(0, len(keys), 50):
+        batch: dict = {}
+        for exch, token in keys[i:i + 50]:
+            batch.setdefault(exch, []).append(token)
+        with _md_lock:
+            time.sleep(max(0.0, MD_GAP_S - (time.time() - _md_last)))
+            try:
+                res = call_angel("getMarketData", mode="LTP", exchangeTokens=batch)
+            except Exception as e:
+                print(f"Angel get_ltps error: {e}")
+                res = None
+            finally:
+                _md_last = time.time()
+        for item in ((res or {}).get("data") or {}).get("fetched") or []:
+            try:
+                ltp = float(item.get("ltp") or 0)
+            except (TypeError, ValueError):
+                continue
+            if ltp > 0:
+                for s in asked.get((item.get("exchange"), str(item.get("symbolToken"))), []):
+                    out[s] = ltp
+    return out
+
+
 def get_quote(symbol: str):
     """
     Fetch the Last Traded Price for a symbol from Angel One.

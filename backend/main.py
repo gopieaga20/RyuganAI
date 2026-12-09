@@ -490,6 +490,42 @@ def _to_price_symbol(symbol: str) -> str:
     return symbol.replace(" ", "") + ".NS"
 
 
+_ltp_cache: dict = {}                    # symbol -> (time, price): one batched Angel call serves the page's socket, the watcher and the order checks
+LTP_FRESH_S = 1.5
+
+
+async def _batch_ltp(symbols: list) -> dict:
+    """{symbol: price} for the symbols that have one: Angel in one batched call for all of them, then the single-symbol lookup for the rest.
+    A price younger than LTP_FRESH_S is reused, so several users and loops cost one call."""
+    now = time.time()
+    out, need = {}, []
+    for s in dict.fromkeys(symbols):
+        hit = _ltp_cache.get(s)
+        if hit and now - hit[0] < LTP_FRESH_S:
+            out[s] = hit[1]
+        else:
+            need.append(s)
+    if need:
+        try:
+            got = await asyncio.to_thread(_angel_broker.get_ltps, [_to_price_symbol(s) for s in need]) if _angel_broker else {}
+        except Exception as e:
+            print(f"[WARN] batched prices: {e}")
+            got = {}
+        sem = asyncio.Semaphore(4)
+
+        async def one(s):
+            price = got.get(_to_price_symbol(s))
+            if price is None:
+                async with sem:
+                    price = await _fetch_ltp(s)
+            return s, price
+        for s, price in await asyncio.gather(*(one(s) for s in need)):
+            if price is not None:
+                out[s] = price
+                _ltp_cache[s] = (now, price)
+    return out
+
+
 async def _fetch_ltp(symbol: str) -> Optional[float]:
     """Fetch last traded price for a position symbol: Angel One first, Yahoo Finance fallback."""
     price_sym = _to_price_symbol(symbol)
@@ -518,7 +554,7 @@ async def _fetch_ltp(symbol: str) -> Optional[float]:
         return None
 
 
-_SL_TP_POLL_SECONDS = 20
+_SL_TP_POLL_SECONDS = 5                   # stops and targets are checked on a price at most this old (a 20 s gap let a brief spike pass)
 
 
 async def _sl_tp_watcher(pool: asyncpg.Pool):
@@ -535,8 +571,9 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 continue
             async with pool.acquire() as conn:
                 positions = await conn.fetch("SELECT * FROM positions")
+            prices = await _batch_ltp([p["price_symbol"] or p["symbol"] for p in positions])
             for pos in positions:
-                ltp = await _fetch_ltp(pos["price_symbol"] or pos["symbol"])
+                ltp = prices.get(pos["price_symbol"] or pos["symbol"])
                 if ltp is None:
                     continue
                 if pos["source"] == delivery.SOURCE:
@@ -615,8 +652,9 @@ async def _fill_pending_orders(pool: asyncpg.Pool):
     """Turn pending LIMIT/SL orders into positions once the market reaches their price."""
     async with pool.acquire() as conn:
         orders = await conn.fetch("SELECT * FROM orders ORDER BY id")
+    prices = await _batch_ltp([o["price_symbol"] or o["symbol"] for o in orders])
     for o in orders:
-        ltp = await _fetch_ltp(o["price_symbol"] or o["symbol"])
+        ltp = prices.get(o["price_symbol"] or o["symbol"])
         if ltp is None or not order_fills(o["order_type"], o["type"], float(o["price"]), ltp):
             continue
         try:
@@ -1900,7 +1938,7 @@ async def ai_chat(req: AiChatRequest, request: Request):
 # Client sends {"symbols": [...]} once after connecting, then receives
 # {"prices": {symbol: ltp, ...}, "ts": epoch_seconds} every few seconds.
 # ─────────────────────────────────────────────
-_WS_PUSH_SECONDS = 5
+_WS_PUSH_SECONDS = 2
 _WS_MAX_SYMBOLS = 30
 
 def _parse_ws_symbols(msg) -> Optional[list]:
@@ -1936,17 +1974,11 @@ async def ws_prices(websocket: WebSocket):
                     symbols[:] = new
         reader = asyncio.create_task(listen_for_updates())
 
-        sem = asyncio.Semaphore(4)
-
-        async def price_of(sym):
-            async with sem:
-                return sym, await _fetch_ltp(sym)
-
         while not reader.done():  # the reader ends when the client disconnects
-            results = await asyncio.gather(*(price_of(s) for s in list(symbols)))
-            prices = {sym: ltp for sym, ltp in results if ltp is not None}
+            started = time.monotonic()
+            prices = await _batch_ltp(list(symbols))
             await websocket.send_json({"prices": prices, "ts": time.time()})
-            await asyncio.sleep(_WS_PUSH_SECONDS)
+            await asyncio.sleep(max(0.2, _WS_PUSH_SECONDS - (time.monotonic() - started)))       # a steady rhythm: the lookup time counts
     except WebSocketDisconnect:
         pass
     except Exception as e:
