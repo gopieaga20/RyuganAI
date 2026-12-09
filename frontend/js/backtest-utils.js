@@ -15,6 +15,8 @@ export function contractsFor(rows, strike, side) {
 export const tradeSide = t => t.side || (t.dir > 0 ? 'CE' : 'PE');
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
+/** VWAP + support / resistance, with or without the CPR check (backend/vwap_sr.py STRATEGIES). */
+export const isSr = s => s === 'vwap_sr' || s === 'vwap_sr_cpr';
 /** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one CE and one PE a day). */
 export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 2, last_signal: '15:00' };
 /** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
@@ -23,12 +25,13 @@ const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cp
 export function sltpText(p) {
   p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
-  if (p.strategy === 'vwap_sr') {                                    // its own entries; only the stop / target / trailing can be changed
+  if (isSr(p.strategy)) {                                              // its own entries; only the stop / target / trailing can be changed
     const which = { 1: 'Rule 1 only', 2: 'Rule 2 only' }[p.sr_rules] || 'Rule 1 and Rule 2';
     const sl = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP` : "the rule's stop";
     const tp = { day: 'target at its day high (none when already there)', none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || 'target 100 pts, or a 15-minute support / resistance before it';
     const tr = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}` : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
-    return `${which} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ' · one CE and one PE a day' : ' · the first trade of the day only'}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
+    const cpr = p.strategy === 'vwap_sr_cpr' ? ' · skip when the CPR is within 30 pts ahead, or the entry is inside it' : '';
+    return `${which}${cpr} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ' · one CE and one PE a day' : ' · the first trade of the day only'}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
   }
   const vw = ['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline'].includes(p.strategy);
   const stop = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP`
@@ -86,14 +89,14 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (!symbols.length) return 'Pick at least one symbol.';
   if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
-  if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= (p.strategy === 'vwap_sr' ? '15:00' : '14:30'))) return `No new trades after: a time from 09:30 to ${p.strategy === 'vwap_sr' ? '15:00' : '14:30'}.`;
+  if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= (isSr(p.strategy) ? '15:00' : '14:30'))) return `No new trades after: a time from 09:30 to ${isSr(p.strategy) ? '15:00' : '14:30'}.`;
   if (p.sectors && p.sectors !== 'off' && p.sector_list !== undefined && !p.sector_list.length) return 'Tick at least one sector for the sector check.';
   if (p.tf !== undefined && ![1, 3, 5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 1, 3, 5, 10, 15, 30 or 60 minutes.';
   if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
   if (p.stop_mode === 'sweep' && !(p.max_risk > 0)) return 'The widest stop must be more than 0 points.';
   if (p.stop_mode === 'sweep' && p.min_risk > p.max_risk) return 'The least stop must not be more than the widest stop.';
   if (p.stop_mode === 'points' && !(p.stop_pts > 0)) return 'The stop must be more than 0 points.';
-  if (p.stop_mode === 'vwap' && !['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline', 'vwap_sr'].includes(p.strategy)) return 'The VWAP stop is for the VWAP strategies.';
+  if (p.stop_mode === 'vwap' && !['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_early', 'vwap_simple', 'vwap_trendline', 'vwap_sr', 'vwap_sr_cpr'].includes(p.strategy)) return 'The VWAP stop is for the VWAP strategies.';
   if (p.stop_mode === 'vwap' && !(p.vwap_stop > 0)) return 'The distance beyond the VWAP must be more than 0.';
   if (['vwap', 'cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules', 'vwap_simple'].includes(p.strategy) && !(p.rej_wait >= 1 && p.rej_wait <= 60)) return 'Wait 1 to 60 candles after the VWAP cross.';
   if (p.strategy === 'cpr_vwap_rules' && !(p.rules_move >= 0 && p.rules_early >= 0 && p.rules_hammer >= 0)) return 'The rule distances must be 0 or more (0 = rule off).';
@@ -147,7 +150,7 @@ export function tradeDrawing(trades, candles) {
 /** Why a saved setting cannot run live, or null (5-minute candles, no sector check). */
 export function liveProblem(s) {
   if (!s || typeof s !== 'object') return 'Pick a saved setting.';
-  const need = s.strategy === 'vwap_sr' ? 1 : 5;
+  const need = isSr(s.strategy) ? 1 : 5;
   if (+s.tf && +s.tf !== need) return `uses ${s.tf}-minute candles (live needs ${need})`;
   if (s.sectors && s.sectors !== 'off') return 'uses the sector check (live needs it off)';
   return null;

@@ -68,7 +68,7 @@ def to_settings(saved: dict) -> cb.Settings:
     keys = set(cb.BacktestReq.model_fields)
     today = autotrader.now_ist().date()
     req = cb.BacktestReq(symbols=["NIFTY 50"], start=today, end=today, **{k: v for k, v in saved.items() if k in keys and k not in ("symbols", "start", "end")})
-    need = 1 if req.strategy == "vwap_sr" else 5
+    need = 1 if req.strategy in vwap_sr.STRATEGIES else 5
     if req.tf != need:
         raise ValueError("Only %d-minute candles can run this live (this setting uses %d-minute candles)." % (need, req.tf))
     if req.sectors != "off":
@@ -128,7 +128,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     by_option = auto.get("exit_levels") == "option_day"
     cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
-    sr = bool(cfg) and cfg.strategy == "vwap_sr"                                  # 1-minute candles
+    sr = bool(cfg) and cfg.strategy in vwap_sr.STRATEGIES                                  # 1-minute candles
     bar = 60 if sr else 300
     candles = (await vwap_sr.hooks["candles"]("NIFTY 50") or []) if sr else await _fetch(now)
     if not cfg or not lot or not candles or cs._ist(candles[-1]).date() != now.date():
@@ -143,7 +143,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 await _record(pool, today, t, s, "MISSED", "The app was not running when this trade began")
                 did.append("missed")
                 continue
-            if cfg.strategy != "vwap_sr" and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
+            if cfg.strategy not in vwap_sr.STRATEGIES and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
                 await _record(pool, today, t, s, "SKIPPED", "The previous option position was still open")
                 did.append("skipped")
                 continue

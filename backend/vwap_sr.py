@@ -1,4 +1,5 @@
-"""VWAP + support / resistance signals, sent to Telegram (the alerts place no order). The Backtest page runs the same rules (strategy "vwap_sr").
+"""VWAP + support / resistance signals, sent to Telegram (the alerts place no order). The Backtest page runs the same rules (strategy "vwap_sr"),
+and a second strategy, "vwap_sr_cpr", that also skips an entry with the CPR just ahead (the alerts do not use that check).
 
 On the 1-minute candles of every symbol in the auto-trader's scan list. Both rules are written for one direction and mirrored for the other.
 
@@ -36,6 +37,8 @@ import cpr_sweep as cs
 import notify
 
 KIND = "vwap_sr"
+STRATEGIES = ("vwap_sr", "vwap_sr_cpr")     # on the Backtest page
+CPR_NEAR = 30.0        # points: vwap_sr_cpr skips a CE with the CPR this close above (a PE: below), or an entry inside the CPR
 SWING = 6              # candles each side of a level's swing high / low
 PIVOT = 3              # candles each side of the smaller swings of Rule 2
 DAYS = 5               # sessions the levels come from (today included)
@@ -165,8 +168,16 @@ def target_for(entry: float, d: int, prices: list, k: float) -> tuple:
     return entry + d * TARGET * k, False
 
 
-def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
+def cpr_ahead(entry: float, d: int, cpr: dict, near: float) -> bool:
+    """Is the CPR (bottom to top) in the way: the entry is inside it, or it starts within `near` in the trade's direction?"""
+    if d > 0:
+        return cpr["bottom"] - near <= entry <= cpr["top"]
+    return cpr["bottom"] <= entry <= cpr["top"] + near
+
+
+def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None) -> list:
     """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
+    cpr_near (points): leave out entries with the CPR ahead; a later clear signal of that side can still be the day's one.
     Each: {rule, dir (+1 CE, -1 PE), t (candle start), bar (its seconds), entry (its close), level, stop, target, at_level, vwap, [pullback, sweep]}."""
     days = cs.sessions(candles)
     dates = sorted(days)
@@ -202,9 +213,10 @@ def signals(candles: list, und: Optional[str], rules: str = "both") -> list:
                         if s.get(key) is not None:
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
+    cpr = cs.cpr_levels(prev_day) if cpr_near is not None else None
     first: dict = {}                                                              # one CE and one PE a day
     for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
-        if rules in ("both", str(s["rule"])):
+        if rules in ("both", str(s["rule"])) and not (cpr and cpr_ahead(s["entry"], s["dir"], cpr, cpr_near * k)):
             first.setdefault(s["dir"], s)
     out = sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
     if out:

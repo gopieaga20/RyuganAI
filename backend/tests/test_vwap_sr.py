@@ -194,3 +194,26 @@ def test_on_1_minute_candles_the_opening_is_judged_at_0930():
     assert (s["dir"], s["level"], s["bar"], s["entry"]) == (1, 25050, 60, 25070)
     weak = rise[:14] + [(25014, 25015, 24950, 24955)]
     assert [x for x in v.signals(PREV + minute(weak + later), "NIFTY", "1") if x["dir"] == 1] == []
+
+
+def test_cpr_ahead_of_the_entry_or_around_it():
+    cpr = {"bottom": 25000, "top": 25020}
+    assert [v.cpr_ahead(p, 1, cpr, 30) for p in (24960, 24970, 25010, 25021)] == [False, True, True, False]      # CE: the CPR above
+    assert [v.cpr_ahead(p, -1, cpr, 30) for p in (25060, 25050, 25010, 24999)] == [False, True, True, False]     # PE: the CPR below
+
+
+def test_the_cpr_strategy_skips_a_signal_with_the_cpr_ahead():
+    clear = PREV + day(TODAY, RETEST)                                     # the CPR (24,900) is far below this CE
+    assert [s["dir"] for s in v.signals(clear, "NIFTY", "1", v.CPR_NEAR)] == [1]
+    ahead = day(YESTERDAY, [(24900, 25400, 24890, 24900)] + [(24900, 24910, 24890, 24900)] * 19) + day(TODAY, RETEST)      # CPR 24,977 to 25,145: the entry at 25,070 is inside it
+    assert [s["dir"] for s in v.signals(ahead, "NIFTY", "1")] == [1]
+    assert v.signals(ahead, "NIFTY", "1", v.CPR_NEAR) == []
+
+
+def test_the_cpr_strategy_runs_in_the_backtest():
+    import cpr_backtest as cb
+    cfg = cb.Settings(strategy="vwap_sr_cpr", stop_mode="rule", target_mode="rule", max_trades=2, last_signal="15:00")
+    two_days = day(dt.date(2026, 12, 4), [(24900, 24910, 24890, 24900)] * 20) + PREV
+    rows = RETEST + [(25071, 25075, 25000, 25005)]
+    assert [t["rule"] for t in cb.simulate(two_days + day(TODAY, rows), "NIFTY", 65, 0.5, TODAY, TODAY, cfg)["trades"]] == [1]
+    assert cb.BacktestReq(symbols=["NIFTY 50"], start=TODAY, end=TODAY, strategy="vwap_sr_cpr", tf=1).strategy == "vwap_sr_cpr"
