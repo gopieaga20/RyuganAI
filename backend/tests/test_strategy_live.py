@@ -289,3 +289,12 @@ def test_a_single_strategy_saved_by_the_earlier_version_still_loads(live):
     pool, state = live
     s = asyncio.run(sl.load(pool))
     assert [e["name"] for e in s["strategies"]] == ["My setup"] and s["max_open"] == 2 and s["enabled"]
+
+
+def test_a_picked_strategy_alerts_the_stocks_but_not_the_nifty(live, monkeypatch):
+    _, state = live
+    state["saved"] = two(approved=False)
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    sent = approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
+    got = asyncio.run(sl.alerts(None, at(9, 46)))
+    assert sorted({sym for _, sym, _ in got}) == ["RELIANCE"] and {k.split(":")[2] for _, _, k in sent} == {"RELIANCE"}

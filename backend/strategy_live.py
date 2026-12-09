@@ -319,45 +319,56 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = ()) -> s
 
 
 INDEX_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
+ALERT_LAST = "approved.last"                                                   # app_settings: what the last alert look found
 
 
 async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
-    """Send every approved strategy's new entries for every symbol of the scan list, each alert with its strategy's name (and which other approved strategies
-    signalled the same way today on that symbol). A strategy made for stocks leaves the indices out. Returns [(strategy, symbol, trade)] sent."""
+    """Send every approved strategy's new entries for every symbol of the scan list (stocks and indices alike), each alert with its strategy's name (and which other
+    running strategies signalled the same way today on that symbol). Symbol by symbol, so one slow broker answer never holds up the others. A strategy made for
+    stocks leaves the indices out. What the last look found is kept (ALERT_LAST), so a missing alert can be explained. Returns [(strategy, symbol, trade)] sent."""
     now = now or autotrader.now_ist()
     s = await load(pool)
     minute = now.hour * 60 + now.minute
-    running = [e for e in s["strategies"] if e["approved"]]
+    running = list(s["strategies"])                                              # picked ones too: stocks are alert-only, the Nifty needs the approval
     if not running or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
         return []
     universe = (await autotrader.load_settings(pool))["universe"]
-    found: dict = {}                                                              # (strategy, symbol) -> today's trades
-    for e in running:
-        for symbol in universe:
-            und = autotrader.underlying_of(symbol) or symbol.strip().upper()
-            if e["settings"].strategy in vwap_sr.STOCK_STRATEGIES and und in INDEX_NAMES:
+    sent, no_data, failed = [], [], []
+    for symbol in universe:
+        und = autotrader.underlying_of(symbol) or symbol.strip().upper()
+        found: dict = {}                                                          # strategy -> today's trades on this symbol
+        for e in running:
+            if und in INDEX_NAMES and (e["settings"].strategy in vwap_sr.STOCK_STRATEGIES or not e["approved"]):
                 continue
             try:
                 candles = await hooks["candles"](symbol, e["tf"]) or []
-                if not candles or cs._ist(candles[-1]).date() != now.date():
+                if not candles:
+                    no_data.append(symbol)
                     continue
-                found[(e["name"], symbol)] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
+                if cs._ist(candles[-1]).date() != now.date():
+                    continue
+                found[e["name"]] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
             except Exception as err:                                              # one bad symbol must never stop the others
+                failed.append(symbol)
                 print(f"[WARN] Approved strategy alert {e['name']} {symbol}: {err}")
-    sent = []
-    tfs = {e["name"]: e["tf"] for e in running}
-    for (name, symbol), trades in found.items():
-        for t in trades:
-            if not 0 <= now.timestamp() - t["entry_t"] <= ALERT_FRESH:
-                continue
-            agree = tuple(sorted(n for (n, sym), ts in found.items() if sym == symbol and n != name and any(x["dir"] == t["dir"] for x in ts)))
-            key = f"approved:{name}:{symbol}:{t['entry_t']}:{t['dir']}"
-            try:
-                if await notify.notify(pool, "approved", alert_text(name, symbol, t, tfs[name], agree), key=key):
-                    sent.append((name, symbol, t))
-                    await signal_followup.register(pool, key, f"approved: {name}", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
-            except Exception as err:
-                print(f"[WARN] Approved strategy alert {name} {symbol}: {err}")
+        tfs = {e["name"]: e["tf"] for e in running}
+        for name, trades in found.items():
+            for t in trades:
+                if not 0 <= now.timestamp() - t["entry_t"] <= ALERT_FRESH:
+                    continue
+                agree = tuple(sorted(n for n, ts in found.items() if n != name and any(x["dir"] == t["dir"] for x in ts)))
+                key = f"approved:{name}:{symbol}:{t['entry_t']}:{t['dir']}"
+                try:
+                    if await notify.notify(pool, "approved", alert_text(name, symbol, t, tfs[name], agree), key=key):
+                        sent.append((name, symbol, t))
+                        await signal_followup.register(pool, key, f"approved: {name}", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
+                except Exception as err:
+                    print(f"[WARN] Approved strategy alert {name} {symbol}: {err}")
+    try:
+        await auth.set_setting(pool, ALERT_LAST, json.dumps({"day": now.date().isoformat(), "at": now.strftime("%H:%M"), "strategies": len(running), "symbols": len(universe),
+                                                              "no_candles": sorted(set(no_data))[:20], "failed": sorted(set(failed))[:20], "sent": len(sent)}))
+    except Exception:
+        pass                                                                      # only a diagnostic
     return sent
 
 
@@ -393,8 +404,12 @@ async def status(request: Request):
         rows = await conn.fetch("SELECT * FROM strat_trades ORDER BY day DESC, entry_t DESC LIMIT 60")
     trades = [_plain(r) for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
+    try:
+        alerts_last = json.loads(await auth.get_setting(pool, ALERT_LAST, "") or "{}")
+    except ValueError:
+        alerts_last = {}
     strategies = [{"name": e["name"], "approved": e["approved"], "tf": e["tf"], "summary": cb_text(e["cfg"]), "auto": e["settings"].strategy not in vwap_sr.STOCK_STRATEGIES} for e in s["strategies"]]
-    return {"enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"],
+    return {"enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
             "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},
             "summary": cb_text(s["strategies"][0]["cfg"]) if s["strategies"] else None}
