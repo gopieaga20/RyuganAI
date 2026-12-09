@@ -12,11 +12,14 @@ let wired = false;
 function render(d) {
   const msg = $('strat-msg');
   const sw = d.auto_on ? 'The auto paper-trading switch is ON.' : 'The auto paper-trading switch is OFF: turn it on below to trade.';
-  $('strat-state').textContent = d.enabled
-    ? `Auto-trader runs: ${d.name}. ${sw} ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)} (after ₹20 a leg only)`
+  const list = d.strategies || [];
+  $('strat-state').textContent = list.length
+    ? `Auto-trader runs ${list.length} ${list.length > 1 ? 'strategies' : 'strategy'} (up to ${d.max_open} positions open at once). ${sw} ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)} (after ₹20 a leg only)`
     : `Auto-trader runs the installed CPR sweep. ${sw}` + (d.stats.closed ? ` Saved-strategy trades so far: ${d.stats.closed} closed · ${d.stats.wins} won · P&L ₹${num(d.stats.pnl, 0)}` : '');
-  const want = d.enabled && d.name ? d.name : '';
-  if ([...$('strat-preset').options].some(o => o.value === want)) $('strat-preset').value = want;
+  DOM.setHtml('strat-list', list.map(s => `<span class="pill" title="${DOM.esc(s.summary)}" style="display:inline-flex;gap:6px;align-items:center">${DOM.esc(s.name)}${s.approved ? ' · approved' : ''}${s.auto ? '' : ' · stocks: Telegram only'}
+      <button type="button" class="btn btn-ghost btn-sm" data-remove="${DOM.esc(s.name)}" title="Stop running this strategy" style="padding:0 6px">✕</button></span>`).join(''));
+  for (const o of $('strat-preset').options) o.disabled = o.disabled || list.some(s => s.name === o.value) ? true : o.disabled;
+  $('strat-preset').value = '';
   if (!msg.dataset.keep) msg.textContent = '';
   DOM.setHtml('strat-body', d.trades.map(t => `<tr>
       <td>${DOM.esc(t.day)}</td><td>${new Date(t.entry_t * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}</td>
@@ -42,7 +45,14 @@ export async function loadStrategyLive(retry = true) {
     const say = (t, bad) => { msg.textContent = t; msg.dataset.keep = '1'; msg.style.color = bad ? 'var(--down)' : ''; };
     $('strat-preset').addEventListener('change', async () => {
       const name = $('strat-preset').value;
-      try { await post(name ? { enabled: true, preset: name } : { enabled: false }); say(name ? 'The auto-trader now runs this saved strategy.' : 'The auto-trader is back on the CPR sweep.'); } catch (e) { say(e.message, true); }
+      if (!name) return;
+      try { await post({ enabled: true, preset: name }); say(`Added "${name}": the auto-trader now runs it too.`); } catch (e) { say(e.message, true); }
+      delete msg.dataset.keep; loadStrategyLive();
+    });
+    $('strat-list').addEventListener('click', async e => {
+      const b = e.target.closest('[data-remove]');
+      if (!b) return;
+      try { const d = await post({ enabled: false, preset: b.dataset.remove }); say(d.enabled ? `Stopped "${b.dataset.remove}".` : 'The auto-trader is back on the CPR sweep.'); } catch (err) { say(err.message, true); }
       delete msg.dataset.keep; loadStrategyLive();
     });
   }
@@ -50,7 +60,7 @@ export async function loadStrategyLive(retry = true) {
     const pr = await fetch(`${base()}/cpr/presets`, { cache: 'no-store' });
     const presets = pr.ok ? (await pr.json()).presets : [];
     const sel = $('strat-preset'), keep = sel.value;
-    sel.innerHTML = '<option value="">CPR sweep (installed)</option>'
+    sel.innerHTML = '<option value="">Add a saved strategy…</option>'
       + presets.map(p => { const bad = liveProblem(p.settings); return `<option value="${DOM.esc(p.name)}"${bad ? ' disabled' : ''}>${DOM.esc(p.name)}${bad ? ' (' + DOM.esc(bad) + ')' : ''}</option>`; }).join('');
     if (keep && [...sel.options].some(o => o.value === keep && !o.disabled)) sel.value = keep;
     const res = await fetch(`${base()}/strategy`, { cache: 'no-store' });
