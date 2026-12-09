@@ -10,6 +10,8 @@ import { computeChainStats } from './option-chain.js';
 import { attachDrawing } from './draw-tools.js';
 import { _toYahooSym } from './market-data.js';
 import { chainList, atmStrike, followStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
+import { tradeMarks, createTradeLayer } from './trade-marks.js';
+import { paperTrades } from './trade-feed.js';
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -22,7 +24,7 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 const num = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '--');
 
-const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null };
+const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null, trades: [] };
 const charts = {};            // { U (the stock / index): {chart, candle, vol, vwap, symbol}, CE: {...}, PE: {...} }
 let started = false, chainSeq = 0, polling = false, candlesAt = 0;
 const candleSeq = { U: 0, CE: 0, PE: 0 };
@@ -138,13 +140,28 @@ function makeChart(side) {
   chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
-  return { chart, candle, vol, vwap, draw: attachDrawing(chart, candle, el), symbol: null };
+  return { chart, candle, vol, vwap, trade: createTradeLayer(chart), candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
+}
+
+/** Your paper trades on one chart: entry, exit and the stop / target lines on a contract's chart; marks on the underlying's (trade-marks.js). */
+function paintTrades(side) {
+  const c = charts[side];
+  if (!c) return;
+  const sym = side === 'U' ? undName() : (c.symbol || '').split('|')[0];
+  const tm = sym && c.candles.length ? tradeMarks(state.trades, sym, c.candles) : { markers: [], segments: [] };
+  c.trade.draw(tm.segments);
+  c.candle.setMarkers(tm.markers);
+}
+
+async function refreshTrades() {
+  state.trades = await paperTrades();
+  for (const side of ['U', 'CE', 'PE']) paintTrades(side);
 }
 
 function clearChart(side, text) {
   candleSeq[side]++;
   const c = charts[side];
-  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; c.last = null; c.busy = null; }
+  if (c) { c.candle.setData([]); c.vol.setData([]); c.vwap.setData([]); c.draw.setSymbol(''); c.symbol = null; c.last = null; c.busy = null; c.candles = []; paintTrades(side); }
   DOM.setText(`och-title-${side.toLowerCase()}`, side === 'U' ? undName() : side);
   DOM.setText(`och-note-${side.toLowerCase()}`, text);
 }
@@ -175,6 +192,9 @@ async function loadChart(side, symbol, quiet) {
   c.vwap.setData(v.length ? candles.map((x, i) => (Number.isFinite(v[i]) ? { time: t(x), value: v[i] } : { time: t(x) })) : []);
   c.draw.setSymbol(symbol);
   c.symbol = key;
+  c.candles = candles;
+  paintTrades(side);
+  refreshTrades();
   if (!same) {                                   // another contract trades at another price: show its latest bars at its own scale
     const bars = Math.min(180, Math.max(60, Math.round($(`och-chart-${id}`).clientWidth / 6)));      // as many as the chart's width keeps readable
     c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - bars), to: candles.length + 4 });
@@ -222,6 +242,7 @@ async function tick() {
   polling = true;
   try {
     await loadChain(true);
+    refreshTrades();
     if (Date.now() - candlesAt >= CANDLE_MS) loadCharts(true);
   } finally { polling = false; }
 }

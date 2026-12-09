@@ -433,10 +433,10 @@ async def _close_position(pool: asyncpg.Pool, position_id: int, exit_price: floa
             charges = CHARGE_PER_LEG if pos["stage"] in ("T1_DONE", "TRAIL") else CHARGE_PER_LEG * 2
             await conn.execute(
                 """INSERT INTO history
-                   (symbol, type, qty, entry_price, exit_price, pnl, charges, reason, exit_time, source, entry_time, product)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
+                   (symbol, type, qty, entry_price, exit_price, pnl, charges, reason, exit_time, source, entry_time, product, sl, tp)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)""",
                 pos["symbol"], pos["type"], pos["qty"],
-                pos["entry_price"], exit_price, pnl, charges, reason, now, pos["source"], pos["entry_time"], pos["product"]
+                pos["entry_price"], exit_price, pnl, charges, reason, now, pos["source"], pos["entry_time"], pos["product"], pos["sl"], pos["tp"]
             )
     await outcomes.track_premium(pool, position_id, exit_price, closed_at=time.time())
     return pnl
@@ -458,9 +458,9 @@ async def _partial_close_position(pool: asyncpg.Pool, position_id: int, sell_qty
                                margin_part, pnl - CHARGE_PER_LEG, pnl - CHARGE_PER_LEG)
             await conn.execute("UPDATE positions SET qty = qty - $1, margin = margin - $2, sl = entry_price, stage = 'T1_DONE' WHERE id = $3", sell_qty, margin_part, position_id)
             await conn.execute(
-                """INSERT INTO history (symbol, type, qty, entry_price, exit_price, pnl, charges, reason, exit_time, source, entry_time, product)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)""",
-                pos["symbol"], pos["type"], sell_qty, pos["entry_price"], exit_price, pnl, CHARGE_PER_LEG * 2, reason, now, pos["source"], pos["entry_time"], pos["product"])
+                """INSERT INTO history (symbol, type, qty, entry_price, exit_price, pnl, charges, reason, exit_time, source, entry_time, product, sl, tp)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)""",
+                pos["symbol"], pos["type"], sell_qty, pos["entry_price"], exit_price, pnl, CHARGE_PER_LEG * 2, reason, now, pos["source"], pos["entry_time"], pos["product"], pos["sl"], pos["tp"])
     return pnl
 
 
@@ -824,6 +824,8 @@ async def _ensure_schema(pool: asyncpg.Pool):
             "ALTER TABLE positions ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual'",
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual'",
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS entry_time TIMESTAMPTZ",
+            "ALTER TABLE history   ADD COLUMN IF NOT EXISTS sl NUMERIC(12,2)",             # the stop and target the trade had, for the charts
+            "ALTER TABLE history   ADD COLUMN IF NOT EXISTS tp NUMERIC(12,2)",
         ]:
             await conn.execute(stmt)
         # Seed default portfolio row
@@ -984,6 +986,43 @@ async def get_history(request: Request, page: int = 1, page_size: int = 25):
             "SELECT * FROM history ORDER BY exit_time DESC, id DESC LIMIT $1 OFFSET $2", page_size, (page - 1) * page_size
         )
     return {"history": [dict(h) for h in hist], "total": total, "page": page, "pages": pages, "page_size": page_size}
+
+
+_OPT_PARTS = re.compile(r"^([A-Z0-9&-]*?)(\d{2}[A-Z]{3}\d{2})(\d+)(CE|PE)$")
+
+
+def paper_trade_rows(positions: list, history: list, now_ts: float, days: int = 5) -> list:
+    """Open positions and recently closed trades in the shape the charts draw: symbol, und (the underlying: an option's, else the symbol itself),
+    side CE / PE (options), strike, type, qty, entry / entry_t, sl, tp, exit / exit_t, reason, pnl, source, open. Times are epoch seconds."""
+    def ts(v):
+        return v.timestamp() if v is not None else None
+
+    def num(v):
+        return float(v) if v is not None else None
+
+    def row(r, open_):
+        sym = str(r["symbol"]).upper()
+        m = _OPT_PARTS.match(sym)
+        return {"symbol": sym, "und": m.group(1) if m else re.sub(r"\.NS$", "", sym).replace(" ", ""), "side": m.group(4) if m else None,
+                "strike": float(m.group(3)) if m else None, "type": r["type"], "qty": int(r["qty"]), "entry": num(r["entry_price"]), "entry_t": ts(r["entry_time"]),
+                "sl": num(r.get("sl")), "tp": num(r.get("tp")), "exit": None if open_ else num(r["exit_price"]), "exit_t": None if open_ else ts(r["exit_time"]),
+                "reason": None if open_ else r.get("reason"), "pnl": None if open_ else num(r["pnl"]), "source": r.get("source") or "manual", "open": open_}
+    cutoff = now_ts - days * 86400
+    out = [row(p, True) for p in positions if (ts(p["entry_time"]) or 0) >= cutoff]
+    out += [row(h, False) for h in history if (ts(h["exit_time"]) or 0) >= cutoff]
+    return sorted(out, key=lambda t: t["entry_t"] or t["exit_t"] or 0)
+
+
+@app.get("/api/paper/trades")
+async def get_paper_trades(request: Request, days: int = 5):
+    """Open positions and the last `days` days of closed trades, for the entry / exit / stop-loss marks on the charts."""
+    pool = _get_pool(request)
+    days = max(1, min(30, days))
+    since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+    async with pool.acquire() as conn:
+        positions = [dict(p) for p in await conn.fetch("SELECT * FROM positions")]
+        history = [dict(h) for h in await conn.fetch("SELECT * FROM history WHERE exit_time >= $1 ORDER BY exit_time DESC LIMIT 400", since)]
+    return {"trades": paper_trade_rows(positions, history, time.time(), days)}
 
 
 @app.get("/api/paper/history.csv")

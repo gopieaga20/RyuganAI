@@ -8,6 +8,8 @@ import { toCandles, vwapIst, istParts } from './candles.js';
 import { CONFIG } from './config.js';
 import { CHART_TF } from './timeframes.js';
 import { attachDrawing } from './draw-tools.js';
+import { tradeMarks, createTradeLayer } from './trade-marks.js';
+import { paperTrades } from './trade-feed.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
@@ -15,7 +17,7 @@ export const CHART_OVERLAYS = [
   { id: 'cpr',    label: 'CPR + pivot',       on: true },
   { id: 'levels', label: 'R1/S1 + prev H/L',  on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
-  { id: 'trades', label: 'Strategy trades',  on: true },
+  { id: 'trades', label: 'Trades',           on: true },
   { id: 'vol',    label: 'Volume',            on: true },
 ];
 
@@ -29,6 +31,7 @@ export const ChartView = (() => {
   let unsub = null, loadSeq = 0, onData = null;
   let legendEl = null, idxByTime = new Map();
   let autoMarks = [];            // [{ts, call}] where the auto-trader placed an order for this symbol
+  let paper = [], tradeLayer = null;      // the paper trades (auto and manual) to mark: entry, exit and the stop / target lines (trade-marks.js)
   // bar replay: the chart shows candles [0..idx] only, as if the market were at that moment
   const replay = { on: false, idx: 0, playing: false, speed: 1, timer: null, cb: null };
   const cur = () => (replay.on ? state.candles.slice(0, replay.idx + 1) : state.candles);
@@ -66,6 +69,7 @@ export const ChartView = (() => {
     });
     new ResizeObserver(resize).observe(el);
     window.addEventListener('resize', resize);
+    setInterval(refreshPaper, 15000);
     return true;
   }
 
@@ -79,6 +83,7 @@ export const ChartView = (() => {
     const up = css('--up', '#26a69a'), down = css('--down', '#ef5350');
     candleS = main.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     volS = main.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
+    tradeLayer = createTradeLayer(main);
     main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     const step = (color, width = 1, style = 0) => main.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     lv = {
@@ -151,6 +156,7 @@ export const ChartView = (() => {
   function clearAll() {
     candleS.setData([]); volS.setData([]);
     for (const k of Object.keys(lv)) lv[k].setData([]);
+    tradeLayer.clear();
     candleS.setMarkers([]);
     idxByTime = new Map();
     updateLegend(-1);
@@ -214,8 +220,18 @@ export const ChartView = (() => {
       const ce = m.call === 'BUY CE';
       marks.push({ time: t(cs[at]), position: ce ? 'belowBar' : 'aboveBar', shape: 'square', color: '#f5c542', text: 'AUTO ' + (ce ? 'CE' : 'PE'), size: 2 });
     }
+    const mine = state.overlays.trades ? tradeMarks(paper, state.sym, cs) : { markers: [], segments: [] };
+    tradeLayer.draw(mine.segments);
+    marks.push(...mine.markers);
     marks.sort((a, b) => a.time - b.time);
     candleS.setMarkers(marks.slice(-160));
+  }
+
+  /** Read the paper trades again (every 15 s and on each load) and redraw their marks. */
+  async function refreshPaper() {
+    if (!main || document.hidden) return;
+    paper = await paperTrades();
+    if (state.candles.length) drawMarkers();
   }
 
   async function load(sym, tfKey) {
@@ -231,6 +247,7 @@ export const ChartView = (() => {
     render();
     fit();
     loadCpr(sym, seq);
+    refreshPaper();
     if (onData) onData(state.candles, state.tf, state.sym);
     startLive();
     return state.candles.length;

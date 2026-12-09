@@ -58,3 +58,18 @@ def test_a_symbol_angel_cannot_price_falls_back_and_a_fresh_price_is_reused(monk
     assert asyncio.run(main._batch_ltp([PE, "TCS"])) == {PE: 150.0, "TCS": 7.0}
     assert asked["single"] == ["TCS"]                           # only the one Angel could not price
     assert asyncio.run(main._batch_ltp([PE, "TCS"])) == {PE: 150.0, "TCS": 7.0} and asked["angel"] == 1       # reused within 1.5 s
+
+
+def test_paper_trade_rows_for_the_charts():
+    import datetime as dt
+    utc = dt.timezone.utc
+    t = lambda h, m: dt.datetime(2026, 12, 9, h, m, tzinfo=utc)
+    pos = [{"symbol": "NIFTY15DEC2626000PE", "type": "LONG", "qty": 130, "entry_price": 222.9, "entry_time": t(4, 40), "sl": 171.05, "tp": 11145, "source": "auto"}]
+    hist = [{"symbol": "RELIANCE", "type": "LONG", "qty": 10, "entry_price": 1300, "entry_time": t(5, 0), "exit_price": 1310, "exit_time": t(6, 0), "pnl": 100, "reason": "Target Hit", "source": "manual", "sl": 1290, "tp": 1310},
+            {"symbol": "OLD", "type": "LONG", "qty": 1, "entry_price": 1, "entry_time": None, "exit_price": 1, "exit_time": dt.datetime(2026, 11, 1, tzinfo=utc), "pnl": 0}]
+    rows = main.paper_trade_rows(pos, hist, t(7, 0).timestamp(), 5)
+    assert [r["symbol"] for r in rows] == ["NIFTY15DEC2626000PE", "RELIANCE"]                    # the old one is out, in time order
+    opt, stock = rows
+    assert (opt["und"], opt["side"], opt["strike"], opt["open"], opt["exit"], opt["sl"]) == ("NIFTY", "PE", 26000.0, True, None, 171.05)
+    assert (stock["und"], stock["side"], stock["open"], stock["exit"], stock["pnl"], stock["sl"], stock["tp"], stock["source"]) == ("RELIANCE", None, False, 1310.0, 100.0, 1290.0, 1310.0, "manual")
+    assert opt["entry_t"] == t(4, 40).timestamp()
