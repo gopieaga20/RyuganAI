@@ -239,3 +239,29 @@ def test_the_backtest_passes_the_rejection_setting_on():
     assert cb.Settings().sr_skip == 0
     req = cb.BacktestReq(symbols=["NIFTY 50"], start=TODAY, end=TODAY, strategy="vwap_sr", tf=1, sr_skip=30)
     assert req.settings().sr_skip == 30
+
+
+def test_target_for_with_custom_room_and_fixed_points():
+    import vwap_sr
+    # level 35 ahead: found with room 20, passed over with room 40 (then the fixed points), and beyond a shorter fixed distance
+    assert vwap_sr.target_for(1000, 1, [1035], 1.0, 20, 100) == (1035, True)
+    assert vwap_sr.target_for(1000, 1, [1035], 1.0, 40, 100) == (1100, False)
+    assert vwap_sr.target_for(1000, 1, [1035], 1.0, 20, 30) == (1030, False)
+    assert vwap_sr.target_for(1000, -1, [960, 985], 1.0, 20, 100) == (960, True)      # 985 is only 15 away: passed over
+
+
+def test_turning_levels_are_the_previous_day_ends_and_closed_15_minute_swings():
+    import vwap_sr
+    prev = [{"t": 1, "o": 1, "h": 25100, "l": 24900, "c": 1, "v": 0}]
+    turned = vwap_sr.turning([], prev, 60)
+    assert sorted(turned(10**10)) == [24900, 25100]
+    assert vwap_sr.turning([], [], 60)(10**10) == []
+
+
+def test_turn_target_in_the_backtest_uses_the_level_or_the_fixed_points():
+    import cpr_backtest as cb
+    prev = [{"t": 1, "o": 1, "h": 25100, "l": 24900, "c": 1, "v": 0}]
+    cfg = cb.Settings(target_mode="turn", target_min=20, target_pts=150)
+    assert cb.turn_target(25000, 1, 1.0, 10**9, [], prev, cfg) == 25100            # yesterday's high, 100 ahead
+    assert cb.turn_target(25090, 1, 1.0, 10**9, [], prev, cfg) == 25240            # too close (10 < 20): the fixed 150
+    assert cb.turn_target(25000, -1, 1.0, 10**9, [], prev, cfg) == 24900

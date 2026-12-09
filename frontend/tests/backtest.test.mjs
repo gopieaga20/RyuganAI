@@ -262,7 +262,7 @@ test('VWAP + support / resistance: its own words, time limit and VWAP stop', asy
   assert.equal(u.formProblem(p), null);
   assert.match(u.formProblem({ ...p, strategy: 'cpr', stop_mode: 'sweep' }), /09:30 to 14:30/);
   assert.equal(u.formProblem({ ...p, stop_mode: 'vwap' }), null);
-  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · skip when price was rejected 20–30 pts ahead · the rule's stop · target 100 pts, or a 15-minute support / resistance before it · one CE and one PE a day · no new trades after 15:00");
+  assert.equal(u.sltpText(p), "Rule 1 and Rule 2 · skip when price was rejected 20–30 pts ahead · the rule's stop · target 100 pts, or a 15-minute support / resistance from 20 pts before it · one CE and one PE a day · no new trades after 15:00");
   assert.match(u.sltpText({ ...p, sr_rules: '2', target_mode: 'none' }), /^Rule 2 only .* no target/);
 });
 
@@ -279,4 +279,12 @@ test('VWAP + S/R skips an earlier rejection 20 to 30 points ahead unless turned 
   const p = { ...u.SLTP_DEFAULTS, ...u.SR_SETTINGS, strategy: 'vwap_sr' };
   assert.match(u.sltpText(p), /rejected 20–30 pts ahead/);
   assert.doesNotMatch(u.sltpText({ ...p, sr_skip: 0 }), /rejected/);
+});
+
+test('target rules: VWAP + S/R uses its own fixed points and level distance; any strategy can use 15-minute turning levels', () => {
+  const sr = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_sr', stop_mode: 'rule', target_mode: 'rule', sr_fixed: 150, sr_room: 30, max_trades: 2 });
+  assert.match(sr, /target 150 pts, or a 15-minute support \/ resistance from 30 pts before it/);
+  const turn = sltpText({ ...SLTP_DEFAULTS, strategy: 'cpr', target_mode: 'turn', target_pts: 60, target_min: 15 });
+  assert.match(turn, /target 60 pts, or a 15-minute support \/ resistance from 15 pts before it/);
+  assert.match(formProblem({ ...base, strategy: 'cpr', target_mode: 'turn', target_pts: 0 }) || '', /target must be more than 0/);
 });

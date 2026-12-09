@@ -148,6 +148,8 @@ class Settings:
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
     sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; one CE and one PE a day; stop and target "rule"
     sr_skip: float = 0.0              # vwap_sr: no entry when price turned back before 20 to this many points ahead (0 = off)
+    sr_room: float = 20.0             # vwap_sr target "rule": a 15-minute level at least this far ahead is the target ...
+    sr_fixed: float = 100.0           # ... else this many points ahead
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -229,6 +231,15 @@ def sr_levels(levels: Optional[dict], recent: list) -> list:
         if recent[j]["l"] <= min(x["l"] for x in near):
             out.append(recent[j]["l"])
     return out
+
+
+def turn_target(entry: float, d: int, k: float, entry_t: int, sessions: list, prev_day: list, cfg: Settings) -> float:
+    """Target "turn" (any strategy): the first 15-minute turning level (previous high / low, swings of the 15-minute candles over by the entry) that is
+    at least target_min ahead and before target_pts, else target_pts ahead. `sessions`: the last sessions' candles up to and including the entry's day."""
+    import vwap_sr                                                           # it imports this module
+    series = [c for c in sessions if c["t"] < entry_t]
+    bar = min((b["t"] - a["t"] for a, b in zip(series, series[1:]) if b["t"] > a["t"]), default=60)
+    return vwap_sr.target_for(entry, d, vwap_sr.turning(series, prev_day, bar)(entry_t), k, cfg.target_min, cfg.target_pts)[0]
 
 
 def sr_target(entry: float, d: int, prices: list, least: float, most: float) -> float:
@@ -618,7 +629,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             import vwap_sr                                                        # it imports this module
             recent5 = [c for d in days[max(0, k - vwap_sr.DAYS + 1): k + 1] for c in by[d]]
             sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
-                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip)]
+                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip, cfg.sr_room, cfg.sr_fixed)]
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -721,7 +732,14 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                         break
                     continue
             recent = (by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] < entry_c["t"]] if cfg.target_mode == "sr" else None
-            tgt = day_lv["target"] if day_lv else sig.get("rule_target") if cfg.target_mode == "rule" else target(entry, d, stop, und, r["levels"], cfg, recent)
+            if day_lv:
+                tgt = day_lv["target"]
+            elif cfg.target_mode == "rule":
+                tgt = sig.get("rule_target")
+            elif cfg.target_mode == "turn":                                     # any strategy: a 15-minute turning level, else fixed points
+                tgt = turn_target(entry, d, k, entry_c["t"], [c for x in days[max(0, k_day - 4): k_day + 1] for c in by[x]], by[days[k_day - 1]] if k_day else [], cfg)
+            else:
+                tgt = target(entry, d, stop, und, r["levels"], cfg, recent)
             if d * (entry - stop) <= 0:                                      # opened beyond the stop: out at once
                 exit_px, exit_c, why = entry, entry_c, "SL (gap)"
             else:
@@ -835,7 +853,7 @@ class BacktestReq(BaseModel):
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level", "sr", "rule"] = "points" if cs.TARGET_PTS else "none"
+    target_mode: Literal["none", "points", "rr", "level", "sr", "turn", "rule"] = "points" if cs.TARGET_PTS else "none"
     target_min: float = Field(default=30.0, gt=0, le=5000)
     target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
@@ -851,6 +869,8 @@ class BacktestReq(BaseModel):
     strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr"] = "cpr"
     sr_rules: Literal["both", "1", "2"] = "both"
     sr_skip: float = Field(default=0.0, ge=0, le=100)
+    sr_room: float = Field(default=20.0, gt=0, le=5000)
+    sr_fixed: float = Field(default=100.0, gt=0, le=5000)
     trend_swing: int = Field(default=2, ge=1, le=10)
     cpr_side: Literal["close", "vwap"] = "close"
     sectors: Literal["off", "all", "two"] = "off"

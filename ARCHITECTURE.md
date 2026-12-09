@@ -262,3 +262,10 @@ Open positions' prices come from one batched Angel `getMarketData` (mode LTP, up
 entry, stop and target on the underlying (scanner calls: 1 ATR against / for, like the outcome log). Every minute (09:15–15:20) the 1-minute candles since the entry are
 read; the first to touch the stop or the target sends "TARGET HIT" / "STOP-LOSS HIT" once (one candle touching both counts as the stop). At 15:25 (daily job
 `signal_summary`) one message lists the day's signals as target hit, stop hit or pending (neither level by 15:15). Telegram setting kind: `results`.
+
+## Target rule: 15-minute levels, else fixed points
+
+Backtest page, Target: **"Fixed points, or a 15-minute turning level before it"** (`target_mode: turn`) works for every strategy: the target is the first 15-minute turning level
+(yesterday's high / low and the swings of the 15-minute candles over by the entry) at least `target_min` ahead and before `target_pts`, else `target_pts` ahead
+(`cpr_backtest.turn_target`, levels from `vwap_sr.turning`). VWAP + S/R's own target ("rule") has its two distances as fields too: `sr_fixed` (default 100) and `sr_room`
+(default 20). Saved and approved settings carry them, so the live alerts and the auto paper trade use the same target.

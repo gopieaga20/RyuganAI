@@ -164,12 +164,25 @@ def _rule2_down(today: list, vw: list, level_at, k: float, opened: int = 0) -> l
     return out
 
 
-def target_for(entry: float, d: int, prices: list, k: float) -> tuple:
-    """(target, from a level?): TARGET points ahead, or the first of `prices` before that and at least ROOM away."""
-    ahead = [x for x in prices if ROOM * k <= d * (x - entry) < TARGET * k]
+def target_for(entry: float, d: int, prices: list, k: float, room: float = ROOM, fixed: float = TARGET) -> tuple:
+    """(target, from a level?): `fixed` points ahead, or the first of `prices` before that and at least `room` away (both scaled by k)."""
+    ahead = [x for x in prices if room * k <= d * (x - entry) < fixed * k]
     if ahead:
         return (min(ahead) if d > 0 else max(ahead)), True
-    return entry + d * TARGET * k, False
+    return entry + d * fixed * k, False
+
+
+def turning(series: list, prev_day: list, bar: int):
+    """turned(t_end): the prices that turned the market before t_end (epoch s): the previous day's high / low and the swings of the 15-minute candles
+    (built from `series`, candles of `bar` seconds) that were over by then. The levels a target looks for."""
+    higher = cb.resample(series, TARGET_TF, max(1, bar // 60))
+    swings = _swings(higher, "h", TARGET_PIVOT) + _swings(higher, "l", TARGET_PIVOT)
+    day_ends = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)] if prev_day else []
+
+    def turned(t_end: float) -> list:
+        closed = sum(1 for c in higher if c["t"] + TARGET_TF * 60 <= t_end)
+        return day_ends + [p for j, p in swings if j + TARGET_PIVOT < closed]
+    return turned
 
 
 def cpr_ahead(entry: float, d: int, cpr: dict, near: float) -> bool:
@@ -184,7 +197,7 @@ def rejected_ahead(entry: float, d: int, prices: list, near: float, k: float = 1
     return any(ROOM * k <= d * (x - entry) <= near * k for x in prices)
 
 
-def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None, reject_near: float = 0) -> list:
+def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None, reject_near: float = 0, room: float = ROOM, fixed: float = TARGET) -> list:
     """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
     cpr_near (points): leave out entries with the CPR ahead; reject_near (points, 0 = off): and entries with an earlier turning point
     ROOM to that many points ahead. A later clear signal of that side can still be the day's one.
@@ -224,14 +237,11 @@ def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Op
                             s[key] = -s[key]
                 out.append({**s, "dir": -direction if flip else direction})
     cpr = cs.cpr_levels(prev_day) if cpr_near is not None else None
-    higher = cb.resample(series, TARGET_TF, max(1, bar // 60))
-    swings = _swings(higher, "h", TARGET_PIVOT) + _swings(higher, "l", TARGET_PIVOT)
-    day_ends = [max(c["h"] for c in prev_day), min(c["l"] for c in prev_day)]
+    turned = turning(series, prev_day, bar)
 
     def turned_at(s) -> list:
         """Prices that turned the market before this entry: yesterday's high / low and swings of the 15-minute candles over by then."""
-        closed = sum(1 for c in higher if c["t"] + TARGET_TF * 60 <= s["t"] + bar)
-        return day_ends + [p for j, p in swings if j + TARGET_PIVOT < closed]
+        return turned(s["t"] + bar)
 
     first: dict = {}                                                              # one CE and one PE a day
     for s in sorted(out, key=lambda s: (s["t"], s["rule"])):
@@ -242,7 +252,7 @@ def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Op
         first.setdefault(s["dir"], s)
     out = sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
     for s in out:
-        s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), k)
+        s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), k, room, fixed)
         s["bar"] = bar
     return out
 
