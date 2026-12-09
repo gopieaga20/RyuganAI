@@ -33,12 +33,12 @@ class Conn:
         if sql.startswith("INSERT INTO strat_trades"):
             cols = [c.strip() for c in re.search(r"\((.*?)\) VALUES", sql).group(1).split(",")]
             row = dict(zip(cols, args))
-            if not any(r["day"] == row["day"] and r["entry_t"] == row["entry_t"] for r in self.rows):
+            if not any(r["day"] == row["day"] and r["entry_t"] == row["entry_t"] and r["preset"] == row["preset"] for r in self.rows):
                 self.rows.append(row)
         elif sql.startswith("UPDATE strat_trades SET"):
             sets = re.findall(r"(\w+) = \$(\d+)", sql.split("WHERE")[0])
             for r in self.rows:
-                if r["day"] == args[0] and r["entry_t"] == args[1]:
+                if r["day"] == args[0] and r["entry_t"] == args[1] and r["preset"] == args[2]:
                     r.update({k: args[int(i) - 1] for k, i in sets})
 
 
@@ -63,7 +63,7 @@ def live(monkeypatch):
     pool, state = Pool(), {"candles": [], "closed": [], "opened": []}
 
     async def get_setting(_pool, key, default=""):
-        return json.dumps({"enabled": True, "name": "My setup", "cfg": SAVED})
+        return json.dumps(state.get("saved") or {"enabled": True, "name": "My setup", "cfg": SAVED})
 
     async def candles():
         return state["candles"]
@@ -194,7 +194,7 @@ def approve(monkeypatch, state, approved=True, universe=("NIFTY 50",)):
     sent = []
 
     async def get_setting(_pool, key, default=""):
-        return json.dumps({"enabled": True, "name": "My setup", "cfg": SAVED, "approved": approved})
+        return json.dumps(state.get("saved") or {"enabled": True, "name": "My setup", "cfg": SAVED, "approved": approved})
 
     async def settings(_pool):
         return {"enabled": True, "universe": list(universe)}
@@ -221,9 +221,9 @@ def test_an_approved_setting_sends_its_entry_to_telegram_while_it_is_fresh(live,
     _, state = live
     state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
     sent = approve(monkeypatch, state)
-    assert [s for s, _ in asyncio.run(sl.alerts(None, at(9, 46)))] == ["NIFTY 50"]
+    assert [sym for _, sym, _ in asyncio.run(sl.alerts(None, at(9, 46)))] == ["NIFTY 50"]
     kind, text, key = sent[0]
-    assert kind == "approved" and key.startswith("approved:NIFTY 50:")
+    assert kind == "approved" and key.startswith("approved:My setup:NIFTY 50:")
     assert "APPROVED STRATEGY: My setup" in text and "BUY CE · NIFTY 50" in text and "No real order" in text
     assert asyncio.run(sl.alerts(None, at(9, 55))) == [] and len(sent) == 1                 # too old by then
 
@@ -237,3 +237,55 @@ def test_only_approval_sends_signals_and_pauses_the_standing_vwap_alerts(live, m
     approve(monkeypatch, state, approved=True)
     asyncio.run(sl.load(None))
     assert sl.vwap_sr.hooks["approved"]()
+
+
+STOCK = {"strategy": "vwap_sr_stock", "stop_mode": "rule", "target_mode": "rule", "tf": 5, "max_trades": 2, "unit": "pts"}
+
+
+def two(approved=True, max_open=2, extra=None):
+    return {"strategies": [{"name": "A", "cfg": SAVED, "approved": approved}, {"name": "B", "cfg": SAVED, "approved": approved}] + (extra or []), "max_open": max_open}
+
+
+def test_several_strategies_each_enter_their_own_trade_even_in_the_same_minute(live):
+    pool, state = live
+    state["saved"] = two()
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened", "opened"]
+    assert sorted((r["preset"], r["status"]) for r in pool.rows) == [("A", "OPEN"), ("B", "OPEN")]
+    assert asyncio.run(sl.tick(pool, at(9, 47))) == []                                          # neither is entered twice
+
+
+def test_the_open_limit_covers_all_strategies_together(live):
+    pool, state = live
+    state["saved"] = two(max_open=1)
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened", "skipped"]
+    skipped = next(r for r in pool.rows if r["status"] == "SKIPPED")
+    assert skipped["preset"] == "B" and "limit is 1" in skipped["note"] and len(state["opened"]) == 1
+
+
+def test_a_stock_strategy_never_trades_the_nifty_and_leaves_the_indices_out_of_its_alerts(live, monkeypatch):
+    pool, state = live
+    state["saved"] = {"strategies": [{"name": "Stocks", "cfg": STOCK, "approved": True}], "max_open": 2}
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == [] and state["opened"] == []
+    sent = approve(monkeypatch, state)
+    assert asyncio.run(sl.alerts(None, at(9, 46))) == [] and sent == []
+
+
+def test_each_approved_strategy_alerts_by_name_and_names_the_ones_that_agree(live, monkeypatch):
+    _, state = live
+    state["saved"] = two()
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    sent = approve(monkeypatch, state)
+    got = asyncio.run(sl.alerts(None, at(9, 46)))
+    assert sorted(name for name, _, _ in got) == ["A", "B"]
+    texts = {k.split(":")[1]: t for _, t, k in sent}
+    assert "APPROVED STRATEGY: A" in texts["A"] and "Also signalled the same way today by: B" in texts["A"]
+    assert "Also signalled the same way today by: A" in texts["B"]
+
+
+def test_a_single_strategy_saved_by_the_earlier_version_still_loads(live):
+    pool, state = live
+    s = asyncio.run(sl.load(pool))
+    assert [e["name"] for e in s["strategies"]] == ["My setup"] and s["max_open"] == 2 and s["enabled"]

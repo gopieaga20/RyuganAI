@@ -9,7 +9,7 @@ import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -91,7 +91,10 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
   const sr = isSr($('cbt-strategy').value);                          // its two rules: no entry options of the other strategies
+  const stockSr = $('cbt-strategy').value === 'vwap_sr_stock';
   for (const e of document.querySelectorAll('.cbt-sr')) e.style.display = sr ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-sr-stock')) e.style.display = stockSr ? '' : 'none';
+  if (stockSr) $('cbt-sr-rules').closest('.fg').style.display = 'none';       // Rule 1 only
   for (const id of ['cbt-stop-mode', 'cbt-target-mode']) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !sr; }
   for (const id of ['cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room']) $(id).closest('.fg').style.display = sr ? 'none' : '';
   const ve = $('cbt-vwap-entry').value, en = early || trend || sr ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
@@ -195,9 +198,21 @@ let presets = [];
 async function showApproved() {
   try {
     const d = await (await fetch(`${base()}/api/strategy`, { cache: 'no-store' })).json();
-    $('cbt-approved').textContent = d.approved ? `Approved: ${d.name}` : 'Nothing approved';
-    $('cbt-unapprove').style.display = d.approved ? '' : 'none';
+    const on = (d.strategies || []).filter(s => s.approved);
+    $('cbt-approved').textContent = on.length ? `Approved (${on.length}): ${on.map(s => s.name + (s.auto ? '' : ' (stocks: Telegram only)')).join(', ')}` : 'Nothing approved';
+    $('cbt-unapprove').style.display = on.length ? '' : 'none';
+    if (d.max_open !== undefined && document.activeElement !== $('cbt-max-open')) $('cbt-max-open').value = d.max_open;
   } catch { $('cbt-approved').textContent = ''; }
+}
+async function saveMaxOpen() {
+  const n = Math.round(+$('cbt-max-open').value);
+  if (!(n >= 1 && n <= 10)) return presetMsg('Auto trades open at once: a whole number from 1 to 10.', true);
+  try {
+    const r = await fetch(`${base()}/api/strategy/limits`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ max_open: n }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not change it');
+    presetMsg(`Up to ${n} auto strategy positions open at once.`);
+  } catch (e) { presetMsg(e.message, true); }
 }
 async function strategyCall(body) {
   const r = await fetch(`${base()}/api/strategy/enable`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -213,12 +228,19 @@ async function approvePreset() {
   try {
     const d = await strategyCall({ enabled: true, preset: p.name, approve: true });
     const tg = { on: `Telegram signals on for ${d.symbols} symbols.`, off: 'Telegram is OFF: switch alerts on under Paper Trade > Settings.', 'not set up': 'Telegram is not set up on this server.' }[d.telegram];
-    presetMsg(`Approved "${p.name}" as saved. Auto paper-trading is on (Nifty, virtual money). ${tg} Approve again after changing it.`, d.telegram !== 'on');
+    const stock = p.settings?.strategy === 'vwap_sr_stock';
+    presetMsg(`Approved "${p.name}" as saved${(d.strategies || []).length > 1 ? ` (${d.strategies.length} strategies running: ${d.strategies.join(', ')})` : ''}. ${stock ? 'It is for stocks: Telegram signals only, no auto trade.' : 'Auto paper-trading is on (Nifty, virtual money).'} ${tg} Approve again after changing it.`, d.telegram !== 'on');
   } catch (e) { presetMsg(e.message, true); }
   showApproved();
 }
 async function removeApproval() {
-  try { await strategyCall({ enabled: false }); presetMsg('Approval removed. Auto paper-trading, if on, is back on the CPR sweep.'); } catch (e) { presetMsg(e.message, true); }
+  const picked = $('cbt-preset').value;
+  try {
+    const d = await (await fetch(`${base()}/api/strategy`, { cache: 'no-store' })).json();
+    const one = (d.strategies || []).some(s => s.name === picked);          // the one picked in "Saved settings" if it is running, else all of them
+    const left = await strategyCall(one ? { enabled: false, preset: picked } : { enabled: false });
+    presetMsg(one ? `Approval of "${picked}" removed.${left.enabled ? ` Still running: ${left.strategies.join(', ')}.` : ' Auto paper-trading, if on, is back on the CPR sweep.'}` : 'All approvals removed. Auto paper-trading, if on, is back on the CPR sweep.');
+  } catch (e) { presetMsg(e.message, true); }
   showApproved();
 }
 function presetMsg(t, bad = false) { const e = $('cbt-preset-msg'); e.textContent = t; e.style.color = bad ? 'var(--down)' : ''; }
@@ -332,7 +354,7 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check', vwap_sr_stock: 'VWAP + support / resistance for stocks' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
@@ -425,7 +447,7 @@ export function initBacktest() {
   $('cbt-vwap-entry').onchange = showSltp;
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}-on`).onchange = showSltp;
   $('cbt-sectors').onchange = showSltp;
-  $('cbt-approve').onclick = approvePreset; $('cbt-unapprove').onclick = removeApproval; showApproved();
+  $('cbt-approve').onclick = approvePreset; $('cbt-unapprove').onclick = removeApproval; $('cbt-max-open').onchange = saveMaxOpen; showApproved();
   $('cbt-preset-save').onclick = savePreset; $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
   $('cbt-preset').ondblclick = loadPreset;
   loadPresets();

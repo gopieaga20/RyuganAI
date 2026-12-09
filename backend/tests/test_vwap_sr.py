@@ -265,3 +265,21 @@ def test_turn_target_in_the_backtest_uses_the_level_or_the_fixed_points():
     assert cb.turn_target(25000, 1, 1.0, 10**9, [], prev, cfg) == 25100            # yesterday's high, 100 ahead
     assert cb.turn_target(25090, 1, 1.0, 10**9, [], prev, cfg) == 25240            # too close (10 < 20): the fixed 150
     assert cb.turn_target(25000, -1, 1.0, 10**9, [], prev, cfg) == 24900
+
+
+def test_the_stock_strategy_widens_a_tight_stop_and_aims_at_a_level_or_twice_the_stop():
+    (plain,) = run(SWEEP, 2)
+    (s,) = v.signals(PREV + day(TODAY, SWEEP), "NIFTY", "2", floor_pct=v.STOCK_FLOOR, target_r=v.STOCK_R)
+    d, e = s["dir"], s["entry"]
+    risk = d * (e - s["stop"])
+    assert risk >= e * v.STOCK_FLOOR / 100 - 1e-6 and risk >= d * (plain["entry"] - plain["stop"]) - 1e-6        # never tighter than the rule's own stop
+    reach = d * (s["target"] - e)
+    assert reach <= v.STOCK_R * risk + 1e-6 and (s["at_level"] and reach >= risk - 1e-6 or abs(reach - v.STOCK_R * risk) < 1e-6)
+
+
+def test_the_stock_strategy_runs_in_the_backtest_with_rule_1_only():
+    import cpr_backtest as cb
+    two_days = day(dt.date(2026, 12, 4), [(24900, 24910, 24890, 24900)] * 20) + PREV
+    cfg = cb.Settings(strategy="vwap_sr_stock", stop_mode="rule", target_mode="rule", max_trades=10, last_signal="15:00", room_min=10)
+    trades = cb.simulate(two_days + day(TODAY, SWEEP), "NIFTY", 65, 0.5, TODAY, TODAY, cfg)["trades"]
+    assert trades == []                                                           # the sweep is Rule 2: this strategy takes Rule 1 only

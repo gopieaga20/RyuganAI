@@ -42,7 +42,9 @@ FIRST_MIN, LAST_MIN = 9 * 60 + 15, 15 * 60 + 20
 LIVE_TF = (1, 3, 5)                    # candle minutes a saved setting can run on
 ALERT_FRESH = 180                      # seconds after its entry candle began during which an approved signal is still sent
 hooks: dict = {"open": None, "candles": None}   # set by main.py: open: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; candles: async (symbol, minutes) -> candles; the rest comes from cpr_sweep.hooks
-_active: dict = {"loaded": False, "name": None, "cfg": None, "tf": 5, "approved": False}
+MAX_OPEN = 2                           # strategy positions open at once, across all running strategies (changeable: POST /api/strategy/limits)
+MAX_STRATEGIES = 6
+_active: dict = {"loaded": False, "list": [], "max_open": MAX_OPEN}   # list: the running strategies, each {name, cfg (saved page state), settings (engine), tf, lots, lot_qty, approved}
 
 
 # ───────────── storage ─────────────
@@ -53,23 +55,46 @@ async def ensure_schema(conn) -> None:
             contract TEXT, position_id INT, qty INT, entry_premium NUMERIC(12,2), status TEXT NOT NULL, note TEXT,
             exit_time TIMESTAMPTZ, exit_spot NUMERIC(12,2), exit_premium NUMERIC(12,2), pnl NUMERIC(12,2), PRIMARY KEY (day, entry_t))""")
     await conn.execute("ALTER TABLE strat_trades ADD COLUMN IF NOT EXISTS opt_exit BOOLEAN NOT NULL DEFAULT FALSE")    # exits on the option's day low / high
+    # several strategies run at once, so two of them may enter in the same minute: the key includes the strategy
+    cols = await conn.fetchval("SELECT count(*) FROM information_schema.key_column_usage WHERE table_name = 'strat_trades' AND constraint_name = 'strat_trades_pkey'")
+    if cols == 2:
+        await conn.execute("UPDATE strat_trades SET preset = '' WHERE preset IS NULL")
+        await conn.execute("ALTER TABLE strat_trades ALTER COLUMN preset SET DEFAULT ''")
+        await conn.execute("ALTER TABLE strat_trades ALTER COLUMN preset SET NOT NULL")
+        await conn.execute("ALTER TABLE strat_trades DROP CONSTRAINT strat_trades_pkey")
+        await conn.execute("ALTER TABLE strat_trades ADD PRIMARY KEY (day, entry_t, preset)")
 
 
 async def load(pool) -> dict:
+    """The running strategies from the settings (a single one saved by the earlier version counts as a list of one)."""
     raw = await auth.get_setting(pool, KEY, "")
     try:
         saved = json.loads(raw) if raw else {}
     except ValueError:
         saved = {}
-    cfg = saved.get("cfg") or {}
-    out = {"enabled": bool(saved.get("enabled")), "name": saved.get("name"), "cfg": cfg, "lots": max(1, int(cfg.get("lots") or 1)), "lot_qty": max(0, int(cfg.get("lot_qty") or 0)),
-           "approved": bool(saved.get("enabled") and saved.get("approved"))}
+    items = saved.get("strategies")
+    if items is None and saved.get("enabled") and saved.get("name"):
+        items = [{"name": saved["name"], "cfg": saved.get("cfg") or {}, "approved": bool(saved.get("approved"))}]
+    running = []
+    for it in items or []:
+        cfg = it.get("cfg") or {}
+        try:
+            running.append({"name": it.get("name"), "cfg": cfg, "approved": bool(it.get("approved")), "settings": to_settings(cfg), "tf": int(cfg.get("tf") or 5),
+                            "lots": max(1, int(cfg.get("lots") or 1)), "lot_qty": max(0, int(cfg.get("lot_qty") or 0))})
+        except Exception:
+            continue                                                              # a setting that no longer checks out is not run
     try:
-        _active.update(loaded=True, name=out["name"] if out["enabled"] else None, cfg=to_settings(out["cfg"]) if out["enabled"] and out["cfg"] else None,
-                       tf=int(cfg.get("tf") or 5), approved=out["approved"])
-    except Exception:
-        _active.update(loaded=True, name=None, cfg=None, tf=5, approved=False)
-    return out
+        max_open = max(1, min(10, int(saved.get("max_open", MAX_OPEN))))
+    except (TypeError, ValueError):
+        max_open = MAX_OPEN
+    _active.update(loaded=True, list=running, max_open=max_open)
+    first = running[0] if running else None
+    return {"enabled": bool(running), "name": first and first["name"], "cfg": first and first["cfg"], "approved": any(r["approved"] for r in running),
+            "strategies": running, "max_open": max_open}
+
+
+async def _store(pool, running: list, max_open: int) -> None:
+    await auth.set_setting(pool, KEY, json.dumps({"strategies": [{"name": r["name"], "cfg": r["cfg"], "approved": r["approved"]} for r in running], "max_open": max_open}))
 
 
 def to_settings(saved: dict) -> cb.Settings:
@@ -86,22 +111,22 @@ def to_settings(saved: dict) -> cb.Settings:
 
 def selected() -> bool:
     """Has a saved setting been picked for the auto-trader (so it must not trade the CPR sweep call)?"""
-    return _active["cfg"] is not None
+    return bool(_active["list"])
 
 
 def approved() -> bool:
-    """Is the picked setting an approved one (its signals go to Telegram too)?"""
-    return _active["cfg"] is not None and _active["approved"]
+    """Is a picked setting an approved one (its signals go to Telegram too)?"""
+    return any(r["approved"] for r in _active["list"])
 
 
 vwap_sr.hooks["approved"] = approved
 
 
 async def active_cfg(pool) -> Optional[tuple]:
-    """(name, Settings) of the running strategy, for the chart; None when off."""
+    """(name, Settings) of the first running strategy, for the chart; None when off."""
     if not _active["loaded"]:
         await load(pool)
-    return (_active["name"], _active["cfg"]) if _active["cfg"] is not None else None
+    return (_active["list"][0]["name"], _active["list"][0]["settings"]) if _active["list"] else None
 
 
 def _plain(r) -> dict:
@@ -132,42 +157,59 @@ async def _fetch(now: dt.datetime) -> list:
 
 
 async def tick(pool, now: Optional[dt.datetime] = None) -> list:
-    """One look at today: enter the trades the engine has opened, close the ones it has closed. Returns what happened."""
+    """One look at today for every running strategy: enter the trades the engine has opened, close the ones it has closed. Returns what happened.
+    At most max_open strategy positions are open at once, whichever strategies they belong to; a signal that comes while that many are open is recorded as skipped."""
     now = now or autotrader.now_ist()
     s = await load(pool)
     minute = now.hour * 60 + now.minute
-    if not s["enabled"] or not s["cfg"] or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
+    if not s["strategies"] or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
         return []
     auto = await autotrader.load_settings(pool)
     if not auto["enabled"]:                                                       # the auto paper-trading switch
         return []
     by_option = auto.get("exit_levels") == "option_day"
-    cfg = _active["cfg"]
     lot = cs.hooks["lot"](UNDERLYING)
-    tf = _active["tf"]
-    bar = tf * 60
-    candles = await _fetch(now) if tf == 5 else (await hooks["candles"]("NIFTY 50", tf) or [])
-    if not cfg or not lot or not candles or cs._ist(candles[-1]).date() != now.date():
-        return []
-    today, did = now.date(), []
+    today, did, fetched = now.date(), [], {}
     async with pool.acquire() as conn:
-        rows = {int(r["entry_t"]): dict(r) for r in await conn.fetch("SELECT * FROM strat_trades WHERE day = $1", today)}
-    for t in todays_trades(candles, lot, cfg, now, bar):
-        row = rows.get(t["entry_t"])
-        if row is None:
-            if now.timestamp() - (t["entry_t"] + bar) > STALE_ENTRY:
-                await _record(pool, today, t, s, "MISSED", "The app was not running when this trade began")
-                did.append("missed")
-                continue
-            if cfg.strategy not in vwap_sr.STRATEGIES and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
-                await _record(pool, today, t, s, "SKIPPED", "The previous option position was still open")
-                did.append("skipped")
-                continue
-            did.append(await _enter(pool, today, t, s, now, by_option))
-        elif row["status"] == "OPEN" and t["final"] and not row.get("opt_exit"):
-            did.append(await _exit(pool, row, t, now, t["why"]))
-    for row in rows.values():                                                      # square-off, whatever the engine says
-        if row["status"] == "OPEN" and minute >= cs.EXIT_MIN:
+        allrows = [dict(r) for r in await conn.fetch("SELECT * FROM strat_trades WHERE day = $1", today)]
+    for e in s["strategies"]:
+        cfg, tf = e["settings"], e["tf"]
+        if cfg.strategy in vwap_sr.STOCK_STRATEGIES:                              # made for stocks: Telegram signals only, never an auto trade on the Nifty
+            continue
+        bar = tf * 60
+        if tf not in fetched:
+            fetched[tf] = await _fetch(now) if tf == 5 else (await hooks["candles"]("NIFTY 50", tf) or [])
+        candles = fetched[tf]
+        if not lot or not candles or cs._ist(candles[-1]).date() != now.date():
+            continue
+        rows = {int(r["entry_t"]): r for r in allrows if r["preset"] == e["name"]}
+        for t in todays_trades(candles, lot, cfg, now, bar):
+            row = rows.get(t["entry_t"])
+            if row is None:
+                if now.timestamp() - (t["entry_t"] + bar) > STALE_ENTRY:
+                    await _record(pool, today, t, e, "MISSED", "The app was not running when this trade began")
+                    did.append("missed")
+                    continue
+                if cfg.strategy not in vwap_sr.STRATEGIES and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
+                    await _record(pool, today, t, e, "SKIPPED", "The previous option position was still open")
+                    did.append("skipped")
+                    continue
+                open_now = sum(1 for r in allrows if r["status"] == "OPEN")
+                if open_now >= s["max_open"]:
+                    await _record(pool, today, t, e, "SKIPPED", f"{open_now} strategy positions were already open (the limit is {s['max_open']})")
+                    did.append("skipped")
+                    continue
+                result = await _enter(pool, today, t, e, now, by_option)
+                if result == "opened":
+                    allrows.append({"status": "OPEN", "preset": e["name"], "entry_t": t["entry_t"], "opt_exit": by_option})
+                did.append(result)
+            elif row["status"] == "OPEN" and t["final"] and not row.get("opt_exit"):
+                result = await _exit(pool, row, t, now, t["why"])
+                did.append(result)
+                if result == "closed":
+                    row["status"] = "CLOSED"
+    for row in allrows:                                                            # square-off, whatever the engine says
+        if row["status"] == "OPEN" and minute >= cs.EXIT_MIN and row.get("position_id") is not None:
             did.append(await _exit(pool, row, None, now, "Square-off 15:15"))
     return [d for d in did if d]
 
@@ -177,15 +219,15 @@ async def _record(pool, today, t, s, status, note, **extra) -> None:
               "target": t["target"], "status": status, "note": note, **extra}
     keys = list(fields)
     async with pool.acquire() as conn:
-        await conn.execute(f"INSERT INTO strat_trades ({', '.join(keys)}) VALUES ({', '.join(f'${i + 1}' for i in range(len(keys)))}) ON CONFLICT (day, entry_t) DO NOTHING",
+        await conn.execute(f"INSERT INTO strat_trades ({', '.join(keys)}) VALUES ({', '.join(f'${i + 1}' for i in range(len(keys)))}) ON CONFLICT (day, entry_t, preset) DO NOTHING",
                            *(fields[k] for k in keys))
 
 
-async def _set(pool, day, entry_t, **fields) -> None:
+async def _set(pool, day, entry_t, preset, **fields) -> None:
     keys = list(fields)
-    sql = ", ".join(f"{k} = ${i + 3}" for i, k in enumerate(keys))
+    sql = ", ".join(f"{k} = ${i + 4}" for i, k in enumerate(keys))
     async with pool.acquire() as conn:
-        await conn.execute(f"UPDATE strat_trades SET {sql} WHERE day = $1 AND entry_t = $2", day, entry_t, *(fields[k] for k in keys))
+        await conn.execute(f"UPDATE strat_trades SET {sql} WHERE day = $1 AND entry_t = $2 AND preset = $3", day, entry_t, preset, *(fields[k] for k in keys))
 
 
 async def _enter(pool, today, t, s, now, by_option: bool = False) -> Optional[str]:
@@ -220,7 +262,7 @@ async def _enter(pool, today, t, s, now, by_option: bool = False) -> Optional[st
         await _record(pool, today, t, s, "FAILED", str(getattr(e, "detail", e))[:200])
         return "failed"
     await _record(pool, today, t, s, "OPEN", "", contract=contract["symbol"], position_id=pid, qty=qty, entry_premium=premium, **({"opt_exit": True} if by_option else {}))
-    await notify.notify(pool, "calls", f"{s['name']}: BUY NIFTY {side} (paper) near Nifty {t['entry']:,.2f}, {terms}, else exit 15:15.", key=f"strat:{today.isoformat()}:{t['entry_t']}")
+    await notify.notify(pool, "calls", f"{s['name']}: BUY NIFTY {side} (paper) near Nifty {t['entry']:,.2f}, {terms}, else exit 15:15.", key=f"strat:{s['name']}:{today.isoformat()}:{t['entry_t']}")
     return "opened"
 
 
@@ -232,7 +274,7 @@ async def _exit(pool, row, t, now, why) -> Optional[str]:
     spot = t["exit"] if t else None
     if pnl is None:                                                              # closed by hand meanwhile: reconcile() fills the numbers
         return None
-    await _set(pool, row["day"], row["entry_t"], status="CLOSED", note=why, exit_time=dt.datetime.now(dt.timezone.utc), exit_spot=spot, exit_premium=price, pnl=pnl - 40)
+    await _set(pool, row["day"], row["entry_t"], row["preset"], status="CLOSED", note=why, exit_time=dt.datetime.now(dt.timezone.utc), exit_spot=spot, exit_premium=price, pnl=pnl - 40)
     await notify.notify(pool, "paper", notify.paper_close(row["contract"], why, price, pnl), key=f"paperclose:{row['position_id']}")
     return "closed"
 
@@ -244,8 +286,8 @@ async def reconcile(pool) -> None:
         for t in rows:
             h = await conn.fetchrow("SELECT exit_price, pnl, exit_time, reason FROM history WHERE source = $3 AND symbol = $1 AND exit_time >= $2 ORDER BY exit_time DESC LIMIT 1",
                                     t["contract"], dt.datetime.fromtimestamp(t["entry_t"], dt.timezone.utc), SOURCE)
-            await conn.execute("UPDATE strat_trades SET status='CLOSED', note=$3, exit_time=$4, exit_premium=$5, pnl=$6 WHERE day=$1 AND entry_t=$2", t["day"], t["entry_t"],
-                               h["reason"] if h else "Closed outside the strategy", h and h["exit_time"], h and h["exit_price"], h and float(h["pnl"]) - 40)
+            await conn.execute("UPDATE strat_trades SET status='CLOSED', note=$3, exit_time=$4, exit_premium=$5, pnl=$6 WHERE day=$1 AND entry_t=$2 AND preset=$7", t["day"], t["entry_t"],
+                               h["reason"] if h else "Closed outside the strategy", h and h["exit_time"], h and h["exit_price"], h and float(h["pnl"]) - 40, t["preset"])
 
 
 async def strat_loop(pool) -> None:
@@ -262,41 +304,60 @@ async def strat_loop(pool) -> None:
 
 
 # ───────────── Telegram signals of an approved setting ─────────────
-def alert_text(name: str, symbol: str, t: dict, tf: int) -> str:
+def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = ()) -> str:
     side = "CE" if t["dir"] > 0 else "PE"
     at = dt.datetime.fromtimestamp(t["entry_t"], autotrader.IST).strftime("%H:%M")
     lines = [f"APPROVED STRATEGY: {name}"]
     if t.get("rule") in vwap_sr.HEADINGS:
         lines.append(vwap_sr.HEADINGS[t["rule"]])
     lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop {t['stop']:,.2f}",
-              f"Target {t['target']:,.2f}" if t["target"] is not None else "Target: none (exit 15:15)",
-              "A signal only, not a recommendation. No real order was placed."]
+              f"Target {t['target']:,.2f}" if t["target"] is not None else "Target: none (exit 15:15)"]
+    if agree:
+        lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
+    lines.append("A signal only, not a recommendation. No real order was placed.")
     return "\n".join(lines)
 
 
+INDEX_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
+
+
 async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
-    """Send the approved setting's new entries for every symbol of the scan list. Returns [(symbol, trade)] sent."""
+    """Send every approved strategy's new entries for every symbol of the scan list, each alert with its strategy's name (and which other approved strategies
+    signalled the same way today on that symbol). A strategy made for stocks leaves the indices out. Returns [(strategy, symbol, trade)] sent."""
     now = now or autotrader.now_ist()
-    await load(pool)
+    s = await load(pool)
     minute = now.hour * 60 + now.minute
-    if not approved() or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
+    running = [e for e in s["strategies"] if e["approved"]]
+    if not running or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
         return []
-    cfg, tf, name = _active["cfg"], _active["tf"], _active["name"]
-    sent = []
-    for symbol in (await autotrader.load_settings(pool))["universe"]:
-        try:
-            candles = await hooks["candles"](symbol, tf) or []
-            if not candles or cs._ist(candles[-1]).date() != now.date():
-                continue
+    universe = (await autotrader.load_settings(pool))["universe"]
+    found: dict = {}                                                              # (strategy, symbol) -> today's trades
+    for e in running:
+        for symbol in universe:
             und = autotrader.underlying_of(symbol) or symbol.strip().upper()
-            for t in await asyncio.to_thread(todays_trades, candles, 1, cfg, now, tf * 60, und):
-                if not 0 <= now.timestamp() - t["entry_t"] <= ALERT_FRESH:
+            if e["settings"].strategy in vwap_sr.STOCK_STRATEGIES and und in INDEX_NAMES:
+                continue
+            try:
+                candles = await hooks["candles"](symbol, e["tf"]) or []
+                if not candles or cs._ist(candles[-1]).date() != now.date():
                     continue
-                if await notify.notify(pool, "approved", alert_text(name, symbol, t, tf), key=f"approved:{symbol}:{t['entry_t']}:{t['dir']}"):
-                    sent.append((symbol, t))
-                    await signal_followup.register(pool, f"approved:{symbol}:{t['entry_t']}:{t['dir']}", "approved strategy", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
-        except Exception as e:                                                    # one bad symbol must never stop the others
-            print(f"[WARN] Approved strategy alert {symbol}: {e}")
+                found[(e["name"], symbol)] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
+            except Exception as err:                                              # one bad symbol must never stop the others
+                print(f"[WARN] Approved strategy alert {e['name']} {symbol}: {err}")
+    sent = []
+    tfs = {e["name"]: e["tf"] for e in running}
+    for (name, symbol), trades in found.items():
+        for t in trades:
+            if not 0 <= now.timestamp() - t["entry_t"] <= ALERT_FRESH:
+                continue
+            agree = tuple(sorted(n for (n, sym), ts in found.items() if sym == symbol and n != name and any(x["dir"] == t["dir"] for x in ts)))
+            key = f"approved:{name}:{symbol}:{t['entry_t']}:{t['dir']}"
+            try:
+                if await notify.notify(pool, "approved", alert_text(name, symbol, t, tfs[name], agree), key=key):
+                    sent.append((name, symbol, t))
+                    await signal_followup.register(pool, key, f"approved: {name}", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
+            except Exception as err:
+                print(f"[WARN] Approved strategy alert {name} {symbol}: {err}")
     return sent
 
 
@@ -320,6 +381,10 @@ class EnableBody(BaseModel):
     approve: bool = False               # the Backtest page's Approve: auto paper-trading on, signals to Telegram
 
 
+class LimitsBody(BaseModel):
+    max_open: int
+
+
 @router.get("")
 async def status(request: Request):
     pool = request.app.state.pool
@@ -328,9 +393,11 @@ async def status(request: Request):
         rows = await conn.fetch("SELECT * FROM strat_trades ORDER BY day DESC, entry_t DESC LIMIT 60")
     trades = [_plain(r) for r in rows]
     closed = [t for t in trades if t["status"] == "CLOSED" and t["pnl"] is not None]
-    return {"enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "lots": s["lots"], "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
+    strategies = [{"name": e["name"], "approved": e["approved"], "tf": e["tf"], "summary": cb_text(e["cfg"]), "auto": e["settings"].strategy not in vwap_sr.STOCK_STRATEGIES} for e in s["strategies"]]
+    return {"enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"],
+            "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},
-            "summary": cb_text(s["cfg"]) if s["enabled"] else None}
+            "summary": cb_text(s["strategies"][0]["cfg"]) if s["strategies"] else None}
 
 
 def cb_text(cfg: dict) -> str:
@@ -341,14 +408,29 @@ def cb_text(cfg: dict) -> str:
     return " · ".join(bits)
 
 
+@router.post("/limits")
+async def limits(body: LimitsBody, request: Request):
+    """How many strategy positions may be open at once (all running strategies together)."""
+    pool = request.app.state.pool
+    if not 1 <= body.max_open <= 10:
+        raise HTTPException(status_code=422, detail="Open at once: a whole number from 1 to 10.")
+    s = await load(pool)
+    await _store(pool, s["strategies"], body.max_open)
+    await load(pool)
+    return {"max_open": body.max_open}
+
+
 @router.post("/enable")
 async def enable(body: EnableBody, request: Request):
+    """Add a saved setting to the running strategies (or replace the one of the same name); enabled false with a name removes that one, without a name all of them."""
     pool = request.app.state.pool
+    old = await load(pool)
+    keep = old["strategies"]
     if not body.enabled:
-        old = await load(pool)
-        await auth.set_setting(pool, KEY, json.dumps({**old, "enabled": False, "approved": False}))
+        keep = [e for e in keep if body.preset and e["name"] != body.preset]
+        await _store(pool, keep, old["max_open"])
         await load(pool)
-        return {"enabled": False}
+        return {"enabled": bool(keep), "strategies": [e["name"] for e in keep]}
     user = await auth.user_for_request(pool, request)
     if not user:
         raise HTTPException(status_code=401, detail="Sign in first.")
@@ -361,10 +443,14 @@ async def enable(body: EnableBody, request: Request):
         to_settings(found["settings"])
     except Exception as e:
         raise HTTPException(status_code=422, detail=str(getattr(e, "errors", lambda: None)() or e)[:300])
-    await auth.set_setting(pool, KEY, json.dumps({"enabled": True, "name": body.preset, "cfg": found["settings"], "approved": body.approve}))
+    others = [e for e in keep if e["name"] != body.preset]
+    if len(others) >= MAX_STRATEGIES:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_STRATEGIES} strategies can run at once: remove one first.")
+    await _store(pool, others + [{"name": body.preset, "cfg": found["settings"], "approved": body.approve}], old["max_open"])
     await load(pool)
+    names = [e["name"] for e in _active["list"]]
     if not body.approve:
-        return {"enabled": True, "name": body.preset}
+        return {"enabled": True, "name": body.preset, "strategies": names}
     auto = await autotrader.save_settings(pool, {"enabled": True})
     telegram = "on" if await notify.wanted(pool, "approved") else "not set up" if not notify.configured() else "off"
-    return {"enabled": True, "name": body.preset, "approved": True, "auto_on": bool(auto["enabled"]), "telegram": telegram, "symbols": len(auto["universe"])}
+    return {"enabled": True, "name": body.preset, "approved": True, "strategies": names, "auto_on": bool(auto["enabled"]), "telegram": telegram, "symbols": len(auto["universe"])}

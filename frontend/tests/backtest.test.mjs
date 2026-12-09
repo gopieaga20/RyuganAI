@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing, contractsFor, tradeSide } from '../js/backtest-utils.js';
+import { formProblem, sltpText, SLTP_DEFAULTS, tradeDrawing, contractsFor, tradeSide, isSr } from '../js/backtest-utils.js';
 
 const OLD = { ...SLTP_DEFAULTS, buffer: 5, min_risk: 15, max_risk: 150, target_mode: 'none', room_min: 0 };   // the first rules, for the wording tests
 const base = { symbols: ['NIFTY 50'], start: '2026-09-01', end: '2026-12-01', today: new Date('2026-12-05'), ...SLTP_DEFAULTS };
@@ -287,4 +287,10 @@ test('target rules: VWAP + S/R uses its own fixed points and level distance; any
   const turn = sltpText({ ...SLTP_DEFAULTS, strategy: 'cpr', target_mode: 'turn', target_pts: 60, target_min: 15 });
   assert.match(turn, /target 60 pts, or a 15-minute support \/ resistance from 15 pts before it/);
   assert.match(formProblem({ ...base, strategy: 'cpr', target_mode: 'turn', target_pts: 0 }) || '', /target must be more than 0/);
+});
+
+test('the stock strategy is a VWAP + S/R one with its own words', () => {
+  assert.equal(isSr('vwap_sr_stock'), true);
+  const t = sltpText({ ...SLTP_DEFAULTS, strategy: 'vwap_sr_stock', stop_mode: 'rule', target_mode: 'rule', sr_floor: 0.4, sr_target_r: 1.5, max_trades: 2 });
+  assert.match(t, /Rule 1 only \(for stocks\) · stop at least 0.4% of the price · target a 15-minute support \/ resistance between 1× and 1.5× the stop, else 1.5× the stop/);
 });

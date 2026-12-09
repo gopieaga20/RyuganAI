@@ -148,6 +148,8 @@ class Settings:
     strategy: str = "cpr"             # cpr (the CPR sweep) | vwap (VWAP cross) | cpr_vwap (VWAP cross on the CPR's side only) | vwap_early (enter on the cross candle) | cpr_vwap_late (CPR + VWAP, no entry after a late_move run from the cross) | cpr_vwap_rules (CPR + VWAP + entry and hammer-stop rules) | vwap_simple (VWAP breakout + follow-through) | cpr_vwap_ab (cpr_vwap_rules with entry rules A and B always on) | vwap_trendline (trendline breakout on the VWAP's side)
     sr_rules: str = "both"            # vwap_sr (VWAP + support / resistance, vwap_sr.py): both | 1 | 2; one CE and one PE a day; stop and target "rule"
     sr_skip: float = 0.0              # vwap_sr: no entry when price turned back before 20 to this many points ahead (0 = off)
+    sr_floor: float = 0.3             # vwap_sr_stock: the least stop, in percent of the price
+    sr_target_r: float = 2.0          # vwap_sr_stock: the target is a 15-minute level between 1x and this many times the stop, else this many times the stop
     sr_room: float = 20.0             # vwap_sr target "rule": a 15-minute level at least this far ahead is the target ...
     sr_fixed: float = 100.0           # ... else this many points ahead
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
@@ -609,8 +611,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr")
-        sr = cfg.strategy in ("vwap_sr", "vwap_sr_cpr")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
+        sr = cfg.strategy in ("vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
+        stock = cfg.strategy == "vwap_sr_stock"
         simple = cfg.strategy == "vwap_simple"
         rules = cfg.strategy == "cpr_vwap_rules"
         vwl = _vwap_line(today, und != cs.UNDERLYING) if rules or simple or cfg.flat_on else None
@@ -629,7 +632,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             import vwap_sr                                                        # it imports this module
             recent5 = [c for d in days[max(0, k - vwap_sr.DAYS + 1): k + 1] for c in by[d]]
             sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
-                    for s in vwap_sr.signals(recent5, und, cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip, cfg.sr_room, cfg.sr_fixed)]
+                    for s in vwap_sr.signals(recent5, und, "1" if stock else cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip, cfg.sr_room, cfg.sr_fixed,
+                                              cfg.sr_floor if stock else 0, cfg.sr_target_r if stock else 0)]
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -866,9 +870,11 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock"] = "cpr"
     sr_rules: Literal["both", "1", "2"] = "both"
     sr_skip: float = Field(default=0.0, ge=0, le=100)
+    sr_floor: float = Field(default=0.3, gt=0, le=5)
+    sr_target_r: float = Field(default=2.0, ge=1, le=10)
     sr_room: float = Field(default=20.0, gt=0, le=5000)
     sr_fixed: float = Field(default=100.0, gt=0, le=5000)
     trend_swing: int = Field(default=2, ge=1, le=10)
@@ -976,6 +982,7 @@ async def _run(req: BacktestReq) -> None:
 
 @router.post("/backtest")
 async def backtest(req: BacktestReq):
+    import vwap_sr                                                           # it imports this module
     if job["running"]:
         raise HTTPException(status_code=409, detail="A backtest is already running.")
     if req.option_mode == "chart":
@@ -983,13 +990,13 @@ async def backtest(req: BacktestReq):
             raise HTTPException(status_code=422, detail="Pick an option contract (expiry, strike, CE or PE).")
     elif not req.symbols:
         raise HTTPException(status_code=422, detail="Add at least one symbol.")
-    if req.option_mode and req.tf != 5 and not (req.strategy in ("vwap_sr", "vwap_sr_cpr") and req.tf == 1):
+    if req.option_mode and req.tf != 5 and not (req.strategy in vwap_sr.STRATEGIES and req.tf == 1):
         raise HTTPException(status_code=422, detail="The option backtest uses 5-minute candles.")
     if any(n not in SECTORS for n in req.sector_list):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
         raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
-    if "rule" in (req.stop_mode, req.target_mode) and req.strategy not in ("vwap_sr", "vwap_sr_cpr"):
+    if "rule" in (req.stop_mode, req.target_mode) and req.strategy not in vwap_sr.STRATEGIES:
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")

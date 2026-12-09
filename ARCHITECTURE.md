@@ -269,3 +269,13 @@ Backtest page, Target: **"Fixed points, or a 15-minute turning level before it"*
 (yesterday's high / low and the swings of the 15-minute candles over by the entry) at least `target_min` ahead and before `target_pts`, else `target_pts` ahead
 (`cpr_backtest.turn_target`, levels from `vwap_sr.turning`). VWAP + S/R's own target ("rule") has its two distances as fields too: `sr_fixed` (default 100) and `sr_room`
 (default 20). Saved and approved settings carry them, so the live alerts and the auto paper trade use the same target.
+
+## Several approved strategies, and the stock strategy
+
+`strategy_live` now runs a list of approved Backtest settings (up to 6, stored in the `strategy_live` setting; a single one saved by the earlier version loads as a list of one).
+Each is replayed on its own candles every 30 s and enters/exits its own paper trades (`strat_trades` is keyed by day, entry time and strategy name). **Auto trades open at once**
+(default 2, field on the Backtest page, `POST /api/strategy/limits`) is one limit across all of them: a signal that comes while that many are open is recorded as SKIPPED.
+Telegram: every approved strategy alerts with its own name, and an alert lists the other approved strategies that signalled the same way today on that symbol.
+`vwap_sr_stock` ("VWAP + S/R for stocks"): Rule 1 only, a stop of at least 0.3 % of the price, target the first 15-minute level between 1x and 2x the stop else 2x the stop
+(fields on the page). On 12 stocks over ~30 days: 331 trades, 45 % won, +18.8 % summed, +0.08 R a trade, both halves positive, 11 of 12 stocks positive (the plain Nifty
+rules: -0.05 R). It is Telegram-only: the auto trade is always on the Nifty, so a stock strategy never trades.

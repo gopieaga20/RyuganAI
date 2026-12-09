@@ -123,6 +123,7 @@ def _result(req, trades: list, missing: list, sizes: dict, extra: dict) -> dict:
 
 
 async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
+    import vwap_sr                                                           # it imports cpr_backtest
     today = autotrader.now_ist().date()
     days = min(HISTORY_DAYS + 15, (today - req.start).days + 7)
     start = max(req.start, today - dt.timedelta(days=HISTORY_DAYS))
@@ -152,7 +153,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
                 if got:
                     entry, exit_ = got
                     if by_day:                                          # the option's own levels decide the exit
-                        if t["entry_t"] <= open_until and req.strategy not in ("vwap_sr", "vwap_sr_cpr"):      # vwap_sr: one CE and one PE, side by side
+                        if t["entry_t"] <= open_until and req.strategy not in vwap_sr.STRATEGIES:      # vwap_sr: one CE and one PE, side by side
                             overlap += 1
                             break
                         x = exit_on_option(await _history(contract["symbol"], cache, req.tf), t["entry_t"], entry)

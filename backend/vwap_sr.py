@@ -41,7 +41,10 @@ import notify
 import signal_followup
 
 KIND = "vwap_sr"
-STRATEGIES = ("vwap_sr", "vwap_sr_cpr")     # on the Backtest page
+STRATEGIES = ("vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")     # on the Backtest page
+STOCK_STRATEGIES = ("vwap_sr_stock",)      # made for individual stocks: Rule 1 only, a stop of at least STOCK_FLOOR % of the price, a target of a level or STOCK_R times the stop
+STOCK_FLOOR = 0.3      # percent of the price: the least stop of the stock strategy (the Nifty rules' 20 points scaled down to a stock were 0.1 percent: too tight)
+STOCK_R = 2.0          # the stock strategy's target: the first 15-minute level between 1 and this many times the stop, else this many times the stop
 CPR_NEAR = 30.0        # points: vwap_sr_cpr skips a CE with the CPR this close above (a PE: below), or an entry inside the CPR
 SWING = 6              # candles each side of a level's swing high / low
 PIVOT = 3              # candles each side of the smaller swings of Rule 2
@@ -197,7 +200,8 @@ def rejected_ahead(entry: float, d: int, prices: list, near: float, k: float = 1
     return any(ROOM * k <= d * (x - entry) <= near * k for x in prices)
 
 
-def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None, reject_near: float = 0, room: float = ROOM, fixed: float = TARGET) -> list:
+def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Optional[float] = None, reject_near: float = 0, room: float = ROOM, fixed: float = TARGET,
+            floor_pct: float = 0, target_r: float = 0) -> list:
     """The day's first CE and first PE signal of the last session in `candles` (closed candles only), oldest first; rules: "both", "1" or "2".
     cpr_near (points): leave out entries with the CPR ahead; reject_near (points, 0 = off): and entries with an earlier turning point
     ROOM to that many points ahead. A later clear signal of that side can still be the day's one.
@@ -252,7 +256,12 @@ def signals(candles: list, und: Optional[str], rules: str = "both", cpr_near: Op
         first.setdefault(s["dir"], s)
     out = sorted(first.values(), key=lambda s: (s["t"], s["rule"]))
     for s in out:
-        s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), k, room, fixed)
+        if floor_pct:                                                             # stocks: the stop is at least floor_pct % of the price away
+            risk = max(s["dir"] * (s["entry"] - s["stop"]), s["entry"] * floor_pct / 100)
+            s["stop"] = s["entry"] - s["dir"] * risk
+            s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), 1.0, risk, target_r * risk) if target_r else target_for(s["entry"], s["dir"], turned_at(s), k, room, fixed)
+        else:
+            s["target"], s["at_level"] = target_for(s["entry"], s["dir"], turned_at(s), k, room, fixed)
         s["bar"] = bar
     return out
 
