@@ -279,3 +279,6 @@ Telegram: every approved strategy alerts with its own name, and an alert lists t
 `vwap_sr_stock` ("VWAP + S/R for stocks"): Rule 1 only, a stop of at least 0.3 % of the price, target the first 15-minute level between 1x and 2x the stop else 2x the stop
 (fields on the page). On 12 stocks over ~30 days: 331 trades, 45 % won, +18.8 % summed, +0.08 R a trade, both halves positive, 11 of 12 stocks positive (the plain Nifty
 rules: -0.05 R). It is Telegram-only: the auto trade is always on the Nifty, so a stock strategy never trades.
+
+## Strategies per symbol (`strategy_live.symbol_cfg`)
+Each symbol (the Nifty and the scan list) has its own strategies (chosen from the running ones), a Paper and an Alert switch, lots and max trades a day (`app_settings` `strategy_live.symbols`, `POST /api/strategy/symbol`; the table on the Paper Trading card). A symbol not chosen yet: the Nifty paper trades and alerts every running strategy, a stock only alerts the approved ones. The paper trade buys the symbol's at-the-money CE / PE and follows the strategy's stop and target on the symbol's price; `strat_trades` is keyed (day, entry_t, preset, symbol). The auto-paper switch, the max-open limit (all symbols together) and the 15:15 square-off still apply. Alerts and the scanner call (`scan_call`) use the same choice.

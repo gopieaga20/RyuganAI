@@ -33,12 +33,12 @@ class Conn:
         if sql.startswith("INSERT INTO strat_trades"):
             cols = [c.strip() for c in re.search(r"\((.*?)\) VALUES", sql).group(1).split(",")]
             row = dict(zip(cols, args))
-            if not any(r["day"] == row["day"] and r["entry_t"] == row["entry_t"] and r["preset"] == row["preset"] for r in self.rows):
+            if not any(r["day"] == row["day"] and r["entry_t"] == row["entry_t"] and r["preset"] == row["preset"] and r["symbol"] == row["symbol"] for r in self.rows):
                 self.rows.append(row)
         elif sql.startswith("UPDATE strat_trades SET"):
             sets = re.findall(r"(\w+) = \$(\d+)", sql.split("WHERE")[0])
             for r in self.rows:
-                if r["day"] == args[0] and r["entry_t"] == args[1] and r["preset"] == args[2]:
+                if r["day"] == args[0] and r["entry_t"] == args[1] and r["preset"] == args[2] and r["symbol"] == args[3]:
                     r.update({k: args[int(i) - 1] for k, i in sets})
 
 
@@ -224,7 +224,7 @@ def test_an_approved_setting_sends_its_entry_to_telegram_while_it_is_fresh(live,
     assert [sym for _, sym, _ in asyncio.run(sl.alerts(None, at(9, 46)))] == ["NIFTY 50"]
     kind, text, key = sent[0]
     assert kind == "approved" and key.startswith("approved:My setup:NIFTY 50:")
-    assert "APPROVED STRATEGY: My setup" in text and "BUY CE · NIFTY 50" in text and "No real order" in text
+    assert "STRATEGY SIGNAL: My setup" in text and "BUY CE · NIFTY 50" in text and "No real order" in text
     assert asyncio.run(sl.alerts(None, at(9, 55))) == [] and len(sent) == 1                 # too old by then
 
 
@@ -281,7 +281,7 @@ def test_each_approved_strategy_alerts_by_name_and_names_the_ones_that_agree(liv
     got = asyncio.run(sl.alerts(None, at(9, 46)))
     assert sorted(name for name, _, _ in got) == ["A", "B"]
     texts = {k.split(":")[1]: t for _, t, k in sent}
-    assert "APPROVED STRATEGY: A" in texts["A"] and "Also signalled the same way today by: B" in texts["A"]
+    assert "STRATEGY SIGNAL: A" in texts["A"] and "Also signalled the same way today by: B" in texts["A"]
     assert "Also signalled the same way today by: A" in texts["B"]
 
 
@@ -291,12 +291,13 @@ def test_a_single_strategy_saved_by_the_earlier_version_still_loads(live):
     assert [e["name"] for e in s["strategies"]] == ["My setup"] and s["max_open"] == 2 and s["enabled"]
 
 
-def test_only_an_approved_strategy_alerts_and_it_alerts_stocks_and_the_nifty(live, monkeypatch):
+def test_by_default_the_nifty_alerts_every_strategy_and_a_stock_only_the_approved_ones(live, monkeypatch):
     _, state = live
     state["saved"] = two(approved=False)
     state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
-    sent = approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
-    assert asyncio.run(sl.alerts(None, at(9, 46))) == [] and sent == []               # only picked: nothing is sent
+    approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
+    got = asyncio.run(sl.alerts(None, at(9, 46)))
+    assert sorted({sym for _, sym, _ in got}) == ["NIFTY 50"]
     state["saved"] = two(approved=True)
     got = asyncio.run(sl.alerts(None, at(9, 46)))
     assert sorted({sym for _, sym, _ in got}) == ["NIFTY 50", "RELIANCE"]
@@ -315,14 +316,62 @@ def test_the_scanner_call_follows_the_picked_strategies(live, monkeypatch):
     assert r["call"] == "WAIT" and r["confidence"] == 0
 
 
-def test_a_picked_but_unapproved_strategy_confirms_nothing(live, monkeypatch):
+def per_symbol(**reliance):
+    return {"RELIANCE": {"strategies": ["B"], "paper": True, "alert": True, "lots": 3, "max_trades": 1, **reliance},
+            "NIFTY": {"strategies": [], "paper": False, "alert": False, "lots": None, "max_trades": None}}
+
+
+def stock_hooks(monkeypatch, state):
+    contracts = {u: [{"type": t, "expiry": "10Nov2026", "strike": k, "symbol": f"{u}10NOV26{k}{t}"} for t in ("CE", "PE")] for u, k in (("NIFTY", 25000), ("RELIANCE", 100))}
+    monkeypatch.setitem(cs.hooks, "lot", lambda u: {"NIFTY": 75, "RELIANCE": 500}.get(u))
+    monkeypatch.setitem(cs.hooks, "contracts", lambda u: contracts[u])
+
+    async def settings(_pool):
+        return {"enabled": True, "universe": ["RELIANCE"]}
+    monkeypatch.setattr(autotrader, "load_settings", settings)
+
+    async def candles(symbol, tf):
+        return state["candles"]
+    monkeypatch.setitem(sl.hooks, "candles", candles)
+
+    async def get_setting(_pool, key, default=""):
+        return json.dumps(state["symbols"] if key == sl.SYMBOLS_KEY else state["saved"])
+    monkeypatch.setattr(auth, "get_setting", get_setting)
+
+
+def test_a_stock_trades_its_own_strategies_with_its_lots_and_the_nifty_switched_off_does_not(live, monkeypatch):
     pool, state = live
-    state["saved"] = two(approved=False)
-    approve(monkeypatch, state, universe=("NIFTY 50", "RELIANCE"))
-    asyncio.run(sl.load(pool))
+    state["saved"], state["symbols"] = two(approved=False), per_symbol()
     state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    stock_hooks(monkeypatch, state)
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened"]
+    assert [(r["symbol"], r["preset"]) for r in pool.rows] == [("RELIANCE", "B")]
+    assert state["opened"] == [("RELIANCE10NOV26100CE", 1500, 100.0)]
+    assert asyncio.run(sl.tick(pool, at(9, 47))) == []
+
+
+def test_the_symbols_daily_limit_skips_the_second_strategy(live, monkeypatch):
+    pool, state = live
+    state["saved"], state["symbols"] = two(approved=False), per_symbol(strategies=["A", "B"])
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    stock_hooks(monkeypatch, state)
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened", "skipped"]
+    assert "limit is 1" in next(r for r in pool.rows if r["status"] == "SKIPPED")["note"]
+
+
+def test_alerts_and_the_scanner_follow_each_symbols_choice(live, monkeypatch):
+    pool, state = live
+    state["saved"], state["symbols"] = two(approved=True), per_symbol(paper=False)
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    approve(monkeypatch, state, universe=("RELIANCE",))
+    stock_hooks(monkeypatch, state)
+    got = asyncio.run(sl.alerts(None, at(9, 46)))
+    assert [(n, sym) for n, sym, _ in got] == [("B", "RELIANCE")]
+    asyncio.run(sl.load(pool))
+    r = asyncio.run(sl.scan_call("RELIANCE", at(9, 46)))
+    assert r["call"] == "BUY CE" and r["note"] == "Confirmed by B"
     assert asyncio.run(sl.scan_call("NIFTY 50", at(9, 46)))["call"] == "WAIT"
-    assert asyncio.run(sl.scan_call("RELIANCE", at(9, 46)))["call"] == "WAIT"
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == []
 
 
 def test_the_auto_trader_does_not_order_a_strategy_confirmed_call():

@@ -261,7 +261,7 @@
           <label class="as-check" style="margin-bottom:8px"><span>Place the paper trades automatically (virtual money)</span><input id="cpr-paper" type="checkbox"></label>
           <div id="cpr-levels" style="margin:8px 0"></div>
           <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Symbol · side</th><th>Price in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
         </div>
         <div class="card mb12" id="trend-card">
           <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
@@ -979,7 +979,7 @@
       <section class="tab-pane" id="tab-paper">
 
         <div class="card mb12" id="strat-card" data-fold="strategy">
-          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">Nifty · paper only</span></div>
+          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">paper only</span></div>
           <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Pick which strategies the auto paper-trading switch below runs: the installed CPR sweep, or one or more of your saved Backtest settings on the live Nifty candles, all at once (virtual money, the same engine as the backtest, so the trades match the chart).
             Saved settings must use 5-minute candles with the sector check off. A saved setting is copied when you add it: save a change, then add it again to use it. While any is running it replaces the CPR sweep in the auto-trader; the CPR sweep card on the Nifty page keeps its own switch. How many may be open at once is set on the Backtest page.</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
@@ -988,6 +988,8 @@
           </div>
           <div id="strat-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"></div>
           <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:4px">Per symbol (the Nifty and your scan list): tick its strategies, then Paper (buys the at-the-money CE or PE) and Alert (Telegram). Lots left empty: the strategy's own on the Nifty, 1 on a stock.</div>
+          <div class="tbl-wrap" style="max-height:320px;overflow:auto;margin-bottom:10px"><table class="dtbl"><thead><tr><th>Symbol</th><th>Strategies</th><th>Paper</th><th>Alert</th><th>Lots</th><th>Max trades / day</th></tr></thead><tbody id="strat-symbols"></tbody></table></div>
           <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
         </div>
         <!-- ORDER ENTRY PANEL -->
@@ -1221,7 +1223,7 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="pm-send">Send now</button></label>
               <pre id="pm-text" class="sc-s" style="display:none;white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0 8px"></pre>
               <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 1-minute candles; paused while a strategy is approved)</label>
-              <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of the approved strategies (your scan list: stocks and indices)</label>
+              <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of each symbol's strategies (chosen on the Paper Trading page)</label>
               <label class="nf-check"><input type="checkbox" id="nf-results"> Result of each signal: target hit or stop-loss hit, and a closing summary with the pending ones (15:25)</label>
               <label class="nf-check"><input type="checkbox" id="nf-trend"> Nifty heavyweights trend at 9:00 and 9:45 on trading days</label>
               <label class="nf-check"><input type="checkbox" id="nf-week52"> Evening 52-week high / low lists (after the 18:30 Screener run)</label>
