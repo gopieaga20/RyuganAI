@@ -11,7 +11,7 @@ import { BacktestChart } from './backtest-chart.js';
 export { formProblem };
 const SLTP_IDS = { smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
-  trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
+  trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap', reject_on: 'cbt-reject-on', reject_near: 'cbt-reject-near',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
   late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
@@ -76,6 +76,7 @@ function showSltp() {
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}`).disabled = !$(`cbt-rules-${r}-on`).checked;       // an off rule keeps its number but ignores it
   for (const e of document.querySelectorAll('.cbt-near')) e.style.display = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes(strat) ? '' : 'none';
   $('cbt-near-pts').disabled = !$('cbt-near-on').checked;
+  $('cbt-reject-near').disabled = !$('cbt-reject-on').checked;
   for (const id of ['cbt-r2-on', 'cbt-flat-on']) $(id).style.display = ab ? 'none' : '';      // no switch to show when the strategy has them always on
   $('cbt-r2-pts').disabled = !ab && !$('cbt-r2-on').checked;
   for (const id of ['cbt-flat-near', 'cbt-flat-move']) $(id).disabled = !ab && !$('cbt-flat-on').checked;
@@ -198,6 +199,7 @@ function applyState(s) {
   const put = (id, v) => { if (v !== undefined && v !== null && $(id)) setField(id, v); };
   put('cbt-spread', s.spread_pct); put('cbt-lots', s.lots); put('cbt-lot-qty', s.lot_qty); put('cbt-tf', s.tf); put('cbt-strategy', s.strategy);
   for (const [k, id] of Object.entries(SLTP_IDS)) put(id, s[k]);                 // the unit too: the numbers were saved in that unit
+  put('cbt-reject-on', !!s.reject_on);                                          // a setting saved without it had no such exit
   unitNow = $('cbt-unit').value;
   wasSr = isSr($('cbt-strategy').value);
   showSltp(); showUnit();
@@ -444,7 +446,7 @@ export function initBacktest() {
   $('cbt-csv').onclick = csv;
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;
-  $('cbt-near-on').onchange = showSltp;
+  $('cbt-near-on').onchange = $('cbt-reject-on').onchange = showSltp;
   $('cbt-r2-on').onchange = $('cbt-flat-on').onchange = showSltp;
   $('cbt-strategy').onchange = () => {                            // the VWAP strategy starts with its own stop, the CPR sweep with the sweep's
     const vw = $('cbt-strategy').value !== 'cpr';

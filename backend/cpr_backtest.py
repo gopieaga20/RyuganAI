@@ -141,6 +141,8 @@ class Settings:
     trail_mode: str = "none"          # none | breakeven | trail
     trail_trigger: float = 40.0
     trail_gap: float = 30.0
+    reject_on: bool = False           # leave at a candle's close when price is rejected at a resistance (CE) / support (PE) ahead of the entry (rejected())
+    reject_near: float = 10.0         # ... the candle has to come this close to the level
     entry: str = "signal"             # signal (the strategy: next candle) | rejection (wait for a rejection of the CPR) | structure (HL / LH)
     rej_wait: int = 12
     rej_wick: float = 1.0
@@ -251,6 +253,28 @@ def sr_target(entry: float, d: int, prices: list, least: float, most: float) -> 
     """The fixed target (`most` price units from the entry), or the nearest support / resistance before it that is at least `least` away."""
     ahead = [x for x in prices if least <= d * (x - entry) < most]
     return (min(ahead) if d > 0 else max(ahead)) if ahead else entry + d * most
+
+
+def rejection_levels(sessions: list, prev_day: list, levels: Optional[dict]):
+    """levels_at(t): the resistances / supports known at time t: the previous day's high / low, the swings of the 15-minute candles over by then, and R1 / S1 / R2 / S2."""
+    import vwap_sr                                                           # it imports this module
+    bar = min((b["t"] - a["t"] for a, b in zip(sessions, sessions[1:]) if b["t"] > a["t"]), default=60)
+    turned = vwap_sr.turning(sessions, prev_day, bar)
+    pivots = []
+    if levels:
+        rng = levels["pdh"] - levels["pdl"]
+        pivots = [levels["r1"], levels["s1"], levels["pivot"] + rng, levels["pivot"] - rng]
+    return lambda t: turned(t) + pivots
+
+
+def rejected(c: dict, d: int, level: float, near: float) -> bool:
+    """Was price turned back at `level` by this candle (d +1: a resistance above a CE, -1: a support below a PE)? It came within `near` of the level (or went
+    through it), closed back on the entry's side, and either left a wick at least as long as its body there or closed against the trade."""
+    far = c["h"] if d > 0 else c["l"]
+    if d * (far - level) < -near or d * (c["c"] - level) >= 0:
+        return False
+    wick = far - max(c["o"], c["c"]) if d > 0 else min(c["o"], c["c"]) - far
+    return d * (c["c"] - c["o"]) < 0 or wick >= abs(c["c"] - c["o"])
 
 
 def target(entry: float, d: int, stop: float, und: str, levels: Optional[dict], cfg: Settings, recent: Optional[list] = None) -> Optional[float]:
@@ -756,6 +780,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             else:
                 exit_px, exit_c, why = None, None, None
                 cur = stop                                                        # the live stop, moved by the trailing rule
+                near = cfg.reject_near * k
+                levels_at = rejection_levels([c for x in days[max(0, k_day - 4): k_day + 1] for c in by[x]], by[days[k_day - 1]] if k_day else [], r["levels"]) if cfg.reject_on else None
                 for c in nxt:
                     if _minute(c) >= cs.EXIT_MIN:
                         exit_px, exit_c, why = c["o"], c, "15:15"
@@ -771,6 +797,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                         break
                     if flips.get(c["t"]) == -d:                                         # a valid opposite VWAP cross: out at its close
                         exit_px, exit_c, why = c["c"], c, "VWAP flip"
+                        break
+                    if levels_at and any(d * (x - entry) > near and rejected(c, d, x, near) for x in levels_at(c["t"])):
+                        exit_px, exit_c, why = c["c"], c, "Rejected"
                         break
                     cur = trailed(cur, entry, d, best, k, cfg)
                 if exit_px is None:
@@ -880,6 +909,8 @@ class BacktestReq(BaseModel):
     trail_mode: Literal["none", "breakeven", "trail"] = "none"
     trail_trigger: float = Field(default=40.0, gt=0, le=5000)
     trail_gap: float = Field(default=30.0, gt=0, le=5000)
+    reject_on: bool = False
+    reject_near: float = Field(default=10.0, ge=0, le=1000)
     entry: Literal["signal", "rejection", "structure"] = "signal"
     rej_wait: int = Field(default=12, ge=1, le=60)
     rej_wick: float = Field(default=1.0, ge=0, le=10)

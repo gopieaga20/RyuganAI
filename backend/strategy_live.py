@@ -5,7 +5,7 @@ later changes nothing until it is picked again. While one is picked, the auto-tr
 module trades instead, whenever the auto paper-trading switch is on. Every 30 seconds in market hours the backtest engine itself (cpr_backtest.simulate) replays today's 5-minute candles, the forming one
 included, so a live trade is the trade the chart and the backtest show. A trade the engine has opened that is not in strat_trades yet is entered as an
 at-the-money option (1 lot x lots) at the live price; a trade the engine has closed is closed the same way. Rules:
-  - the signal candle must have closed (a forming candle never makes a signal); an exit by a candle's close (VWAP flip) waits for that candle to close;
+  - the signal candle must have closed (a forming candle never makes a signal); an exit by a candle's close (VWAP flip, rejection) waits for that candle to close;
   - an entry found more than ~1.5 candles after its candle started (the app was not running) is recorded as MISSED, not entered late;
   - 5-minute candles only, no sector check (both need data the live loop does not fetch); still open at 15:15 -> square-off.
 The CPR sweep paper test (cpr_sweep.py) keeps running on its own switch; the two can hold a position at the same time.
@@ -187,7 +187,7 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
         if t["signal_t"] == forming:
             continue
         end = t["why"] == "end of data"
-        flip = t["why"] == "VWAP flip" and t["exit_t"] == forming                  # decided by a close that has not happened yet
+        flip = t["why"] in ("VWAP flip", "Rejected") and t["exit_t"] == forming                  # decided by a close that has not happened yet
         out.append({**t, "open": end or flip, "final": not (end or flip)})
     return out
 
