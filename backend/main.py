@@ -925,7 +925,7 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
-cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.active_cfg,
+cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs,
                           contracts=lambda u: get_option_contracts(u))
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)

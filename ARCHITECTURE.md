@@ -286,6 +286,9 @@ Each symbol (the Nifty and the scan list) has its own strategies (any saved Back
 ## Smart Money Concepts + VWAP (backend/smc.py)
 Strategy "smc": internal structure (5-candle pivots) and order blocks ported from LuxAlgo's Smart Money Concepts script (**CC BY-NC-SA 4.0: non-commercial use only**, attribution in the file). Entry `smc_entry`: CHoCH, CHoCH + BOS, or an order-block retest; a CE only above the session VWAP, a PE below. Stop "rule" = `smc_buffer` beyond the order block / last pivot; default target 2x the risk. Structure is read from 5 sessions, the same in the backtest and live.
 
+## Day levels and strategy signals on the charts (`premarket.day_levels`, `frontend/js/day-levels.js`)
+Pivots (S2, S1, P, R1, R2) come from the last daily candle before today. The 08:45 report is followed by a "STOCK LEVELS" message for every watchlist stock. `GET /api/cpr/history` returns them as `today`, with the trades of the symbol's strategies (`strategy_live.chart_runs`: chosen for it, else the approved ones; Nifty with none: CPR sweep). The Dashboard and Option chain charts draw today's lines only (bar replay: the replayed day's) and an arrow per signal; the CE / PE charts get their own side's arrows.
+
 ## Order block + FVG + liquidity (`backend/liquidity.py`, strategy `liq`)
 Sweep of untouched liquidity (previous day's high / low, 3-candle swings), a displacement leaving a fair value gap (optionally breaking structure), entry on the return to the gap or order block; stop beyond the sweep, target the next untouched liquidity at least 1x the risk away, else `target_rr` x. Settings `liq_*`. PE is the mirrored candles through the same code.
 

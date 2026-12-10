@@ -162,11 +162,12 @@ def approved() -> bool:
 vwap_sr.hooks["approved"] = approved
 
 
-async def active_cfg(pool) -> Optional[tuple]:
-    """(name, Settings) of the first running strategy, for the chart; None when off."""
-    if not _active["loaded"]:
-        await load(pool)
-    return (_active["list"][0]["name"], _active["list"][0]["settings"]) if _active["list"] else None
+async def chart_runs(pool, und: str) -> list:
+    """[(name, Settings, candle minutes)] of the strategies one symbol's charts show: the ones chosen for it (a stock: the approved ones unless changed)."""
+    s = await load(pool)
+    symbol = NIFTY_SYMBOL if und == UNDERLYING else und
+    chosen = symbol_cfg(symbol, s["strategies"], s["symbols"])["strategies"]
+    return [(e["name"], e["settings"], e["tf"]) for e in s["strategies"] if e["name"] in chosen and pickable(e, und)]
 
 
 def _plain(r) -> dict:

@@ -10,12 +10,13 @@ import { CHART_TF } from './timeframes.js';
 import { attachDrawing } from './draw-tools.js';
 import { tradeMarks, createTradeLayer } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
+import { createLevelLines, levelsOfDay, signalMarks } from './day-levels.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
 export const CHART_OVERLAYS = [
   { id: 'cpr',    label: 'CPR + pivot',       on: true },
-  { id: 'levels', label: 'R1/S1 + prev H/L',  on: true },
+  { id: 'levels', label: 'R1/R2, S1/S2 + prev H/L', on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
   { id: 'trades', label: 'Trades',           on: true },
   { id: 'vol',    label: 'Volume',            on: true },
@@ -25,7 +26,7 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 
 export const ChartView = (() => {
   let main = null, el = null;
-  let candleS = null, volS = null, drawing = null;
+  let candleS = null, volS = null, drawing = null, dayLines = null;     // dayLines: today's S2, S1, P, R1, R2
   let lv = {};                   // CPR level line series (step lines, one value per session)
   let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
   let unsub = null, loadSeq = 0, onData = null;
@@ -84,11 +85,12 @@ export const ChartView = (() => {
     candleS = main.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     volS = main.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
     tradeLayer = createTradeLayer(main);
+    dayLines = createLevelLines(candleS);
     main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     const step = (color, width = 1, style = 0) => main.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     lv = {
-      top: step('rgba(167,139,250,.95)', 2), bottom: step('rgba(167,139,250,.95)', 2), pivot: step('rgba(251,191,36,.9)', 1, 2),
-      r1: step('rgba(74,222,128,.55)', 1, 2), s1: step('rgba(248,113,113,.55)', 1, 2), pdh: step('rgba(74,222,128,.9)', 1), pdl: step('rgba(248,113,113,.9)', 1),
+      top: step('rgba(167,139,250,.95)', 2), bottom: step('rgba(167,139,250,.95)', 2),
+      pdh: step('rgba(74,222,128,.9)', 1), pdl: step('rgba(248,113,113,.9)', 1),
       vwap: main.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       stop: main.addLineSeries({ color: 'rgba(239,83,80,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
     };
@@ -104,7 +106,7 @@ export const ChartView = (() => {
       const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
   }
@@ -112,8 +114,10 @@ export const ChartView = (() => {
   function drawCpr(cs) {
     const o = state.overlays, map = state.cpr?.byDay;
     const fill = (key, on) => lv[key].setData(on && map ? cs.map(c => { const L = map.get(dayOf(c))?.levels; return L && Number.isFinite(L[key]) ? { time: t(c), value: L[key] } : { time: t(c) }; }) : []);
-    fill('top', o.cpr); fill('bottom', o.cpr); fill('pivot', o.cpr);
-    fill('r1', o.levels); fill('s1', o.levels); fill('pdh', o.levels); fill('pdl', o.levels);
+    fill('top', o.cpr); fill('bottom', o.cpr); fill('pdh', o.levels); fill('pdl', o.levels);
+    // one day's pivots only: today's, or in bar replay the day being replayed
+    const day = !state.cpr ? null : replay.on && cs.length ? levelsOfDay(map.get(dayOf(cs[cs.length - 1]))?.levels) : state.cpr.today;
+    dayLines.draw(day, { pivot: o.cpr, levels: o.levels });
     if (o.vwap && state.tf.intraday && cs.length) { const v = vwapIst(cs); lv.vwap.setData(cs.map((c, i) => (Number.isFinite(v[i]) ? { time: t(c), value: v[i] } : { time: t(c) }))); }
     else lv.vwap.setData([]);
     // each trade's stop, from entry to exit (gaps between trades)
@@ -157,6 +161,7 @@ export const ChartView = (() => {
     candleS.setData([]); volS.setData([]);
     for (const k of Object.keys(lv)) lv[k].setData([]);
     tradeLayer.clear();
+    dayLines.clear();
     candleS.setMarkers([]);
     idxByTime = new Map();
     updateLegend(-1);
@@ -202,15 +207,13 @@ export const ChartView = (() => {
     const cs = cur(), marks = [];
     if (state.overlays.trades && state.cpr) {
       const last = cs.length ? cs[cs.length - 1].ts : 0;
+      marks.push(...signalMarks(state.cpr.trades, cs));
       for (const tr of state.cpr.trades) {
-        const a = at(cs, tr.signal_t * 1000);
-        if (a < 0) continue;
         const ce = tr.dir > 0;
-        marks.push({ time: t(cs[a]), position: ce ? 'belowBar' : 'aboveBar', shape: ce ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', text: `${state.cpr.strategy ? 'STRAT' : 'CPR'} ${ce ? 'CE' : 'PE'}`, size: 2 });
         if (tr.exit_t * 1000 > last) continue;                           // in replay: the exit has not happened yet
         const b = at(cs, tr.exit_t * 1000);
         if (b >= 0) marks.push({ time: t(cs[b]), position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#3ddc97' : '#ff6b6b',
-          text: `${tr.why === '15:15' ? 'exit' : tr.why === 'Target' ? 'TP' : 'SL'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });
+          text: `${tr.why === 'Target' ? 'TP' : /^(SL|Trail)/.test(tr.why) ? 'SL' : 'exit'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });
       }
     }
     for (const m of autoMarks) {

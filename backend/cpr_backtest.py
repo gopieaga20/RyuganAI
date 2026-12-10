@@ -883,18 +883,31 @@ async def _candles(sym: str, days: int, interval: str = "5m") -> list:
 
 @router.get("/history")
 async def history(symbol: str, request: Request, days: int = 10):
-    """Each session's CPR levels and the strategy's trade, for the chart. days = calendar days of 5-minute candles (max 60)."""
+    """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (the CPR sweep on the Nifty
+    when none is chosen). days = calendar days of candles (max 60)."""
+    import premarket
     days = max(3, min(60, days))
     und = autotrader.underlying_of(symbol) or symbol.strip().upper()
     candles = await _candles(symbol, days + 5)
     if not candles:
         raise HTTPException(status_code=503, detail=f"No 5-minute candles for {symbol}")
     lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
-    active = await hooks["active"](request.app.state.pool) if hooks["active"] and und == cs.UNDERLYING and getattr(request.app.state, "pool", None) else None
-    r = simulate(candles, und, lot, cfg=active[1] if active else None)         # the Nifty chart shows the running saved strategy, else the CPR sweep
-    if und != cs.UNDERLYING:                                               # the strategy trades the Nifty only: levels yes, trades no
+    contract = autotrader.underlying_from_contract(symbol.replace(" ", "")) is not None          # an option's own chart: levels only
+    pool = getattr(request.app.state, "pool", None)
+    runs = await hooks["active"](pool, und) if hooks["active"] and pool and not contract else []
+    r = simulate(candles, und, lot)
+    if runs:
+        trades, by_tf = [], {5: candles}
+        for name, cfg, tf in runs:
+            if tf not in by_tf:
+                by_tf[tf] = await _candles(symbol, days + 5, f"{tf}m")
+            got = await asyncio.to_thread(simulate, by_tf[tf], und, lot, 0.0, None, None, cfg) if by_tf[tf] else {"trades": []}
+            trades += [{**t, "strategy": name} for t in got["trades"]]
+        r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": sorted(trades, key=lambda t: t["signal_t"])}
+    elif und != cs.UNDERLYING or contract:                                 # the CPR sweep trades the Nifty only: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
-    return {"symbol": symbol, "strategy": active[0] if active else None, **r}
+    today = await premarket.day_levels(price_symbol(symbol), autotrader.now_ist().date(), hooks["history"])
+    return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "today": today, **r}
 
 
 class BacktestReq(BaseModel):

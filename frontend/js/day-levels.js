@@ -1,0 +1,53 @@
+'use strict';
+/* The day's pivot lines (S2, S1, P, R1, R2, the same numbers as the pre-market message) and the strategy signals, for the Dashboard and Option chain charts.
+   The lines are for one day only: each draw removes the ones before, so yesterday's never stay. Lines you draw yourself (draw-tools.js) are not touched.
+   Data from GET /api/cpr/history ({today: {date, P, R1, S1, R2, S2}, trades: [{strategy, signal_t, dir, ...}]}). Pure functions first (tested). */
+import { candleAt } from './trade-marks.js';
+
+const IST_SHIFT = 19800;
+const GREEN = '#4ade80', RED = '#f87171', AMBER = '#fbbf24';
+
+/** [{price, title, color}] of the lines to draw. show: {pivot, levels}. */
+export function dayLevelLines(levels, show = { pivot: true, levels: true }) {
+  if (!levels) return [];
+  return [['R2', GREEN, show.levels], ['R1', GREEN, show.levels], ['P', AMBER, show.pivot], ['S1', RED, show.levels], ['S2', RED, show.levels]]
+    .filter(([k, , on]) => on && Number.isFinite(levels[k]))
+    .map(([k, color]) => ({ price: levels[k], title: k, color }));
+}
+
+/** The same lines for a past day, from the chart's per-day levels (bar replay). */
+export function levelsOfDay(L) {
+  if (!L) return null;
+  const range = L.pdh - L.pdl;
+  return { P: L.pivot, R1: L.r1, S1: L.s1, R2: L.pivot + range, S2: L.pivot - range };
+}
+
+/** An arrow at each signal's candle. dir: 1 = CE signals only, -1 = PE only, 0 = both. */
+export function signalMarks(trades, candles, dir = 0) {
+  if (!Array.isArray(trades) || !candles.length) return [];
+  const out = [];
+  for (const t of trades) {
+    if (dir && t.dir !== dir) continue;
+    const a = candleAt(candles, t.signal_t * 1000);
+    if (a < 0) continue;
+    const ce = t.dir > 0, name = String(t.strategy || 'CPR');
+    // on an option's own chart the signal means "buy this", so the arrow points up under the candle
+    const up = dir ? true : ce;
+    out.push({ time: candles[a].ts / 1000 + IST_SHIFT, position: up ? 'belowBar' : 'aboveBar', shape: up ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', size: 2,
+      text: `${name.length > 14 ? `${name.slice(0, 13)}…` : name} ${ce ? 'CE' : 'PE'}` });
+  }
+  return out.sort((x, y) => x.time - y.time);
+}
+
+/** The price lines on one candle series. */
+export function createLevelLines(series) {
+  let made = [];
+  const clear = () => { for (const l of made) series.removePriceLine(l); made = []; };
+  return {
+    clear,
+    draw(levels, show) {
+      clear();
+      made = dayLevelLines(levels, show).map(x => series.createPriceLine({ price: x.price, color: x.color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: x.title }));
+    },
+  };
+}

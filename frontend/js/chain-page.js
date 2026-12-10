@@ -10,8 +10,9 @@ import { computeChainStats } from './option-chain.js';
 import { attachDrawing } from './draw-tools.js';
 import { _toYahooSym } from './market-data.js';
 import { chainList, atmStrike, followStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
-import { tradeMarks, createTradeLayer } from './trade-marks.js';
+import { tradeMarks, createTradeLayer, mergeMarkers } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
+import { createLevelLines, signalMarks } from './day-levels.js';
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -19,12 +20,13 @@ const IST_SHIFT = 19800;
 const TF = { '1m': '5d', '5m': '5d', '15m': '1mo', '1h': '3mo', '1d': '6mo' };
 const LIVE_MS = 3000;             // chain prices: two Angel quote calls a time
 const CANDLE_MS = 30000;          // candle history is slower and more tightly rate-limited
+const HIST_MS = 60000;            // the day's pivots and the strategy signals of the symbol
 const TF_MIN = { '1m': 1, '5m': 5, '15m': 15, '1h': 60, '1d': 1440 };
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 const num = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const pct = v => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : '--');
 
-const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null, trades: [] };
+const state = { und: 'NIFTY', expiry: null, strike: null, tf: '5m', data: null, trades: [], hist: null };     // hist: {und, at, today, trades}
 const charts = {};            // { U (the stock / index): {chart, candle, vol, vwap, symbol}, CE: {...}, PE: {...} }
 let started = false, chainSeq = 0, polling = false, candlesAt = 0;
 const candleSeq = { U: 0, CE: 0, PE: 0 };
@@ -140,7 +142,7 @@ function makeChart(side) {
   chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
-  return { chart, candle, vol, vwap, trade: createTradeLayer(chart), candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
+  return { chart, candle, vol, vwap, trade: createTradeLayer(chart), lines: side === 'U' ? createLevelLines(candle) : null, candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
 }
 
 /** Your paper trades on one chart: entry, exit and the stop / target lines on a contract's chart; marks on the underlying's (trade-marks.js). */
@@ -150,7 +152,26 @@ function paintTrades(side) {
   const sym = side === 'U' ? undName() : (c.symbol || '').split('|')[0];
   const tm = sym && c.candles.length ? tradeMarks(state.trades, sym, c.candles) : { markers: [], segments: [] };
   c.trade.draw(tm.segments);
-  c.candle.setMarkers(tm.markers);
+  // the symbol's strategy signals: both sides on its own chart, the CE ones on the CE chart, the PE ones on the PE chart (intraday only)
+  const hist = state.hist?.und === state.und && state.tf !== '1d' ? state.hist : null;
+  const signals = hist && c.candles.length ? signalMarks(hist.trades, c.candles, side === 'U' ? 0 : side === 'CE' ? 1 : -1) : [];
+  c.candle.setMarkers(mergeMarkers(tm.markers, signals));
+  c.lines?.draw(hist && c.candles.length ? hist.today : null);
+}
+
+/** The day's pivots and the strategy signals of the picked symbol. */
+async function loadHistory() {
+  const und = state.und, had = state.hist;
+  if (had?.und === und && Date.now() - had.at < HIST_MS) return;
+  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [] };
+  try {
+    const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (state.und !== und) return;
+    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [] };
+    for (const side of ['U', 'CE', 'PE']) paintTrades(side);
+  } catch { /* the candles still show */ }
 }
 
 async function refreshTrades() {
@@ -195,6 +216,7 @@ async function loadChart(side, symbol, quiet) {
   c.candles = candles;
   paintTrades(side);
   refreshTrades();
+  loadHistory();
   if (!same) {                                   // another contract trades at another price: show its latest bars at its own scale
     const bars = Math.min(180, Math.max(60, Math.round($(`och-chart-${id}`).clientWidth / 6)));      // as many as the chart's width keeps readable
     c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - bars), to: candles.length + 4 });

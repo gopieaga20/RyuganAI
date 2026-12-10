@@ -21,6 +21,7 @@ import notify
 router = APIRouter(prefix="/api/premarket")
 SEND_HOUR, SEND_MINUTE = 8, 45
 MAX_LEN = 3900                                   # Telegram's limit is 4096 characters
+PACE = 0.4                                       # seconds between two stocks' candle requests
 hooks: dict = {"news": None}                     # main.py sets it to get_news (async (q, limit) -> {"headlines": [...]})
 
 # overnight markets used for the gap estimate: (label, Yahoo symbol, weight)
@@ -33,6 +34,63 @@ def pivots(h: float, l: float, c: float) -> dict:
     """Classic floor pivots from the previous session."""
     p = (h + l + c) / 3
     return {"P": p, "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + (h - l), "S2": p - (h - l)}
+
+
+_levels_cache: dict = {}                         # (symbol, day) -> levels: they do not change during the day
+
+
+async def day_levels(price_sym: str, today: dt.date, history: Callable) -> Optional[dict]:
+    """Today's pivots of one symbol from its last session before `today`: {date, h, l, c, P, R1, S1, R2, S2}, or None. history: (symbol, days, "1d") -> candles."""
+    key = (price_sym, today)
+    if key not in _levels_cache:
+        try:
+            rows = await history(price_sym, 15, "1d") or []
+        except Exception as e:
+            print(f"[WARN] day levels {price_sym}: {e}")
+            rows = []
+        done = [r for r in rows if dt.datetime.fromtimestamp(r["t"], autotrader.IST).date() < today]
+        if not done:
+            return None
+        r = done[-1]
+        for old in [k for k in _levels_cache if k[1] != today]:
+            del _levels_cache[old]
+        _levels_cache[key] = {"date": dt.datetime.fromtimestamp(r["t"], autotrader.IST).strftime("%d %b"), "h": r["h"], "l": r["l"], "c": r["c"], **pivots(r["h"], r["l"], r["c"])}
+    return _levels_cache[key]
+
+
+async def watchlist_levels(pool, today: dt.date) -> list:
+    """[(symbol, levels or None)] for every stock of the watchlist (the Nifty and Bank Nifty are in the main report)."""
+    import cpr_backtest as cb
+    try:
+        universe = (await autotrader.load_settings(pool)).get("universe") or []
+    except Exception as e:
+        print(f"[WARN] premarket watchlist: {e}")
+        return []
+    out = []
+    for name in universe:
+        und = autotrader.underlying_of(name)
+        if und in (None, "NIFTY", "BANKNIFTY") or und in [s for s, _ in out]:
+            continue
+        got = await day_levels(cb.price_symbol(und), today, cb.hooks["history"]) if cb.hooks["history"] else None
+        out.append((und, got))
+        await asyncio.sleep(PACE)                                            # the broker limits candle requests
+    return out
+
+
+def levels_messages(rows: list, today: dt.date) -> list:
+    """The watchlist's pivots as one or more messages, each within Telegram's limit."""
+    if not rows:
+        return []
+    head = f"STOCK LEVELS · {today:%a %d %b %Y}"
+    blocks = [f"{s}: n/a" if not x else
+              f"{s} · close {_f(x['c'])} ({x['date']})\n  S2 {_f(x['S2'], 1)} · S1 {_f(x['S1'], 1)} · P {_f(x['P'], 1)} · R1 {_f(x['R1'], 1)} · R2 {_f(x['R2'], 1)}" for s, x in rows]
+    out, text = [], head
+    for b in blocks:
+        if len(text) + len(b) + 1 > MAX_LEN:
+            out.append(text)
+            text = head + " (continued)"
+        text += "\n" + b
+    return out + [text]
 
 
 def gap_estimate(moves: dict) -> dict:
@@ -306,7 +364,11 @@ async def daily(pool, today: dt.date) -> str:
     ok, note = await should_send(today)
     if not ok:
         return daily_jobs.HOLIDAY
-    return await notify.report(pool, "premarket", build_report(await collect(pool, today, note)))
+    result = await notify.report(pool, "premarket", build_report(await collect(pool, today, note)))
+    if result == daily_jobs.SENT:                                             # a retry of a failed report sends both again
+        for text in levels_messages(await watchlist_levels(pool, today), today):
+            await notify.report(pool, "premarket", text)
+    return result
 
 
 async def premarket_loop(pool) -> None:
