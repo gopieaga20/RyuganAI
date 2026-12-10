@@ -3,13 +3,13 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide, SR_SETTINGS, isSr, liveProblem } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, isSr, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -87,7 +87,7 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-trend')) e.style.display = trend ? '' : 'none';
   const simple = $('cbt-strategy').value === 'vwap_simple';          // breakout + follow-through: only the wait and the CPR gap
   for (const e of document.querySelectorAll('.cbt-simple')) e.style.display = simple ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend && !isSr($('cbt-strategy').value) ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend && !isSr($('cbt-strategy').value) && $('cbt-strategy').value !== 'smc' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
   const sr = isSr($('cbt-strategy').value);                          // its two rules: no entry options of the other strategies
@@ -95,9 +95,11 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-sr')) e.style.display = sr ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-sr-stock')) e.style.display = stockSr ? '' : 'none';
   if (stockSr) $('cbt-sr-rules').closest('.fg').style.display = 'none';       // Rule 1 only
-  for (const id of ['cbt-stop-mode', 'cbt-target-mode']) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !sr; }
+  const smc = $('cbt-strategy').value === 'smc';
+  for (const e of document.querySelectorAll('.cbt-smc')) e.style.display = smc ? '' : 'none';
+  for (const [id, own] of [['cbt-stop-mode', sr || smc], ['cbt-target-mode', sr]]) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !own; }
   for (const id of ['cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room']) $(id).closest('.fg').style.display = sr ? 'none' : '';
-  const ve = $('cbt-vwap-entry').value, en = early || trend || sr ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
+  const ve = $('cbt-vwap-entry').value, en = early || trend || sr || smc ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
 }
@@ -151,17 +153,24 @@ function resetSltp() {                                   // the live rules, show
   for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
   srSettings(); showSltp(); showUnit();
 }
-let wasSr = false;
+let wasSr = false, wasSmc = false;
 /** The Option chain tab's candles: 1-minute for VWAP + support / resistance, else 5-minute. */
 const optionTf = () => isSr($('cbt-strategy').value) ? '1' : '5';
 /** Picking VWAP + support / resistance sets its own stop, target, trades a day and last time; leaving it puts the usual ones back. */
 function srSettings() {
   const sr = isSr($('cbt-strategy').value);
+  if (wasSmc && $('cbt-strategy').value !== 'smc' && !sr) {              // leaving Smart Money Concepts: the usual settings again
+    setField('cbt-stop-mode', $('cbt-strategy').value !== 'cpr' ? 'vwap' : 'sweep'); setField('cbt-target-mode', SLTP_DEFAULTS.target_mode);
+    setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-room', SLTP_DEFAULTS.room_min);
+  }
+  wasSmc = $('cbt-strategy').value === 'smc';
+  if (wasSmc) for (const [k, v] of Object.entries(SMC_SETTINGS)) setField(SLTP_IDS[k], v);
+  if (wasSmc) $('cbt-tf').value = '5';
   if (sr) {
     for (const [k, v] of Object.entries(SR_SETTINGS)) setField(SLTP_IDS[k], v);
     $('cbt-opt-exits').value = 'strategy';
     $('cbt-tf').value = '1';                                          // the strategy's candles
-  } else if (wasSr) {
+  } else if (wasSr && !wasSmc) {
     const vw = $('cbt-strategy').value !== 'cpr';
     setField('cbt-stop-mode', vw ? 'vwap' : 'sweep'); setField('cbt-target-mode', SLTP_DEFAULTS.target_mode);
     setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-last', SLTP_DEFAULTS.last_signal);
@@ -354,7 +363,7 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check', vwap_sr_stock: 'VWAP + support / resistance for stocks' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
+  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check', vwap_sr_stock: 'VWAP + support / resistance for stocks', smc: 'Smart Money Concepts + VWAP' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [

@@ -76,6 +76,7 @@ from pydantic import BaseModel, Field
 import auth
 import autotrader
 import cpr_sweep as cs
+import smc
 
 router = APIRouter(prefix="/api/cpr")
 hooks: dict = {"history": None, "lot": None, "active": None, "contracts": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
@@ -152,6 +153,8 @@ class Settings:
     sr_target_r: float = 2.0          # vwap_sr_stock: the target is a 15-minute level between 1x and this many times the stop, else this many times the stop
     sr_room: float = 20.0             # vwap_sr target "rule": a 15-minute level at least this far ahead is the target ...
     sr_fixed: float = 100.0           # ... else this many points ahead
+    smc_entry: str = "choch"          # smc (Smart Money Concepts + VWAP, smc.py): choch | all (CHoCH and BOS) | ob (order block retest); stop "rule" = the order block
+    smc_buffer: float = 5.0           # smc: the stop this far beyond the order block / pivot
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -611,7 +614,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc")
         sr = cfg.strategy in ("vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
         stock = cfg.strategy == "vwap_sr_stock"
         simple = cfg.strategy == "vwap_simple"
@@ -634,6 +637,10 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             sigs = [{"t": s["t"], "dir": s["dir"], "close": s["entry"], "vwap": s["vwap"], "rule_stop": s["stop"], "rule_target": s["target"], "sr_rule": s["rule"]}
                     for s in vwap_sr.signals(recent5, und, "1" if stock else cfg.sr_rules, vwap_sr.CPR_NEAR if cfg.strategy == "vwap_sr_cpr" else None, cfg.sr_skip, cfg.sr_room, cfg.sr_fixed,
                                               cfg.sr_floor if stock else 0, cfg.sr_target_r if stock else 0)]
+        elif cfg.strategy == "smc":
+            bars = [c for d in days[max(0, k - smc.DAYS + 1): k + 1] for c in by[d]]
+            ks = scale(und, today[0]["o"], cfg) if today else 1.0
+            sigs = smc.signals(bars, _vwap_line(today, und != cs.UNDERLYING), cfg.smc_entry, cfg.smc_buffer * ks)
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -870,7 +877,9 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc"] = "cpr"
+    smc_entry: Literal["choch", "all", "ob"] = "choch"
+    smc_buffer: float = Field(default=5.0, ge=0, le=500)
     sr_rules: Literal["both", "1", "2"] = "both"
     sr_skip: float = Field(default=0.0, ge=0, le=100)
     sr_floor: float = Field(default=0.3, gt=0, le=5)
@@ -996,7 +1005,9 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
         raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
-    if "rule" in (req.stop_mode, req.target_mode) and req.strategy not in vwap_sr.STRATEGIES:
+    if req.strategy == "smc" and req.target_mode == "rule":
+        raise HTTPException(status_code=422, detail="Smart Money Concepts has no target of its own: pick a multiple of the risk, points or levels.")
+    if (req.stop_mode == "rule" and req.strategy != "smc" or req.target_mode == "rule") and req.strategy not in vwap_sr.STRATEGIES:
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
