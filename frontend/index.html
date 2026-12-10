@@ -980,15 +980,10 @@
 
         <div class="card mb12" id="strat-card" data-fold="strategy">
           <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">paper only</span></div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">Pick which strategies the auto paper-trading switch below runs: the installed CPR sweep, or one or more of your saved Backtest settings on live candles, all at once; then choose them for each symbol in the table below (virtual money, the same engine as the backtest, so the trades match the chart).
-            Saved settings must use 5-minute candles with the sector check off. A saved setting is copied when you add it: save a change, then add it again to use it. While any is running it replaces the CPR sweep in the auto-trader; the CPR sweep card on the Nifty page keeps its own switch. How many may be open at once is set on the Backtest page.</div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-            <select id="strat-preset" style="min-width:260px"></select>
-            <span id="strat-msg" class="muted small"></span>
-          </div>
-          <div id="strat-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">For the Nifty and each stock of your scan list: select one or more of your saved Backtest settings (1, 3 or 5-minute candles, sector check off), then Paper (buys the at-the-money CE or PE with virtual money, when the auto paper-trading switch below is on) and Alert (Telegram).
+            Lots left empty: the strategy's own on the Nifty, 1 on a stock. A saved setting is copied when first selected. While any is selected it replaces the CPR sweep in the auto-trader. How many may be open at once, over all symbols, is set on the Backtest page.</div>
+          <div style="margin-bottom:6px"><span id="strat-msg" class="muted small"></span></div>
           <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:4px">Per symbol (the Nifty and your scan list): tick its strategies, then Paper (buys the at-the-money CE or PE) and Alert (Telegram). Lots left empty: the strategy's own on the Nifty, 1 on a stock.</div>
           <div class="tbl-wrap" style="max-height:320px;overflow:auto;margin-bottom:10px"><table class="dtbl"><thead><tr><th>Symbol</th><th>Strategies</th><th>Paper</th><th>Alert</th><th>Lots</th><th>Max trades / day</th></tr></thead><tbody id="strat-symbols"></tbody></table></div>
           <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Symbol · side</th><th>Price in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
         </div>

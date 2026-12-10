@@ -45,7 +45,7 @@ LIVE_TF = (1, 3, 5)                    # candle minutes a saved setting can run 
 ALERT_FRESH = 180                      # seconds after its entry candle ended during which a signal is still sent
 hooks: dict = {"open": None, "candles": None}   # set by main.py: open: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; candles: async (symbol, minutes) -> candles; the rest comes from cpr_sweep.hooks
 MAX_OPEN = 2                           # strategy positions open at once, across all running strategies (changeable: POST /api/strategy/limits)
-MAX_STRATEGIES = 6
+MAX_STRATEGIES = 12
 _active: dict = {"loaded": False, "list": [], "max_open": MAX_OPEN, "symbols": {}}   # list: the running strategies, each {name, cfg (saved page state), settings (engine), tf, lots, lot_qty, approved}
 
 
@@ -498,7 +498,7 @@ class SymbolBody(BaseModel):
 
 @router.post("/symbol")
 async def set_symbol(body: SymbolBody, request: Request):
-    """One symbol's strategies, Paper and Alert switches, lots and max trades a day."""
+    """One symbol's strategies (saved Backtest settings), Paper and Alert switches, lots and max trades a day."""
     pool = request.app.state.pool
     if body.lots is not None and not 1 <= body.lots <= 50:
         raise HTTPException(status_code=422, detail="Lots: a whole number from 1 to 50.")
@@ -508,10 +508,37 @@ async def set_symbol(body: SymbolBody, request: Request):
     und = und_of(body.symbol)
     if not und or len(und) > 40:
         raise HTTPException(status_code=422, detail="Unknown symbol.")
-    names = [e["name"] for e in s["strategies"] if e["name"] in body.strategies and pickable(e, und)]
-    saved = dict(s["symbols"])
+    running, saved = list(s["strategies"]), dict(s["symbols"])
+    new = [n for n in body.strategies if n not in {e["name"] for e in running}]
+    if new:                                                                       # a saved setting not running yet: copy it in
+        user = await auth.user_for_request(pool, request)
+        if not user:
+            raise HTTPException(status_code=401, detail="Sign in first.")
+        presets = {p.get("name"): p for p in await cb._presets(pool, user)}
+        nifty = symbol_cfg(NIFTY_SYMBOL, running, saved)
+        if not nifty["custom"]:                                                   # keep the Nifty as it is: a new setting must not join it by default
+            saved[UNDERLYING] = {k: nifty[k] for k in ("strategies", "paper", "alert", "lots", "max_trades")}
+        for name in new:
+            if name not in presets:
+                raise HTTPException(status_code=404, detail=f"No saved setting named {name}.")
+            cfg = presets[name]["settings"]
+            try:
+                running.append({"name": name, "cfg": cfg, "approved": False, "settings": to_settings(cfg)})
+            except Exception as e:
+                raise HTTPException(status_code=422, detail=f"{name}: {str(e)[:200]}")
+    names = [e["name"] for e in running if e["name"] in body.strategies and pickable(e, und)]
     saved[und] = {"strategies": names, "paper": body.paper, "alert": body.alert, "lots": body.lots, "max_trades": body.max_trades}
+    # a setting no symbol uses any more (and not approved, none of its positions open) stops running
+    universe = (await autotrader.load_settings(pool)).get("universe") or []
+    used = {n for x in symbol_list(universe) for n in symbol_cfg(x, running, saved)["strategies"]}
+    used |= {n for it in saved.values() if isinstance(it, dict) for n in it.get("strategies") or []}
+    async with pool.acquire() as conn:
+        used |= {r["preset"] for r in await conn.fetch("SELECT * FROM strat_trades WHERE status = 'OPEN'") if r["status"] == "OPEN"}
+    running = [e for e in running if e["approved"] or e["name"] in used]
+    if len(running) > MAX_STRATEGIES:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_STRATEGIES} different strategies can be in use at once.")
     await auth.set_setting(pool, SYMBOLS_KEY, json.dumps(saved))
+    await _store(pool, running, s["max_open"])
     await load(pool)
     return {"symbol": und, **saved[und]}
 
@@ -530,7 +557,7 @@ async def status(request: Request):
         alerts_last = {}
     strategies = [{"name": e["name"], "approved": e["approved"], "tf": e["tf"], "summary": cb_text(e["cfg"]), "auto": e["settings"].strategy not in vwap_sr.STOCK_STRATEGIES} for e in s["strategies"]]
     auto = await autotrader.load_settings(pool)
-    symbols = [{"symbol": x, "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "usable": [e["name"] for e in s["strategies"] if pickable(e, und_of(x))],
+    symbols = [{"symbol": x, "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "index": und_of(x) in INDEX_NAMES,
                 **symbol_cfg(x, s["strategies"], s["symbols"])} for x in symbol_list(auto.get("universe") or [])]
     return {"symbols": symbols, "enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
             "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],

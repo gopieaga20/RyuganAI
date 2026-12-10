@@ -378,3 +378,39 @@ def test_the_auto_trader_does_not_order_a_strategy_confirmed_call():
     import autotrader as at_
     ok, why = at_.decide({"ok": True, "sym": "RELIANCE", "call": "BUY CE", "rule": "strategy", "confidence": 100}, at_.DEFAULTS, [], dt.datetime(2026, 11, 5, 10, 0, tzinfo=IST))
     assert not ok and "strategy" in why
+
+
+def test_selecting_a_saved_setting_on_a_row_runs_it_for_that_symbol_only_and_drops_it_when_unused(live, monkeypatch):
+    pool, state = live
+    store = {sl.KEY: json.dumps({"strategies": [{"name": "A", "cfg": SAVED, "approved": False}], "max_open": 2})}
+
+    async def get_setting(_pool, key, default=""):
+        return store.get(key, default)
+
+    async def set_setting(_pool, key, value):
+        store[key] = value
+
+    async def user(_pool, _request):
+        return {"id": 1}
+
+    async def presets(_pool, _user):
+        return [{"name": "B", "settings": SAVED}]
+
+    async def settings(_pool):
+        return {"enabled": True, "universe": ["RELIANCE"]}
+    monkeypatch.setattr(auth, "get_setting", get_setting)
+    monkeypatch.setattr(auth, "set_setting", set_setting)
+    monkeypatch.setattr(auth, "user_for_request", user)
+    monkeypatch.setattr(sl.cb, "_presets", presets)
+    monkeypatch.setattr(autotrader, "load_settings", settings)
+    request = type("R", (), {"app": type("A", (), {"state": type("S", (), {"pool": pool})()})()})()
+
+    def save(**kw):
+        asyncio.run(sl.set_symbol(sl.SymbolBody(**kw), request))
+        return asyncio.run(sl.load(pool))
+    s = save(symbol="RELIANCE", strategies=["B"], paper=True, alert=True)
+    assert [e["name"] for e in s["strategies"]] == ["A", "B"]
+    assert sl.symbol_cfg("RELIANCE", s["strategies"], s["symbols"])["strategies"] == ["B"]
+    assert sl.symbol_cfg("NIFTY 50", s["strategies"], s["symbols"])["strategies"] == ["A"]          # the Nifty did not take the new one
+    s = save(symbol="RELIANCE", strategies=[], paper=True, alert=True)
+    assert [e["name"] for e in s["strategies"]] == ["A"]
