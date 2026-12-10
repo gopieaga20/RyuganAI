@@ -103,6 +103,10 @@ def fake_store(monkeypatch, rows, paper=True):
         monkeypatch.setattr(cs, name, fn)
     monkeypatch.setattr(cs.notify, "notify", note)
 
+    async def no_price_rules(pool):                                  # no option candles in most of these tests: the price rules have their own
+        return cs.risk.clean({"risk_pct": 0, "min_rr": 0})
+    monkeypatch.setattr(cs.risk, "load", no_price_rules)
+
 
 def hooks(monkeypatch, opened, candles):
     async def get():
@@ -311,3 +315,20 @@ def test_other_symbols_are_answered_without_asking_the_broker_for_candles():
     for sym, und in (("RELIANCE", "RELIANCE"), ("BANK NIFTY", "BANKNIFTY"), ("INDIA VIX", None)):
         r = asyncio.run(cs.signal(sym, und, fetch=fetch))
         assert (r["ok"], r["call"], r["note"]) == (True, "WAIT", cs.NIFTY_ONLY)
+
+
+def test_the_risk_rules_of_the_nifty_trade_are_measured_on_the_option(monkeypatch, first_rules):
+    rows, opened, m = {}, [], market()
+    fake_store(monkeypatch, rows)
+    hooks(monkeypatch, opened, m)
+    now = dt.datetime.fromtimestamp(m[-1]["t"] + 308, IST)
+
+    async def option_candles(sym):
+        return [{"t": int(now.timestamp()) - 900, "o": 110, "h": 150, "l": 90, "c": 115}]          # bought at 120: risk 30, reward 30
+
+    async def on(pool):
+        return cs.risk.clean({"capital": 1_000_000})
+    monkeypatch.setitem(cs.hooks, "option_candles", option_candles)
+    monkeypatch.setattr(cs.risk, "load", on)
+    assert asyncio.run(cs.check(None, now)) == "skipped" and opened == []
+    assert rows[D2]["status"] == "SKIPPED" and "reward to risk 1.00" in rows[D2]["note"]

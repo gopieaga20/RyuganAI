@@ -55,6 +55,8 @@ import live_exits
 import notify
 import outcomes
 import signal_followup
+import research
+import risk
 import auth
 import account
 import screener
@@ -251,6 +253,17 @@ strategy_live.hooks["open"] = _strat_open
 
 _autotrade_state = {"last_run": None, "next_run": None, "running": False}
 _event_cache = {"at": 0.0, "rows": []}             # NSE event calendar, refreshed every 6 hours
+
+
+async def _events_on(day) -> dict:
+    now = time.time()
+    if now - _event_cache["at"] > 6 * 3600 or not _event_cache["rows"]:
+        rows = await get_event_calendar()
+        _event_cache.update(at=now if rows else now - 6 * 3600 + 600, rows=rows or _event_cache["rows"])      # empty answer: ask again in 10 minutes
+    return events_on(_event_cache["rows"], day)
+
+
+risk.hooks["events"] = _events_on
 
 
 async def _run_autotrade_cycle(pool, dry=False, now=None):
@@ -834,6 +847,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
         """)
         await outcomes.ensure_schema(conn)
         await conn.execute(signal_followup.SCHEMA)
+        await conn.execute(research.SCHEMA)
         await auth.ensure_schema(conn)
         await screener.ensure_schema(conn)
         await delivery.ensure_schema(conn)
@@ -902,6 +916,8 @@ app.include_router(trend.router)
 app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
 app.include_router(strategy_live.router)
+app.include_router(risk.router)
+app.include_router(research.router)
 
 
 async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") -> list:

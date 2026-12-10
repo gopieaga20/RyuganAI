@@ -285,3 +285,10 @@ Each symbol (the Nifty and the scan list) has its own strategies (any saved Back
 
 ## Smart Money Concepts + VWAP (backend/smc.py)
 Strategy "smc": internal structure (5-candle pivots) and order blocks ported from LuxAlgo's Smart Money Concepts script (**CC BY-NC-SA 4.0: non-commercial use only**, attribution in the file). Entry `smc_entry`: CHoCH, CHoCH + BOS, or an order-block retest; a CE only above the session VWAP, a PE below. Stop "rule" = `smc_buffer` beyond the order block / last pivot; default target 2x the risk. Structure is read from 5 sessions, the same in the backtest and live.
+
+## Risk rules, research notes, fundamentals (backend/risk.py, backend/research.py, frontend js/risk.js)
+Built for the owner's own use on the lines of the NISM research-analyst syllabus; **the app is not SEBI registered and must never say it is** (`research.DISCLOSURE` on every strategy alert).
+- Risk rules (`app_settings` `risk.rules`, `GET / POST /api/risk`): capital, risk per trade, daily loss limit, losses in a row, trades a day (saved strategies and CPR sweep together), least reward to risk, no trade on a stock with an event today (NSE calendar). **Price rules are measured on the option contract only** (stop = its day low, target = its day high, `autotrader.option_exit_levels`); the stock / index chart gives entry, stop-loss and exit. `strategy_live.tick` and `cpr_sweep.check` record a refused trade as SKIPPED; alerts are still sent with the option line and the broken rules. Exits are unchanged.
+- Research notes (`research_notes`, one row per strategy / symbol / entry / side): rationale, risks, flags, fundamentals, whether alerted / traded, result (from `signal_followup` or the paper exit). Never deleted by the app. `GET /api/research`, `/api/research/export` (CSV).
+- Fundamentals (the screener's table): P/E, P/B, EV/EBITDA, score and gate per stock row; per symbol "CE only if it passes" (`risk.fund_refusal`). `POST /api/risk/fundamentals/refresh` fetches the scan list's stocks.
+- Backtest summaries include a Sharpe ratio of the daily results.

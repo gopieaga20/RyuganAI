@@ -37,22 +37,33 @@ function strategyCell(r) {
   return `${chips}<select data-add aria-label="Add a strategy to ${DOM.esc(r.symbol)}" style="min-width:190px"><option value="">${presets.length ? 'Select strategy…' : 'Save one on the Backtest page'}</option>${options}</select>`;
 }
 
+function fundCell(r) {
+  if (r.index) return '<span class="muted">index</span>';
+  const f = r.fundamentals;
+  const n = v => (v == null ? '--' : (+v).toFixed(1));
+  const facts = !f ? '<span class="muted">unknown</span>'
+    : `<span class="${f.stale ? 'muted' : f.pass ? 'up' : 'down'}" title="${DOM.esc(f.failed.join('; '))}">${f.stale ? 'old data' : f.pass ? 'passes' : 'fails'} · ${n(f.score)}/50</span><div class="sc-s">P/E ${n(f.pe)} · P/B ${n(f.pb)} · EV/EBITDA ${n(f.ev_ebitda)} · D/E ${f.debt_equity == null ? '--' : f.debt_equity}</div>`;
+  return `${facts}${r.event ? `<div class="sc-s down">Today: ${DOM.esc(r.event)}</div>` : ''}
+    <select data-f="fund_check" aria-label="Fundamental check ${DOM.esc(r.symbol)}"><option value="show">Show only</option><option value="gate"${r.fund_check === 'gate' ? ' selected' : ''}>CE only if it passes</option></select>`;
+}
+
 function renderSymbols(rows) {
   DOM.setHtml('strat-symbols', rows.map(r => `<tr data-symbol="${DOM.esc(r.symbol)}">
       <td><b>${DOM.esc(r.symbol)}</b>${r.options ? '' : '<div class="sc-s">no options: alerts only</div>'}</td>
       <td>${strategyCell(r)}</td>
+      <td>${fundCell(r)}</td>
       <td><input type="checkbox" data-f="paper" aria-label="Paper trade ${DOM.esc(r.symbol)}"${r.paper ? ' checked' : ''}${r.options ? '' : ' disabled'}></td>
       <td><input type="checkbox" data-f="alert" aria-label="Alert ${DOM.esc(r.symbol)}"${r.alert ? ' checked' : ''}></td>
       <td><input type="number" data-f="lots" min="1" max="50" value="${r.lots ?? ''}" placeholder="auto" style="width:70px"></td>
       <td><input type="number" data-f="max_trades" min="1" max="20" value="${r.max_trades ?? ''}" placeholder="no limit" style="width:90px"></td></tr>`).join('')
-    || '<tr><td colspan="6" class="empty-cell">No symbols.</td></tr>');
+    || '<tr><td colspan="7" class="empty-cell">No symbols.</td></tr>');
 }
 
 function symbolBody(tr) {
   const f = k => tr.querySelector(`[data-f="${k}"]`);
   const int = k => (f(k).value.trim() === '' ? null : Math.round(+f(k).value));
   return { symbol: tr.dataset.symbol, strategies: [...[...tr.querySelectorAll('[data-strategy]')].map(c => c.dataset.strategy), tr.querySelector('[data-add]').value].filter(Boolean),
-    paper: f('paper').checked, alert: f('alert').checked, lots: int('lots'), max_trades: int('max_trades') };
+    paper: f('paper').checked, alert: f('alert').checked, lots: int('lots'), max_trades: int('max_trades'), fund_check: f('fund_check')?.value || 'show' };
 }
 
 async function post(body, path) {
@@ -72,6 +83,14 @@ export async function loadStrategyLive(retry = true) {
       try { await post(symbolBody(tr), 'symbol'); say(`Saved ${tr.dataset.symbol}.`); } catch (err) { say(err.message, true); }
       delete msg.dataset.keep; loadStrategyLive();
     };
+    $('strat-fund-refresh').addEventListener('click', async () => {
+      try {
+        const r = await fetch(`${base()}/risk/fundamentals/refresh`, { method: 'POST' });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not start');
+        say(`Fetching fundamentals of ${j.started} stocks: reopen this page in a few minutes.`);
+      } catch (err) { say(err.message, true); }
+    });
     $('strat-symbols').addEventListener('change', e => { const tr = e.target.closest('tr[data-symbol]'); if (tr) save(tr); });
     $('strat-symbols').addEventListener('click', e => {
       const b = e.target.closest('[data-drop]');

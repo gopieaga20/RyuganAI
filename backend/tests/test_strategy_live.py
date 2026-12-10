@@ -63,6 +63,8 @@ def live(monkeypatch):
     pool, state = Pool(), {"candles": [], "closed": [], "opened": []}
 
     async def get_setting(_pool, key, default=""):
+        if key == "risk.rules":                                       # no option candles here: the price rules are tested below
+            return json.dumps({"risk_pct": 0, "min_rr": 0})
         return json.dumps(state.get("saved") or {"enabled": True, "name": "My setup", "cfg": SAVED})
 
     async def candles():
@@ -335,7 +337,7 @@ def stock_hooks(monkeypatch, state):
     monkeypatch.setitem(sl.hooks, "candles", candles)
 
     async def get_setting(_pool, key, default=""):
-        return json.dumps(state["symbols"] if key == sl.SYMBOLS_KEY else state["saved"])
+        return json.dumps(state["symbols"] if key == sl.SYMBOLS_KEY else state.get("risk", {"risk_pct": 0, "min_rr": 0}) if key == "risk.rules" else state["saved"])
     monkeypatch.setattr(auth, "get_setting", get_setting)
 
 
@@ -414,3 +416,45 @@ def test_selecting_a_saved_setting_on_a_row_runs_it_for_that_symbol_only_and_dro
     assert sl.symbol_cfg("NIFTY 50", s["strategies"], s["symbols"])["strategies"] == ["A"]          # the Nifty did not take the new one
     s = save(symbol="RELIANCE", strategies=[], paper=True, alert=True)
     assert [e["name"] for e in s["strategies"]] == ["A"]
+
+
+def option_day(monkeypatch, low, high):
+    """The bought option's own 5-minute candle of the day: the premium is 100 in these tests."""
+    async def option_candles(sym):
+        return [bar(5, 9, 30, 100.0, high, low, 100.0)]
+    monkeypatch.setitem(cs.hooks, "option_candles", option_candles)
+
+
+def test_the_risk_rules_are_measured_on_the_option_not_on_the_stock(live, monkeypatch):
+    pool, state = live
+    state["saved"], state["symbols"] = two(approved=False), per_symbol()
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    stock_hooks(monkeypatch, state)
+    option_day(monkeypatch, 90.0, 130.0)                                     # one lot of 500 risks (100 - 90) x 500 = 5,000
+    state["risk"] = {"capital": 100_000, "risk_pct": 1}
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["skipped"] and "over your ₹1,000" in pool.rows[0]["note"]
+    pool.rows.clear()
+    state["risk"] = {"capital": 600_000, "risk_pct": 1}                      # room for one of the three lots asked
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened"] and state["opened"] == [("RELIANCE10NOV26100CE", 500, 100.0)]
+    pool.rows.clear()
+    option_day(monkeypatch, 90.0, 110.0)                                     # the option pays 1 for 1
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["skipped"] and "reward to risk 1.00" in pool.rows[0]["note"]
+
+
+def test_the_strict_fundamental_check_stops_a_stock_ce_without_data(live, monkeypatch):
+    pool, state = live
+    state["saved"], state["symbols"] = two(approved=False), per_symbol(fund_check="gate")
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    stock_hooks(monkeypatch, state)
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["skipped"] and "unknown or old" in pool.rows[0]["note"]
+
+
+def test_the_alert_gives_the_stocks_levels_and_the_options_risk(live, monkeypatch):
+    _, state = live
+    state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
+    sent = approve(monkeypatch, state)
+    option_day(monkeypatch, 90.0, 110.0)
+    asyncio.run(sl.alerts(None, at(9, 46)))
+    text = sent[0][1]
+    assert "Stop-loss " in text and "Option: NIFTY10NOV2625000CE at 100.00" in text and "2 lots (150 qty), risk ₹1,500" in text and "day low 90.00, day high 110.00" in text
+    assert "Breaks your risk rules: the option's reward to risk 1.00" in text and "Why:" not in text and "Risks:" not in text

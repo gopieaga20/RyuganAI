@@ -807,7 +807,15 @@ def summarise(trades: list) -> dict:
         eq += t["pnl"]
         peak = max(peak, eq)
         dd = min(dd, eq - peak)
-    return {"n": n, "pnl": round(sum(pnl), 2), "avg": round(sum(pnl) / n, 2) if n else 0, "win": round(len(wins) / n * 100, 1) if n else 0,
+    days: dict = {}
+    for t in trades:
+        days[t.get("day") or t["exit_t"] // 86400] = days.get(t.get("day") or t["exit_t"] // 86400, 0.0) + t["pnl"]
+    sharpe = None
+    if len(days) > 1:
+        mean = sum(days.values()) / len(days)
+        sd = (sum((x - mean) ** 2 for x in days.values()) / (len(days) - 1)) ** 0.5
+        sharpe = round(mean / sd * 252 ** 0.5, 2) if sd else None                 # daily results of the days traded, a year of 252
+    return {"sharpe": sharpe, "n": n, "pnl": round(sum(pnl), 2), "avg": round(sum(pnl) / n, 2) if n else 0, "win": round(len(wins) / n * 100, 1) if n else 0,
             "pf": round(gw / gl, 2) if gl else None, "points": round(sum(pts), 2), "avg_points": round(sum(pts) / n, 2) if n else 0,
             "avg_pct": round(sum(t["pct"] for t in trades) / n, 3) if n else 0, "max_dd": round(dd, 2),
             "stops": sum(1 for t in trades if t["why"].startswith("SL")), "squareoffs": sum(1 for t in trades if t["why"] == "15:15"), "targets": sum(1 for t in trades if t["why"] == "Target"),

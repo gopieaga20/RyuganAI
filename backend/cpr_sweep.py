@@ -33,6 +33,7 @@ from pydantic import BaseModel
 import auth
 import autotrader
 import notify
+import risk
 
 router = APIRouter(prefix="/api/cpr")
 SOURCE, INDEX, UNDERLYING = "cpr", "^NSEI", "NIFTY"
@@ -349,7 +350,15 @@ async def check(pool, now: Optional[dt.datetime] = None) -> Optional[str]:
             await _set(pool, today, note="Call only: paper trading is switched off")
             return "signal"
         try:
-            await _open(pool, today, sig["dir"], price, p, now, await _by_option(pool))
+            rules = await risk.load(pool)
+            capital = await risk.capital_of(pool, rules)
+            why = risk.day_broken(rules, capital, risk.day_state(await risk.today_rows(pool, today)), UNDERLYING, {})
+            if why:
+                raise RiskRefused(why[0])
+            await _open(pool, today, sig["dir"], price, p, now, await _by_option(pool), (rules, capital))
+        except RiskRefused as e:
+            await _set(pool, today, status="SKIPPED", note=f"Risk rule: {e}"[:200])
+            return "skipped"
         except Exception as e:
             await _set(pool, today, status="FAILED", note=str(getattr(e, "detail", e))[:200])
             return "failed"
@@ -362,7 +371,11 @@ async def _by_option(pool) -> bool:
     return pool is not None and (await autotrader.load_settings(pool)).get("exit_levels") == "option_day"
 
 
-async def _open(pool, today, direction, spot, p, now, by_option: bool = False) -> None:
+class RiskRefused(Exception):
+    """A risk rule (risk.py) refuses the paper trade."""
+
+
+async def _open(pool, today, direction, spot, p, now, by_option: bool = False, guard: Optional[tuple] = None) -> None:
     side = "CE" if direction > 0 else "PE"
     contract = autotrader.pick_contract(hooks["contracts"](UNDERLYING), spot, today, side, 1)
     lot = hooks["lot"](UNDERLYING)
@@ -378,6 +391,10 @@ async def _open(pool, today, direction, spot, p, now, by_option: bool = False) -
         raise RuntimeError(f"No live price for {contract['symbol']}")
     # The premium stop / target are set so far away that nothing closes on them: the exit follows the Nifty level (watch()).
     sl, tp, setup, extra = 0.05, round(premium * 50, 2), f"Nifty stop {p['stop']:,.0f}, target {p['target']:,.0f}", {}
+    if guard and risk.needs_option(guard[0]):                 # money and reward to risk on the option contract, not on the Nifty
+        why = risk.option_broken(guard[0], guard[1], premium, await risk.levels_of(hooks["option_candles"], contract["symbol"], premium, now), lot)
+        if why:
+            raise RiskRefused(f"{why[0]} ({contract['symbol']})")
     if by_option:                  # real levels on the option's price: the paper watcher closes it, 15:15 at the latest
         lv = autotrader.option_exit_levels(await hooks["option_candles"](contract["symbol"]) or [], int(now.timestamp()) // 300 * 300, premium)
         if not lv:

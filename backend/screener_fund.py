@@ -70,7 +70,8 @@ def fetch_fundamentals(symbol: str) -> Optional[dict]:
                "quarterly": {k: _series(qinc, ROWS[k]) for k in ("net_income", "ebitda", "revenue", "nii")},
                "info": {"roe": info.get("returnOnEquity"), "roa": info.get("returnOnAssets"), "earnings_growth": info.get("earningsGrowth"),
                         "revenue_growth": info.get("revenueGrowth"), "insiders": info.get("heldPercentInsiders"), "market_cap": info.get("marketCap"),
-                        "sector": info.get("sector"), "industry": info.get("industry")}}
+                        "sector": info.get("sector"), "industry": info.get("industry"),
+                        "pe": info.get("trailingPE"), "pb": info.get("priceToBook"), "ev_ebitda": info.get("enterpriseToEbitda")}}
         raw["annual"].update({k: _series(bs, ROWS[k]) for k in ("total_debt", "equity", "total_assets", "current_liabilities")})
         raw["annual"]["ocf"] = _series(cf, ROWS["ocf"])
         have = sum(len(v) for v in raw["annual"].values()) + sum(len(v) for v in raw["quarterly"].values())

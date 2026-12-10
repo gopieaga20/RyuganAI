@@ -29,6 +29,8 @@ import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
 import notify
+import research
+import risk
 import signal_followup
 import vwap_sr
 
@@ -90,9 +92,9 @@ def symbol_cfg(symbol: str, running: list, saved: dict) -> dict:
     it = saved.get(und)
     if isinstance(it, dict) and "strategies" in it:
         names = [e["name"] for e in usable if e["name"] in (it.get("strategies") or [])]
-        return {"strategies": names, "paper": bool(it.get("paper")), "alert": bool(it.get("alert")), "lots": it.get("lots"), "max_trades": it.get("max_trades"), "custom": True}
+        return {"strategies": names, "paper": bool(it.get("paper")), "alert": bool(it.get("alert")), "lots": it.get("lots"), "max_trades": it.get("max_trades"), "fund_check": "gate" if it.get("fund_check") == "gate" else "show", "custom": True}
     nifty = und == UNDERLYING
-    return {"strategies": [e["name"] for e in usable if nifty or e["approved"]], "paper": nifty, "alert": True, "lots": None, "max_trades": None, "custom": False}
+    return {"strategies": [e["name"] for e in usable if nifty or e["approved"]], "paper": nifty, "alert": True, "lots": None, "max_trades": None, "fund_check": "show", "custom": False}
 
 
 async def _symbols(pool) -> dict:
@@ -208,8 +210,15 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
         return []
     by_option = auto.get("exit_levels") == "option_day"
     today, did, fetched = now.date(), [], {}
+    rules = await risk.load(pool)
+    capital, events, funds = await risk.capital_of(pool, rules), await risk.events_today(now.date()), await risk.fundamentals(pool)
     async with pool.acquire() as conn:
         allrows = [dict(r) for r in await conn.fetch("SELECT * FROM strat_trades WHERE day = $1", today)]
+    try:
+        async with pool.acquire() as conn:                                         # the CPR sweep's trades count in the day's risk rules too
+            sweep = [dict(r) for r in await conn.fetch("SELECT * FROM cpr_trades WHERE day = $1", today)]
+    except Exception:
+        sweep = []
     symbols = symbol_list(auto.get("universe") or [])
     symbols += [u for u in sorted({r.get("symbol") or UNDERLYING for r in allrows if r["status"] == "OPEN"}) if u not in {und_of(x) for x in symbols}]
     for symbol in symbols:
@@ -258,8 +267,15 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                             await _record(pool, today, t, job, "SKIPPED", f"{open_now} strategy positions were already open (the limit is {s['max_open']})")
                             did.append("skipped")
                             continue
-                        result = await _enter(pool, today, t, job, now, by_option)
+                        why = risk.fund_refusal(sc["fund_check"], t["dir"], und, funds) or next(iter(risk.day_broken(rules, capital, risk.day_state(allrows + sweep), und, events)), None)
+                        if why:
+                            await _record(pool, today, t, job, "SKIPPED", f"Risk rule: {why}")
+                            did.append("skipped")
+                            continue
+                        option: dict = {}
+                        result = await _enter(pool, today, t, job, now, by_option, (rules, capital), option)
                         if result == "opened":
+                            await research.record(pool, name=e["name"], und=und, cfg=cfg, t=t, events=events, funds=funds, traded=True, option=option or None)
                             allrows.append({"status": "OPEN", "preset": e["name"], "symbol": und, "entry_t": t["entry_t"], "opt_exit": by_option})
                         did.append(result)
                     elif row["status"] == "OPEN" and t["final"] and not row.get("opt_exit"):
@@ -291,7 +307,8 @@ async def _set(pool, day, entry_t, preset, symbol, **fields) -> None:
         await conn.execute(f"UPDATE strat_trades SET {sql} WHERE day = $1 AND entry_t = $2 AND preset = $3 AND symbol = $4", day, entry_t, preset, symbol, *(fields[k] for k in keys))
 
 
-async def _enter(pool, today, t, s, now, by_option: bool = False) -> Optional[str]:
+async def _enter(pool, today, t, s, now, by_option: bool = False, guard: Optional[tuple] = None, option: Optional[dict] = None) -> Optional[str]:
+    """Buy the at-the-money option. `guard` (rules, capital): the price risk rules, on the option contract; `option` is filled with what was bought."""
     side = "CE" if t["dir"] > 0 else "PE"
     und = s.get("und") or UNDERLYING
     label = "Nifty" if und == UNDERLYING else und
@@ -308,13 +325,22 @@ async def _enter(pool, today, t, s, now, by_option: bool = False) -> Optional[st
             await asyncio.sleep(2)
         if not premium or premium <= 0:
             raise RuntimeError(f"No live price for {contract['symbol']}")
-        qty = s["lot_qty"] * s["lots"] if s.get("lot_qty") else lot * s["lots"]
+        size, lots = s.get("lot_qty") or lot, s["lots"]
+        guarded = bool(guard) and risk.needs_option(guard[0])
+        lv = await risk.levels_of(cs.hooks["option_candles"], contract["symbol"], premium, now) if by_option or guarded else None
+        if guarded:
+            why = risk.option_broken(guard[0], guard[1], premium, lv, size)
+            if why:
+                await _record(pool, today, t, s, "SKIPPED", f"Risk rule: {why[0]} ({contract['symbol']})"[:200])
+                return "skipped"
+            lots = risk.lots_for(guard[0], guard[1], premium, lv, size, lots)[0]
+        qty = size * lots
+        if option is not None:
+            option.update(contract=contract["symbol"], premium=premium, stop=lv and lv["stop"], target=lv and lv["target"], lots=lots, qty=qty)
         tgt = f", target {t['target']:,.0f}" if t["target"] is not None else ""
         sl, tp, setup = NO_STOP, round(premium * 50, 2), f"{s['name']}: {label} stop {t['stop']:,.0f}{tgt}"
         terms = f"stop {t['stop']:,.2f}" + (f", target {t['target']:,.2f}" if t["target"] is not None else "")
         if by_option:
-            candles = await cs.hooks["option_candles"](contract["symbol"]) or []
-            lv = autotrader.option_exit_levels(candles, int(now.timestamp()) // 300 * 300, premium)
             if not lv:
                 raise RuntimeError(f"No day low below {premium:.2f} for {contract['symbol']} (no candles yet, or it is at the low)")
             sl, tp = lv["stop"], lv["target"] or tp
@@ -338,6 +364,8 @@ async def _exit(pool, row, t, now, why) -> Optional[str]:
     if pnl is None:                                                              # closed by hand meanwhile: reconcile() fills the numbers
         return None
     await _set(pool, row["day"], row["entry_t"], row["preset"], row.get("symbol") or UNDERLYING, status="CLOSED", note=why, exit_time=dt.datetime.now(dt.timezone.utc), exit_spot=spot, exit_premium=price, pnl=pnl - 40)
+    if row.get("dir") is not None:
+        await research.traded_result(pool, row["preset"], row.get("symbol") or UNDERLYING, row["entry_t"], row["dir"], why, spot, pnl - 40)
     await notify.notify(pool, "paper", notify.paper_close(row["contract"], why, price, pnl), key=f"paperclose:{row['position_id']}")
     return "closed"
 
@@ -351,6 +379,8 @@ async def reconcile(pool) -> None:
                                     t["contract"], dt.datetime.fromtimestamp(t["entry_t"], dt.timezone.utc), SOURCE)
             await conn.execute("UPDATE strat_trades SET status='CLOSED', note=$3, exit_time=$4, exit_premium=$5, pnl=$6 WHERE day=$1 AND entry_t=$2 AND preset=$7 AND symbol=$8", t["day"], t["entry_t"],
                                h["reason"] if h else "Closed outside the strategy", h and h["exit_time"], h and h["exit_price"], h and float(h["pnl"]) - 40, t["preset"], t["symbol"])
+            if h:
+                await research.traded_result(pool, t["preset"], t["symbol"], t["entry_t"], t["dir"], h["reason"], None, float(h["pnl"]) - 40)
 
 
 async def strat_loop(pool) -> None:
@@ -367,18 +397,37 @@ async def strat_loop(pool) -> None:
 
 
 # ───────────── Telegram signals of an approved setting ─────────────
-def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = ()) -> str:
+def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), option: Optional[dict] = None, flags: tuple = ()) -> str:
     side = "CE" if t["dir"] > 0 else "PE"
     at = dt.datetime.fromtimestamp(t["entry_t"], autotrader.IST).strftime("%H:%M")
     lines = [f"STRATEGY SIGNAL: {name}"]
     if t.get("rule") in vwap_sr.HEADINGS:
         lines.append(vwap_sr.HEADINGS[t["rule"]])
-    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop {t['stop']:,.2f}",
-              f"Target {t['target']:,.2f}" if t["target"] is not None else "Target: none (exit 15:15)"]
+    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}",
+              f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else "Exit 15:15 (no target)"]
     if agree:
         lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
-    lines.append("A signal only, not a recommendation. No real order was placed.")
+    if option:
+        lines.append(f"Option: {research.option_text(option)}")
+    if flags:
+        lines.append(f"⚠ Breaks your risk rules: {'; '.join(flags)}")
+    lines.append(research.DISCLOSURE)
     return "\n".join(lines)
+
+
+async def _quote(und: str, t: dict, now: dt.datetime, rules: dict, capital: float, lot: int, max_lots: int) -> Optional[dict]:
+    """The option a signal points at, with its own day low / high and the lots the risk rules allow; None when it cannot be priced."""
+    try:
+        contract = autotrader.pick_contract(cs.hooks["contracts"](und), t["entry"], now.date(), "CE" if t["dir"] > 0 else "PE", 1)
+        premium = await cs.hooks["ltp"](contract["symbol"]) if contract else None
+        if not premium or premium <= 0:
+            return None
+        lv = await risk.levels_of(cs.hooks["option_candles"], contract["symbol"], premium, now)
+        lots = risk.lots_for(rules, capital, premium, lv, lot, max_lots)[0]
+        return {"contract": contract["symbol"], "premium": premium, "stop": lv and lv["stop"], "target": lv and lv["target"], "lots": lots, "qty": lot * lots}
+    except Exception as e:
+        print(f"[WARN] option of the {und} signal: {e}")
+        return None
 
 
 INDEX_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
@@ -396,6 +445,11 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
     if not running or now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN or not await notify.wanted(pool, "approved"):
         return []
     universe = symbol_list((await autotrader.load_settings(pool))["universe"])
+    rules = await risk.load(pool)
+    capital, events, funds = await risk.capital_of(pool, rules), await risk.events_today(now.date()), await risk.fundamentals(pool)
+    state = risk.day_state(await risk.today_rows(pool, now.date()))
+    cfgs = {e["name"]: e["settings"] for e in running}
+    own_lots = {e["name"]: e["lots"] for e in running}
     sent, no_data, failed = [], [], []
     for symbol in universe:
         und = und_of(symbol)
@@ -423,7 +477,16 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
                 agree = tuple(sorted(n for n, ts in found.items() if n != name and any(x["dir"] == t["dir"] for x in ts)))
                 key = f"approved:{name}:{symbol}:{t['entry_t']}:{t['dir']}"
                 try:
-                    if await notify.notify(pool, "approved", alert_text(name, symbol, t, tfs[name], agree), key=key):
+                    lot = cs.hooks["lot"](und) if cs.hooks.get("lot") else None
+                    option = await _quote(und, t, now, rules, capital, lot, sc["lots"] or (own_lots[name] if und == UNDERLYING else 1)) if lot else None
+                    flags = risk.day_broken(rules, capital, state, und, events)
+                    if option:
+                        flags += risk.option_broken(rules, capital, option["premium"], None if option["stop"] is None else option, lot)
+                    refused = risk.fund_refusal(sc["fund_check"], t["dir"], und, funds)
+                    flags += [refused] if refused else []
+                    text = alert_text(name, symbol, t, tfs[name], agree, option, flags)
+                    if await notify.notify(pool, "approved", text, key=key):
+                        await research.record(pool, name=name, und=und, cfg=cfgs[name], t=t, events=events, flags=flags, funds=funds, alerted=True, watch_key=key, option=option)
                         sent.append((name, symbol, t))
                         await signal_followup.register(pool, key, f"approved: {name}", symbol, t["dir"], t["entry"], t["stop"], t["target"], t["entry_t"])
                 except Exception as err:
@@ -494,6 +557,7 @@ class SymbolBody(BaseModel):
     alert: bool = False
     lots: Optional[int] = None
     max_trades: Optional[int] = None
+    fund_check: str = "show"                  # "gate": a stock's CE only when its fundamentals pass
 
 
 @router.post("/symbol")
@@ -517,7 +581,7 @@ async def set_symbol(body: SymbolBody, request: Request):
         presets = {p.get("name"): p for p in await cb._presets(pool, user)}
         nifty = symbol_cfg(NIFTY_SYMBOL, running, saved)
         if not nifty["custom"]:                                                   # keep the Nifty as it is: a new setting must not join it by default
-            saved[UNDERLYING] = {k: nifty[k] for k in ("strategies", "paper", "alert", "lots", "max_trades")}
+            saved[UNDERLYING] = {k: nifty[k] for k in ("strategies", "paper", "alert", "lots", "max_trades", "fund_check")}
         for name in new:
             if name not in presets:
                 raise HTTPException(status_code=404, detail=f"No saved setting named {name}.")
@@ -527,7 +591,7 @@ async def set_symbol(body: SymbolBody, request: Request):
             except Exception as e:
                 raise HTTPException(status_code=422, detail=f"{name}: {str(e)[:200]}")
     names = [e["name"] for e in running if e["name"] in body.strategies and pickable(e, und)]
-    saved[und] = {"strategies": names, "paper": body.paper, "alert": body.alert, "lots": body.lots, "max_trades": body.max_trades}
+    saved[und] = {"strategies": names, "paper": body.paper, "alert": body.alert, "lots": body.lots, "max_trades": body.max_trades, "fund_check": "gate" if body.fund_check == "gate" else "show"}
     # a setting no symbol uses any more (and not approved, none of its positions open) stops running
     universe = (await autotrader.load_settings(pool)).get("universe") or []
     used = {n for x in symbol_list(universe) for n in symbol_cfg(x, running, saved)["strategies"]}
@@ -557,7 +621,8 @@ async def status(request: Request):
         alerts_last = {}
     strategies = [{"name": e["name"], "approved": e["approved"], "tf": e["tf"], "summary": cb_text(e["cfg"]), "auto": e["settings"].strategy not in vwap_sr.STOCK_STRATEGIES} for e in s["strategies"]]
     auto = await autotrader.load_settings(pool)
-    symbols = [{"symbol": x, "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "index": und_of(x) in INDEX_NAMES,
+    funds, events = await risk.fundamentals(pool), await risk.events_today(autotrader.now_ist().date())
+    symbols = [{"symbol": x, "fundamentals": funds.get(und_of(x)), "event": events.get(und_of(x)), "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "index": und_of(x) in INDEX_NAMES,
                 **symbol_cfg(x, s["strategies"], s["symbols"])} for x in symbol_list(auto.get("universe") or [])]
     return {"symbols": symbols, "enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
             "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],

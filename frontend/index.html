@@ -984,10 +984,38 @@
           <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">paper only</span></div>
           <div class="sc-s" style="line-height:1.5;margin-bottom:8px">For the Nifty and each stock of your scan list: select one or more of your saved Backtest settings (1, 3 or 5-minute candles, sector check off), then Paper (buys the at-the-money CE or PE with virtual money, when the auto paper-trading switch below is on) and Alert (Telegram).
             Lots left empty: the strategy's own on the Nifty, 1 on a stock. A saved setting is copied when first selected. While any is selected it replaces the CPR sweep in the auto-trader. How many may be open at once, over all symbols, is set on the Backtest page.</div>
-          <div style="margin-bottom:6px"><span id="strat-msg" class="muted small"></span></div>
+          <div style="margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="btn btn-ghost btn-sm" id="strat-fund-refresh" title="P/E, P/B, EV/EBITDA and the quality check of your scan-list stocks, from Yahoo. They say which stocks are sound, not when to enter an intraday trade">Refresh fundamentals</button><span id="strat-msg" class="muted small"></span></div>
           <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
-          <div class="tbl-wrap" style="max-height:320px;overflow:auto;margin-bottom:10px"><table class="dtbl"><thead><tr><th>Symbol</th><th>Strategies</th><th>Paper</th><th>Alert</th><th>Lots</th><th>Max trades / day</th></tr></thead><tbody id="strat-symbols"></tbody></table></div>
+          <div class="tbl-wrap" style="max-height:320px;overflow:auto;margin-bottom:10px"><table class="dtbl"><thead><tr><th>Symbol</th><th>Strategies</th><th>Fundamentals</th><th>Paper</th><th>Alert</th><th>Lots</th><th>Max trades / day</th></tr></thead><tbody id="strat-symbols"></tbody></table></div>
           <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Symbol · side</th><th>Price in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
+        </div>
+        <div class="card mb12" id="risk-card" data-fold="risk">
+          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Risk rules">▾</button>Risk rules <span class="pill">strategy trades</span></div>
+          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">For every strategy, the stock or index chart gives only entry, stop-loss and exit. Money and reward to risk are measured on the option contract: stop = the option's day low, target = its day high. A paper trade that breaks a rule is recorded as skipped; the alert is still sent, naming the rule. 0 switches a rule off.</div>
+          <div class="pt-order-grid">
+            <div class="fg"><label title="0: the paper portfolio's capital">Capital (₹, 0 = paper)</label><input type="number" id="risk-capital" min="0" step="10000"></div>
+            <div class="fg"><label>Risk per trade (%)</label><input type="number" id="risk-pct" min="0" max="100" step="0.25"></div>
+            <div class="fg"><label>Daily loss limit (%)</label><input type="number" id="risk-daily" min="0" max="100" step="0.5"></div>
+            <div class="fg"><label>Stop after losses in a row</label><input type="number" id="risk-streak" min="0" max="50" step="1"></div>
+            <div class="fg"><label>Trades a day, all symbols</label><input type="number" id="risk-trades" min="0" max="100" step="1"></div>
+            <div class="fg"><label title="The option's day high must be at least this many times as far above its price as its day low is below">Least option reward to risk</label><input type="number" id="risk-rr" min="0" max="20" step="0.1"></div>
+          </div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <label class="nf-check" style="margin:0"><input type="checkbox" id="risk-events"> No new trade on a stock with results / a board meeting today</label>
+            <button type="button" class="btn btn-sm" id="risk-save">Save rules</button>
+            <span id="risk-msg" class="muted small"></span>
+          </div>
+          <div id="risk-today" class="muted small" style="margin-top:6px"></div>
+        </div>
+        <div class="card mb12" id="res-card" data-fold="research">
+          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Research log">▾</button>Research log <span class="pill">every strategy signal</span></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
+            <div class="fg"><label>From</label><input type="date" id="res-from"></div>
+            <div class="fg"><label>To</label><input type="date" id="res-to"></div>
+            <a class="btn btn-ghost btn-sm" id="res-csv" href="/api/research/export" download>Download CSV</a>
+            <span id="res-msg" class="muted small">The last 30 days unless dates are picked.</span>
+          </div>
+          <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="dtbl"><thead><tr><th>When</th><th>Signal</th><th>Levels</th><th>Why and risks</th><th>Used</th><th>Result</th></tr></thead><tbody id="res-body"></tbody></table></div>
         </div>
         <!-- ORDER ENTRY PANEL -->
         <div class="card mb12">

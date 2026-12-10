@@ -16,6 +16,7 @@ import time
 from typing import Awaitable, Callable, Optional
 
 import autotrader
+import research
 import notify
 
 KIND = "results"
@@ -141,6 +142,7 @@ async def check(pool, now: Optional[dt.datetime] = None) -> list:
         r.update(status=res["status"], hit_t=res["t"], hit_price=res["price"])
         async with pool.acquire() as conn:
             await conn.execute("UPDATE signal_watch SET status = $2, hit_t = $3, hit_price = $4 WHERE id = $1 AND status = 'PENDING'", r["id"], res["status"], res["t"], res["price"])
+        await research.watched_result(pool, r["key"], res["status"], res["price"], res["t"])
         if await notify.notify(pool, KIND, result_text(r), key=f"result:{r['key']}"):
             async with pool.acquire() as conn:
                 await conn.execute("UPDATE signal_watch SET notified = TRUE WHERE id = $1", r["id"])
@@ -158,8 +160,7 @@ async def loop(pool) -> None:
             minute = now.hour * 60 + now.minute
             if now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
                 continue
-            if await notify.wanted(pool, KIND):
-                await check(pool, now)
+            await check(pool, now)                          # recorded even when the result messages are switched off
         except asyncio.CancelledError:
             raise
         except Exception as e:
