@@ -63,6 +63,8 @@ def rationale(cfg, t: dict) -> str:
     if cfg.strategy == "smc":
         what = {"ob": "Retest of the order block, closing back out", "all": "Break of internal structure (CHoCH or BOS)"}.get(cfg.smc_entry, "Change of character (CHoCH) in internal structure")
         return f"{what}; close {side} the session VWAP; stop beyond the order block."
+    if cfg.strategy == "liq":
+        return f"Liquidity taken {'below' if d > 0 else 'above'}, then a fair value gap; entry on the return to the gap / order block; stop beyond the sweep."
     if cfg.strategy in vwap_sr.STRATEGIES:
         rule = vwap_sr.HEADINGS.get(t.get("rule"), "")
         return f"{_NAMES[cfg.strategy]}{': ' + rule if rule else ''}; price {side} the VWAP."
