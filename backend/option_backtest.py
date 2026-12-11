@@ -141,7 +141,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
         lot = req.lot_qty or (cb.hooks["lot"](und) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
         r = await asyncio.to_thread(cb.simulate, bars, und, qty, req.spread_pct, start, req.end, req.settings(), gate)
-        charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf}
+        charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy}
         sizes[sym] = lot
         under = {c["t"]: c for c in bars}
         open_until = 0
@@ -190,7 +190,7 @@ async def run_chart(req, job: dict, charts: dict) -> dict:
         lot = req.lot_qty or (cb.hooks["lot"](name) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
         r = await asyncio.to_thread(cb.simulate, bars, CHART_UND, qty, req.spread_pct, req.start, req.end, cfg, lambda sig: sig["dir"] > 0)
-        charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": req.tf}
+        charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": req.tf, "strategy": req.strategy}
         sizes[symbol] = lot
         days = [d["day"] for d in r["days"]]
         first_day = min([x for x in (first_day, days[0] if days else None) if x], default=None)

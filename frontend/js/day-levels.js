@@ -22,6 +22,12 @@ export function levelsOfDay(L) {
   return { P: L.pivot, R1: L.r1, S1: L.s1, R2: L.pivot + range, S2: L.pivot - range };
 }
 
+/** The 9 and 21 EMA of the candles' closes (as backend/ema_cross.py computes them). */
+export function emaLines(candles) {
+  const line = n => candles.reduce((out, c) => { out.push(out.length ? out[out.length - 1] + (2 / (n + 1)) * (c.c - out[out.length - 1]) : c.c); return out; }, []);
+  return { fast: line(9), slow: line(21) };
+}
+
 /** An arrow at each signal's candle. dir: 1 = CE signals only, -1 = PE only, 0 = both. */
 export function signalMarks(trades, candles, dir = 0) {
   if (!Array.isArray(trades) || !candles.length) return [];

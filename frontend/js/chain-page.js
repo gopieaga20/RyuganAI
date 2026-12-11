@@ -12,7 +12,8 @@ import { _toYahooSym } from './market-data.js';
 import { chainList, atmStrike, followStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
 import { tradeMarks, createTradeLayer, mergeMarkers } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
-import { createLevelLines, signalMarks } from './day-levels.js';
+import { createLevelLines, signalMarks, emaLines } from './day-levels.js';
+import { mountStrategyPicker, onStrategyChange, strategyQuery } from './chart-strategy.js';
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
@@ -142,7 +143,8 @@ function makeChart(side) {
   chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
-  return { chart, candle, vol, vwap, trade: createTradeLayer(chart), lines: side === 'U' ? createLevelLines(candle) : null, candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
+  const line = color => chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  return { chart, candle, vol, vwap, ema9: side === 'U' ? line('#38bdf8') : null, ema21: side === 'U' ? line('#e879f9') : null, trade: createTradeLayer(chart), lines: side === 'U' ? createLevelLines(candle) : null, candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
 }
 
 /** Your paper trades on one chart: entry, exit and the stop / target lines on a contract's chart; marks on the underlying's (trade-marks.js). */
@@ -157,19 +159,21 @@ function paintTrades(side) {
   const signals = hist && c.candles.length ? signalMarks(hist.trades, c.candles, side === 'U' ? 0 : side === 'CE' ? 1 : -1) : [];
   c.candle.setMarkers(mergeMarkers(tm.markers, signals));
   c.lines?.draw(hist && c.candles.length ? hist.today : null);
+  const ema = c.ema9 && hist?.kinds?.includes('ema') && c.candles.length ? emaLines(c.candles) : null;
+  for (const [series, key] of [[c.ema9, 'fast'], [c.ema21, 'slow']]) series?.setData(ema ? c.candles.map((x, i) => ({ time: x.ts / 1000 + IST_SHIFT, value: ema[key][i] })) : []);
 }
 
 /** The day's pivots and the strategy signals of the picked symbol. */
 async function loadHistory() {
   const und = state.und, had = state.hist;
   if (had?.und === und && Date.now() - had.at < HIST_MS) return;
-  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [] };
+  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [], kinds: had?.und === und ? had.kinds : [] };
   try {
-    const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5`, { cache: 'no-store' });
+    const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5${strategyQuery()}`, { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
     if (state.und !== und) return;
-    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [] };
+    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [], kinds: d.kinds || [] };
     for (const side of ['U', 'CE', 'PE']) paintTrades(side);
   } catch { /* the candles still show */ }
 }
@@ -282,6 +286,8 @@ export function openChainPage() {
       drawTable();
       loadCharts();
     };
+    mountStrategyPicker($('och-strategy'));
+    onStrategyChange(() => { state.hist = null; for (const side of ['U', 'CE', 'PE']) paintTrades(side); loadHistory(); });
     $('och-expiry').onchange = () => { state.expiry = $('och-expiry').value; state.strike = null; loadChain(); };
     $('och-depth').onchange = () => loadChain();
     $('och-refresh').onclick = () => { loadChain(true); loadCharts(true); };

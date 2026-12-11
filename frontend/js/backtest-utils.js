@@ -3,15 +3,25 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false };
 /** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
-export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, smc_buffer: 2, reject_near: 4, liq_gap: 1, liq_buffer: 2, sectors: 'off' };
+export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, smc_buffer: 2, reject_near: 4, liq_gap: 1, liq_buffer: 2, ema_buffer: 0.5, sectors: 'off' };
 /** The option symbols of one chain row: side "CE", "PE" or "both". */
 export function contractsFor(rows, strike, side) {
   const row = (rows || []).find(r => r.strike === strike);
   return (side === 'both' ? ['ce', 'pe'] : [String(side).toLowerCase()]).map(k => row?.[k]?.symbol).filter(Boolean);
 }
 /** "CE" or "PE": what was bought (on an option's own chart every trade is a buy, so the contract says which). */
+/** The calendar date in India of a moment (ms), as a date input wants it. */
+export const istDate = ms => new Date(ms + 19800000).toISOString().slice(0, 10);
+/** "Candles tested up to 11 Dec 13:15: no trade on 11 Dec. " (dataTo: seconds of the newest candle tested). */
+export function coverText(dataTo, trades) {
+  if (!dataTo) return '';
+  const ist = new Date(dataTo * 1000 + 19800000), day = ist.toISOString().slice(0, 10);
+  const name = `${ist.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][ist.getUTCMonth()]}`;
+  const n = (trades || []).filter(t => t.day === day).length;
+  return `Candles tested up to ${name} ${ist.toISOString().slice(11, 16)}: ${n ? `${n} trade${n > 1 ? 's' : ''}` : 'no trade'} on ${name}. `;
+}
 export const tradeSide = t => t.side || (t.dir > 0 ? 'CE' : 'PE');
 /** Days of 1 / 3-minute candles Angel serves (keep in step with FINE_DAYS in backend/cpr_backtest.py). */
 export const FINE_DAYS = { 1: 210, 3: 540 };
@@ -22,23 +32,30 @@ export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades:
 /** What picking Smart Money Concepts + VWAP sets: the order block's stop, a target of 2x the risk. */
 export const SMC_SETTINGS = { stop_mode: 'rule', target_mode: 'rr', target_rr: 2, max_trades: 2, room_min: 0, last_signal: '14:30' };
 export const LIQ_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', target_rr: 2, max_trades: 2, room_min: 0, last_signal: '14:30' };
+/** What picking EMA 9/21 sets: the stop below the retest candle, out at the next crossover. */
+export const EMA_SETTINGS = { stop_mode: 'rule', target_mode: 'cross', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false };
 /** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
 const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cpr_vwap_rules', r2_on: true, flat_on: true } : p;
 /** Plain words for the stop / target settings of a run (exported for tests). */
 export function sltpText(p) {
   const out = sltpRules(p);
-  return p.reject_on ? `${out} · exit at the close of a candle rejected within ${p.reject_near ?? 10}${p.unit === 'pct' ? '%' : ' pts'} of a resistance (CE) / support (PE)` : out;
+  return p.reject_on && p.strategy !== 'ema' ? `${out} · exit at the close of a candle rejected within ${p.reject_near ?? 10}${p.unit === 'pct' ? '%' : ' pts'} of a resistance (CE) / support (PE)` : out;
 }
 
 function sltpRules(p) {
   p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
+  if (p.strategy === 'ema') {
+    const sl = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : `stop ${p.ema_buffer ?? 1}${u} beyond the retest candle`;
+    const tp = p.stop_mode === 'day' ? 'target at its day high (none when already there)' : p.target_mode === 'points' ? `target ${p.target_pts}${u}` : p.target_mode === 'reject' ? `exit at the close of a candle rejected within ${p.reject_near ?? 10}${u} of a resistance (CE) / support (PE)` : 'exit at the next EMA crossover';
+    return `9 EMA crosses the 21 on a green (CE) / red (PE) candle, a candle of that colour retests the 9 without touching the 21 and closes back beyond it, entry when the next candle breaks it · ${sl} · ${tp}${p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : ''}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
+  }
   if (p.strategy === 'liq') {
     const zone = { fvg: 'the fair value gap', ob: 'the order block' }[p.liq_entry] || 'the fair value gap or the order block';
     const sl = p.stop_mode === 'day' ? "stop at the option's day low before the entry" : p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.stop_mode === 'vwap' ? `stop ${p.vwap_stop}${u} beyond the VWAP` : `stop ${p.liq_buffer ?? 5}${u} beyond the sweep`;
     const tp = { day: 'target at its day high (none when already there)', none: 'no target', points: `target ${p.target_pts}${u}`, rr: `target ${p.target_rr}R`, level: 'target next level', sr: `target ${p.target_pts}${u}, or a support / resistance from ${p.target_min}${u} before it`, turn: `target ${p.target_pts}${u}, or a 15-minute support / resistance from ${p.target_min}${u} before it` }[p.target_mode] || `target the next untouched liquidity at least the risk away, else ${p.target_rr}R`;
     const tr = p.trail_mode === 'breakeven' ? ` · stop to entry at +${p.trail_trigger}${u}` : p.trail_mode === 'trail' ? ` · trail ${p.trail_gap}${u} behind from +${p.trail_trigger}${u}` : '';
-    return `liquidity sweep, then a gap of ${p.liq_gap ?? 3}${u} or more${p.liq_mss === false ? '' : ' that breaks structure'}, entry on the return to ${zone} (within ${p.liq_wait ?? 12} candles)${p.liq_vwap ? ", on the VWAP's side" : ''} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : ''}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
+    return `liquidity sweep${p.liq_gap_open ? ' (or a gap open taken back)' : ''}, then a gap of ${p.liq_gap ?? 3}${u} or more${p.liq_mss === false ? '' : ' that breaks structure'}, entry on the return to ${zone} (within ${p.liq_wait ?? 12} candles)${p.liq_vwap ? ", on the VWAP's side" : ''} · ${sl} · ${tp}${tr}${p.max_trades > 1 ? ` · up to ${p.max_trades} trades a day` : ''}${p.last_signal ? ` · no new trades after ${p.last_signal}` : ''}`;
   }
   if (p.strategy === 'smc') {
     const which = { all: 'every internal CHoCH or BOS', ob: 'a retest of the order block' }[p.smc_entry] || 'an internal CHoCH';
@@ -102,7 +119,7 @@ export function elapsedText(seconds) {
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer'];
+export const DISTANCE_KEYS = ['buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer', 'ema_buffer'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);

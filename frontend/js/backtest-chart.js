@@ -58,6 +58,11 @@ export const BacktestChart = (() => {
       lvl('pdh', 'rgba(74,222,128,.8)', 1, 1, 'PDH'); lvl('pdl', 'rgba(248,113,113,.8)', 1, 1, 'PDL');
     }
     line('#ff8a3d', 2, 0, 'VWAP', false).setData(j.vwap.map(x => ({ time: T(x.t), value: x.v })));
+    if (j.ema) for (const [key, color, title] of [['fast', '#38bdf8', 'EMA 9'], ['slow', '#e879f9', 'EMA 21']]) {
+      const s = line(color, 2, 0, title);
+      s.applyOptions({ lineType: 0 });
+      s.setData(j.ema.map(x => ({ time: T(x.t), value: x[key] })));
+    }
     const d = tradeDrawing(trades, cs);
     for (const g of d.segments) line(g.color, 2, g.style, g.title).setData(cs.filter(c => c.t >= g.from && c.t <= g.to).map(c => ({ time: T(c.t), value: g.value })));
     for (const l of d.trendlines) line('#22d3ee', 2, 0, 'Trendline', false).setData(l.map(x => ({ time: T(x.time), value: x.value })));

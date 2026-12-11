@@ -188,7 +188,7 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
         if t["signal_t"] == forming:
             continue
         end = t["why"] == "end of data"
-        flip = t["why"] in ("VWAP flip", "Rejected") and t["exit_t"] == forming                  # decided by a close that has not happened yet
+        flip = t["why"] in ("VWAP flip", "Rejected", "EMA cross") and t["exit_t"] == forming                  # decided by a close that has not happened yet
         out.append({**t, "open": end or flip, "final": not (end or flip)})
     return out
 
@@ -405,7 +405,8 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), opti
     if t.get("rule") in vwap_sr.HEADINGS:
         lines.append(vwap_sr.HEADINGS[t["rule"]])
     lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}",
-              f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else "Exit 15:15 (no target)"]
+              f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else
+              f"Exit at {t['exit_on']}, else 15:15" if t.get("exit_on") else "Exit 15:15 (no target)"]
     if agree:
         lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
     if option:

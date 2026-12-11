@@ -34,6 +34,29 @@ def run(candles, today, **kw):
     return liquidity.signals(candles, cb._vwap_line(today, False), **kw)
 
 
+def gapped_day():
+    """Opens under yesterday's low (100), takes it back on the third candle, then the same move and return."""
+    return bars([(95, 97, 90, 96),
+                 (96, 99, 95, 98),
+                 (98, 103, 97, 101),         # the first close back above 100
+                 (101, 104, 100.5, 101),
+                 (101, 112, 100.8, 111),
+                 (111, 114, 108, 113),
+                 (112, 113, 109, 110),
+                 (107, 111, 106, 110),
+                 (110, 115, 109, 114)], 5)
+
+
+def test_a_gap_open_taken_back_counts_only_when_asked_for():
+    candles = YESTERDAY + gapped_day()
+    vwap = [100] * 9
+    assert liquidity.signals(candles, vwap, mss=False, gap=3) == []
+    got = liquidity.signals(candles, vwap, mss=False, gap=3, gap_open=True)
+    assert [(s["dir"], s["t"], s["rule_stop"]) for s in got] == [(1, candles[len(YESTERDAY) + 7]["t"], 90)]
+    for n in range(len(YESTERDAY) + 1, len(candles) + 1):                      # no later candle is used
+        assert liquidity.signals(candles[:n], vwap, mss=False, gap=3, gap_open=True) == [s for s in got if s["t"] <= candles[n - 1]["t"]]
+
+
 def test_a_sweep_a_gap_and_the_return_to_it_make_a_ce():
     got = run(YESTERDAY + TODAY, TODAY)
     assert [(s["t"], s["dir"], s["close"], s["rule_stop"]) for s in got] == [(TODAY[7]["t"], 1, 110, 96)]

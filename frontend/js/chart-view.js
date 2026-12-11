@@ -10,7 +10,8 @@ import { CHART_TF } from './timeframes.js';
 import { attachDrawing } from './draw-tools.js';
 import { tradeMarks, createTradeLayer } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
-import { createLevelLines, levelsOfDay, signalMarks } from './day-levels.js';
+import { createLevelLines, levelsOfDay, signalMarks, emaLines } from './day-levels.js';
+import { strategyQuery } from './chart-strategy.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
@@ -18,6 +19,7 @@ export const CHART_OVERLAYS = [
   { id: 'cpr',    label: 'CPR + pivot',       on: true },
   { id: 'levels', label: 'R1/R2, S1/S2 + prev H/L', on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
+  { id: 'ema',    label: 'EMA 9/21',          on: false },
   { id: 'trades', label: 'Trades',           on: true },
   { id: 'vol',    label: 'Volume',            on: true },
 ];
@@ -92,6 +94,9 @@ export const ChartView = (() => {
       top: step('rgba(167,139,250,.95)', 2), bottom: step('rgba(167,139,250,.95)', 2),
       pdh: step('rgba(74,222,128,.9)', 1), pdl: step('rgba(248,113,113,.9)', 1),
       vwap: main.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      ema9: main.addLineSeries({ color: '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      ema21: main.addLineSeries({ color: '#e879f9', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      target: main.addLineSeries({ color: 'rgba(61,220,151,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       stop: main.addLineSeries({ color: 'rgba(239,83,80,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
     };
   }
@@ -103,10 +108,10 @@ export const ChartView = (() => {
     if (!state.tf.intraday) return;
     const days = state.tf.interval === '1m' ? 5 : state.tf.interval === '5m' ? 10 : 30;
     try {
-      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}`, { cache: 'no-store' });
+      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}${strategyQuery()}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [] };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
   }
@@ -120,18 +125,25 @@ export const ChartView = (() => {
     dayLines.draw(day, { pivot: o.cpr, levels: o.levels });
     if (o.vwap && state.tf.intraday && cs.length) { const v = vwapIst(cs); lv.vwap.setData(cs.map((c, i) => (Number.isFinite(v[i]) ? { time: t(c), value: v[i] } : { time: t(c) }))); }
     else lv.vwap.setData([]);
-    // each trade's stop, from entry to exit (gaps between trades)
+    // the EMA 9 / 21: with the EMA strategy shown, or switched on
+    const ema = cs.length && (o.ema || state.cpr?.kinds.includes('ema')) ? emaLines(cs) : null;
+    lv.ema9.setData(ema ? cs.map((c, i) => ({ time: t(c), value: ema.fast[i] })) : []);
+    lv.ema21.setData(ema ? cs.map((c, i) => ({ time: t(c), value: ema.slow[i] })) : []);
+    // each trade's stop and target, from entry to exit (gaps between trades)
+    for (const key of ['stop', 'target']) {
     const pts = [];
     if (o.trades && state.cpr) {
       for (const tr of state.cpr.trades) {
         const a = at(cs, tr.entry_t * 1000), b = at(cs, tr.exit_t * 1000);
         if (a < 0 || b < 0) continue;
-        for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr.stop });
+        if (!Number.isFinite(tr[key])) continue;
+        for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr[key] });
         if (b + 1 < cs.length) pts.push({ time: t(cs[b + 1]) });
       }
     }
     const seen = new Set();
-    lv.stop.setData(pts.filter(p => (seen.has(p.time) ? false : seen.add(p.time))).sort((x, y) => x.time - y.time));
+    lv[key].setData(pts.filter(p => (seen.has(p.time) ? false : seen.add(p.time))).sort((x, y) => x.time - y.time));
+    }
   }
 
   /** Index of the last candle starting at or before ts (ms), or -1. */
@@ -312,6 +324,9 @@ export const ChartView = (() => {
 
   function setAutoMarks(list) { autoMarks = list || []; if (main) drawMarkers(); }
 
+  /** The strategy picker changed: read its signals again. */
+  function reloadStrategy() { if (main && state.sym && state.candles.length) loadCpr(state.sym, loadSeq).then(() => render()); }
+
   function setOverlay(id, on) { state.overlays[id] = on; render(); }
   function applyTheme() {
     if (!main) return;
@@ -322,7 +337,7 @@ export const ChartView = (() => {
   }
 
   return {
-    init, load, reset, fit, refresh: () => { if (main) render(); }, setOverlay, setAutoMarks, applyTheme, resize,
+    init, load, reset, fit, reloadStrategy, refresh: () => { if (main) render(); }, setOverlay, setAutoMarks, applyTheme, resize,
     startReplay, stopReplay, setReplayIdx, stepReplay, playReplay, setReplaySpeed,
     onReplay(cb) { replay.cb = cb; },
     visible: cur,

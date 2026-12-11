@@ -3,6 +3,7 @@
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { ChartView, CHART_OVERLAYS } from './chart-view.js';
+import { mountStrategyPicker, onStrategyChange } from './chart-strategy.js';
 import { CHART_TF } from './timeframes.js';
 import { Scanner, underlyingOf } from './scanner.js';
 import { PCR_BULL, PCR_BEAR } from './strategies.js';
@@ -157,6 +158,8 @@ export function initDash() {
   // timeframe buttons
   $('ch-tf').innerHTML = CHART_TF.map(t => `<button data-tf="${t.key}" class="${t.key === sel.tf ? 'active' : ''}">${t.label}</button>`).join('');
   $('ch-tf').addEventListener('click', e => { const b = e.target.closest('button'); if (b) selectSymbol(sel.sym, b.dataset.tf); });
+  mountStrategyPicker($('ch-strategy'));
+  onStrategyChange(() => ChartView.reloadStrategy());
   // overlay toggles
   const saved = (() => { try { return JSON.parse(store.get('ryugan_overlays_v2') || '{}'); } catch { return {}; } })();
   $('ch-ovl').innerHTML = CHART_OVERLAYS.map(o => {

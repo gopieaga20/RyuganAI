@@ -76,6 +76,7 @@ from pydantic import BaseModel, Field
 import auth
 import autotrader
 import cpr_sweep as cs
+import ema_cross
 import liquidity
 import smc
 
@@ -164,6 +165,8 @@ class Settings:
     liq_wait: int = 12                # liq: candles from the sweep to the gap, and from the gap to the entry
     liq_mss: bool = True              # liq: the gap must also break the last swing against the trade
     liq_vwap: bool = False            # liq: only on the VWAP's side
+    liq_gap_open: bool = False        # liq: a gap open beyond yesterday's low / high that closes back counts as the sweep
+    ema_buffer: float = 1.0           # ema (EMA 9/21, ema_cross.py): the stop this far beyond the retest candle; target: cross | points | reject
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -635,6 +638,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
     cfg = cfg or Settings()
     if cfg.strategy == "cpr_vwap_ab":                                           # the entry & hammer rules with A and B always on
         cfg = replace(cfg, strategy="cpr_vwap_rules", r2_on=True, flat_on=True)
+    ema = cfg.strategy == "ema"
+    if ema:                                                                     # its own five rules only: none of the other filters or exits
+        cfg = replace(cfg, stop_mode="rule" if cfg.stop_mode != "day" else "day", entry="signal", candle="any", room_min=0, trail_mode="none",
+                      reject_on=False, near_on=False, r2_on=False, flat_on=False)
+        gate = None
     out_days, trades = [], []
     for k, day in enumerate(days):
         k_day = k                                                             # (k is reused below for the unit scale)
@@ -645,7 +653,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         today = by[day]
         row = {"day": day.isoformat(), "levels": r["levels"], "trade": None, "trades": [], "skipped": 0}
         free_from = 0                                                         # no new trade before the last one has closed
-        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq")
+        vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema")
         sr = cfg.strategy in ("vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
         stock = cfg.strategy == "vwap_sr_stock"
         simple = cfg.strategy == "vwap_simple"
@@ -675,7 +683,11 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         elif cfg.strategy == "liq":
             bars = [c for d in days[max(0, k - liquidity.DAYS + 1): k + 1] for c in by[d]]
             ks = scale(und, today[0]["o"], cfg) if today else 1.0
-            sigs = liquidity.signals(bars, _vwap_line(today, und != cs.UNDERLYING), cfg.liq_entry, cfg.liq_gap * ks, cfg.liq_buffer * ks, cfg.liq_wait, cfg.liq_mss, cfg.liq_vwap, cfg.target_rr)
+            sigs = liquidity.signals(bars, _vwap_line(today, und != cs.UNDERLYING), cfg.liq_entry, cfg.liq_gap * ks, cfg.liq_buffer * ks, cfg.liq_wait, cfg.liq_mss, cfg.liq_vwap, cfg.target_rr, cfg.liq_gap_open)
+        elif ema:
+            bars = [c for d in days[max(0, k - ema_cross.DAYS + 1): k + 1] for c in by[d]]
+            ks = scale(und, today[0]["o"], cfg) if today else 1.0
+            sigs = ema_cross.signals(bars, cfg.ema_buffer * ks)
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -684,6 +696,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         else:
             sigs = vwap_signals(today, und != cs.UNDERLYING, cfg.vwap_entry, cfg.rej_wick, cfg.rej_wait, cfg.vwap_pullback == "beyond") if vw else r["signals"]
         flips = {s["t"]: s["dir"] for s in sigs} if cfg.strategy == "vwap_early" and cfg.early_reverse == "on" else {}
+        if ema and cfg.target_mode == "cross":
+            flips = ema_cross.crosses(bars)
         for sig in sigs:
             if sig["t"] < free_from and not sr:                                # vwap_sr: its one CE and one PE are each taken, as alerted
                 continue
@@ -740,7 +754,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             d = sig["dir"]
             if entry is None:
                 entry_c = nxt[0]
-                entry = entry_c["o"]
+                entry = sig.get("fill", entry_c["o"])                           # ema: bought at the retest candle's high / low
             if _minute(entry_c) < first_min:                                       # earlier than the trade start time
                 row["skipped"] += 1
                 continue
@@ -792,7 +806,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 exit_px, exit_c, why = None, None, None
                 cur = stop                                                        # the live stop, moved by the trailing rule
                 near = cfg.reject_near * k
-                levels_at = rejection_levels([c for x in days[max(0, k_day - 4): k_day + 1] for c in by[x]], by[days[k_day - 1]] if k_day else [], r["levels"]) if cfg.reject_on else None
+                levels_at = rejection_levels([c for x in days[max(0, k_day - 4): k_day + 1] for c in by[x]], by[days[k_day - 1]] if k_day else [], r["levels"]) if cfg.reject_on or cfg.target_mode == "reject" else None
                 for c in nxt:
                     if _minute(c) >= cs.EXIT_MIN:
                         exit_px, exit_c, why = c["o"], c, "15:15"
@@ -806,8 +820,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                     if tgt is not None and d * (best - tgt) >= 0:                   # the stop is checked first: a candle touching both counts as a loss
                         exit_px, exit_c, why = (c["o"] if d * (c["o"] - tgt) >= 0 else tgt), c, "Target"
                         break
-                    if flips.get(c["t"]) == -d:                                         # a valid opposite VWAP cross: out at its close
-                        exit_px, exit_c, why = c["c"], c, "VWAP flip"
+                    if flips.get(c["t"]) == -d:                                         # a valid opposite VWAP / EMA cross: out at its close
+                        exit_px, exit_c, why = c["c"], c, "EMA cross" if ema else "VWAP flip"
                         break
                     if levels_at and any(d * (x - entry) > near and rejected(c, d, x, near) for x in levels_at(c["t"])):
                         exit_px, exit_c, why = c["c"], c, "Rejected"
@@ -824,6 +838,8 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                      "pct": round(points / entry * 100, 3), "pnl": round(option_pnl(points, entry, held, is_index, lot, spread_pct), 2)}
             if "line" in sig:
                 trade["line"] = sig["line"]
+            if cfg.target_mode in ("cross", "reject"):                          # no target price: what ends the trade (for the alerts)
+                trade["exit_on"] = "the next EMA 9/21 crossover" if cfg.target_mode == "cross" else "a rejection at support / resistance"
             if "sr_rule" in sig:
                 trade["rule"] = sig["sr_rule"]
             row["trade"] = row["trade"] or trade
@@ -882,10 +898,21 @@ async def _candles(sym: str, days: int, interval: str = "5m") -> list:
 
 
 @router.get("/history")
-async def history(symbol: str, request: Request, days: int = 10):
+async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (the CPR sweep on the Nifty
-    when none is chosen). days = calendar days of candles (max 60)."""
+    when none is chosen). days = calendar days of candles (max 60). cfg = one strategy's settings (JSON, the Backtest page's names, with "name") to show
+    instead; "kinds" names the strategies shown."""
     import premarket
+    picked = None
+    if cfg:
+        try:
+            given = json.loads(cfg) if len(cfg) <= 4000 else None
+            name = str(given.pop("name", "") or given.get("strategy", "cpr"))[:60]
+            keys = set(BacktestReq.model_fields) - {"symbols", "start", "end", "option_mode", "contracts", "sectors", "sector_list"}
+            today_d = autotrader.now_ist().date()
+            picked = (name, BacktestReq(symbols=[symbol], start=today_d, end=today_d, **{k: v for k, v in given.items() if k in keys}))
+        except Exception:
+            raise HTTPException(status_code=422, detail="These strategy settings cannot be read.")
     days = max(3, min(60, days))
     und = autotrader.underlying_of(symbol) or symbol.strip().upper()
     candles = await _candles(symbol, days + 5)
@@ -894,20 +921,21 @@ async def history(symbol: str, request: Request, days: int = 10):
     lot = (hooks["lot"](und) if hooks["lot"] else None) or 1
     contract = autotrader.underlying_from_contract(symbol.replace(" ", "")) is not None          # an option's own chart: levels only
     pool = getattr(request.app.state, "pool", None)
-    runs = await hooks["active"](pool, und) if hooks["active"] and pool and not contract else []
+    runs = [] if contract else [(picked[0], picked[1].settings(), picked[1].tf)] if picked else await hooks["active"](pool, und) if hooks["active"] and pool else []
     r = simulate(candles, und, lot)
     if runs:
         trades, by_tf = [], {5: candles}
         for name, cfg, tf in runs:
-            if tf not in by_tf:
-                by_tf[tf] = await _candles(symbol, days + 5, f"{tf}m")
+            if tf not in by_tf:                                           # 1 and 3-minute candles are Angel's own; 1-minute ones for a week only (they are many)
+                got_c = await _candles(symbol, min(days, 7) + 5 if tf == 1 else days + 5, f"{tf}m") if tf in (1, 3) else candles
+                by_tf[tf] = got_c if tf in (1, 3) or tf == 5 else resample(got_c, tf, 5)
             got = await asyncio.to_thread(simulate, by_tf[tf], und, lot, 0.0, None, None, cfg) if by_tf[tf] else {"trades": []}
             trades += [{**t, "strategy": name} for t in got["trades"]]
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": sorted(trades, key=lambda t: t["signal_t"])}
     elif und != cs.UNDERLYING or contract:                                 # the CPR sweep trades the Nifty only: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
     today = await premarket.day_levels(price_symbol(symbol), autotrader.now_ist().date(), hooks["history"])
-    return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "today": today, **r}
+    return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "kinds": sorted({c.strategy for _, c, _ in runs}), "today": today, **r}
 
 
 class BacktestReq(BaseModel):
@@ -925,7 +953,7 @@ class BacktestReq(BaseModel):
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level", "sr", "turn", "rule"] = "points" if cs.TARGET_PTS else "none"
+    target_mode: Literal["none", "points", "rr", "level", "sr", "turn", "rule", "cross", "reject"] = "points" if cs.TARGET_PTS else "none"
     target_min: float = Field(default=30.0, gt=0, le=5000)
     target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
@@ -940,15 +968,17 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema"] = "cpr"
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
+    ema_buffer: float = Field(default=1.0, ge=0, le=500)
     liq_entry: Literal["fvg", "ob", "either"] = "either"
     liq_gap: float = Field(default=3.0, ge=0, le=500)
     liq_buffer: float = Field(default=5.0, ge=0, le=500)
     liq_wait: int = Field(default=12, ge=3, le=60)
     liq_mss: bool = True
     liq_vwap: bool = False
+    liq_gap_open: bool = False
     sr_rules: Literal["both", "1", "2"] = "both"
     sr_skip: float = Field(default=0.0, ge=0, le=100)
     sr_floor: float = Field(default=0.3, gt=0, le=5)
@@ -1003,6 +1033,7 @@ async def _run(req: BacktestReq) -> None:
         today = autotrader.now_ist().date()
         days = min(1500, (today - req.start).days + 7)
         per, all_trades, missing, lots_used = {}, [], [], {}
+        data_to = 0                                                             # the newest candle tested (so the page can say how far today got)
         charts.clear()
         if req.option_mode == "chart":
             job["result"] = await option_backtest.run_chart(req, job, charts)
@@ -1036,7 +1067,8 @@ async def _run(req: BacktestReq) -> None:
             qty = lot * req.lots
             bars = resample(candles, req.tf, req.tf if req.tf in (1, 3) else 5)
             r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings(), gate)
-            charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf}
+            data_to = max([data_to] + [c["t"] for c in bars if cs._ist(c).date() <= req.end])
+            charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy}
             for t in r["trades"]:
                 t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
             per[sym] = summarise(r["trades"])
@@ -1048,7 +1080,7 @@ async def _run(req: BacktestReq) -> None:
                          "by_month": group(all_trades, lambda t: t["day"][:7]), "by_side": group(all_trades, lambda t: "BUY CE" if t["dir"] > 0 else "BUY PE"),
                          "by_exit": group(all_trades, lambda t: t["why"]), "by_rule": by_rule(all_trades), "trades": all_trades, "missing": missing,
                          "params": {"symbols": req.symbols, "sector_list": req.sector_list, "start": req.start.isoformat(), "end": req.end.isoformat(), "spread_pct": req.spread_pct, "lots": req.lots, "lot_qty": req.lot_qty, "tf": req.tf,
-                                    "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, **vars(req.settings())}}
+                                    "lot_sizes": {s: v["lot"] for s, v in lots_used.items()}, "data_to": data_to or None, **vars(req.settings())}}
         job["progress"] = "done"
     except HTTPException as e:
         job["error"] = e.detail
@@ -1074,9 +1106,13 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail=f"Sectors: pick from {', '.join(SECTORS)}.")
     if req.stop_mode == "vwap" and req.strategy == "cpr":
         raise HTTPException(status_code=422, detail="The VWAP stop is for the VWAP strategies.")
+    if req.strategy == "ema" and req.target_mode not in ("cross", "points", "reject"):
+        raise HTTPException(status_code=422, detail="EMA 9/21: target the next crossover, fixed points or a rejection.")
+    if req.strategy != "ema" and req.target_mode in ("cross", "reject"):
+        raise HTTPException(status_code=422, detail="The crossover and rejection targets are for EMA 9/21.")
     if req.strategy == "smc" and req.target_mode == "rule":
         raise HTTPException(status_code=422, detail="Smart Money Concepts has no target of its own: pick a multiple of the risk, points or levels.")
-    if (req.stop_mode == "rule" and req.strategy != "smc" or req.target_mode == "rule") and req.strategy not in (*vwap_sr.STRATEGIES, "liq"):
+    if (req.stop_mode == "rule" and req.strategy not in ("smc", "ema") or req.target_mode == "rule") and req.strategy not in (*vwap_sr.STRATEGIES, "liq"):
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
@@ -1104,8 +1140,14 @@ def day_chart(c: dict, day: str) -> Optional[dict]:
         weight += w
         vwap.append({"t": x["t"], "v": round(total / weight, 2)})
     keep = ("t", "o", "h", "l", "c")
-    return {"day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
-            "candles": [{f: x[f] for f in keep} for d in days[max(0, k - 1): k + 1] for x in by[d]], "vwap": vwap}
+    candles = [{f: x[f] for f in keep} for d in days[max(0, k - 1): k + 1] for x in by[d]]
+    ema = None
+    if c.get("strategy") == "ema":                                       # the 9 and 21 EMA, computed as the rules did
+        bars = [x for d in days[max(0, k - ema_cross.DAYS + 1): k + 1] for x in by[d]]
+        fast, slow = ema_cross._lines(bars)
+        ema = [{"t": x["t"], "fast": round(f, 2), "slow": round(s, 2)} for x, f, s in zip(bars, fast, slow)][-len(candles):]
+    return {"ema": ema, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
+            "candles": candles, "vwap": vwap}
 
 
 @router.get("/backtest/day")

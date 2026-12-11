@@ -1,7 +1,8 @@
 """Order block + fair value gap + liquidity: a reversal after stops are taken. This app's own rules (a CE below; a PE is the mirror image).
 
 1. Liquidity: the previous session's high / low and the swing highs / lows (not exceeded by SWING candles each side) that price has not yet traded through.
-2. Sweep: a candle of today trades below such a low and closes back above it.
+2. Sweep: a candle of today trades below such a low and closes back above it. With `gap_open`, a day that opens below the previous session's low also counts:
+   the first candle to close back above that low is the sweep, and its low is the day's low until then.
 3. Displacement: within `wait` candles a green candle leaves a fair value gap (the low of the candle after it is `gap` or more above the high of the candle
    before it). With `mss`, that third candle must also close above the last swing high made before the sweep (a market structure shift).
 4. Order block: the last red candle before the displacement candle.
@@ -27,12 +28,13 @@ def _mirror(c) -> dict:
     return {**c, "o": -c["o"], "h": -c["l"], "l": -c["h"], "c": -c["c"]}
 
 
-def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool) -> list:
+def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, gap_open: bool = False) -> list:
     """Bullish setups of bars[first:] as {i, extreme, pool (untouched highs then)}."""
     lows, highs = [], []                                 # untouched liquidity
     last_high = None                                     # the latest confirmed swing high
     prev_hi = prev_lo = None
     setup, out = None, []
+    gapped = day_low = None                              # gap_open: the previous low today opened under, not yet closed back above
     for i, c in enumerate(bars):
         if i and _day(c) != _day(bars[i - 1]):           # a new session: yesterday's ends are liquidity
             day = [x for x in bars[:i] if _day(x) == _day(bars[i - 1])]
@@ -41,6 +43,12 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool) 
                 highs.append(prev_hi)
             lows.append(prev_lo)
             setup = None
+            gapped, day_low = (prev_lo, c["l"]) if gap_open and c["o"] < prev_lo else (None, None)
+        back = None                                      # a gap open taken back by this candle: the day's low so far
+        if gapped is not None:
+            day_low = min(day_low, c["l"])
+            if c["c"] > gapped:
+                back, gapped = day_low, None
         swept = [x for x in lows if c["l"] < x]
         reclaimed = [x for x in swept if c["c"] > x]
         lows = [x for x in lows if x not in swept]
@@ -50,8 +58,8 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool) 
             setup = None                                 # the sweep's low did not hold
         if setup:
             setup["extreme"] = min(setup["extreme"], c["l"])
-        if reclaimed and i >= first:
-            setup = {"at": i, "extreme": c["l"], "break": last_high if last_high is not None else c["h"], "fvg": None}
+        if (reclaimed or back is not None) and i >= first:
+            setup = {"at": i, "extreme": c["l"] if back is None else back, "break": last_high if last_high is not None else c["h"], "fvg": None}
         elif setup and setup["fvg"] is None:
             if i - setup["at"] > wait:
                 setup = None
@@ -83,7 +91,7 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool) 
 
 
 def signals(candles: list, vwap: list, entry: str = "either", gap: float = 0.0, buffer: float = 0.0, wait: int = 12, mss: bool = True,
-            vwap_side: bool = False, rr: float = 2.0) -> list:
+            vwap_side: bool = False, rr: float = 2.0, gap_open: bool = False) -> list:
     """The signals of the last session in `candles` (earlier sessions only give the liquidity), oldest first: {t, dir, close, vwap, rule_stop, rule_target}.
     `vwap`: that session's running VWAP, one value for each of its candles."""
     if not candles:
@@ -93,7 +101,7 @@ def signals(candles: list, vwap: list, entry: str = "either", gap: float = 0.0, 
     out = []
     for d in (1, -1):
         bars = candles if d > 0 else [_mirror(c) for c in candles]
-        for s in _long(bars, first, entry, gap, wait, mss):
+        for s in _long(bars, first, entry, gap, wait, mss, gap_open):
             c, v = candles[s["i"]], vwap[s["i"] - first]
             if vwap_side and d * (c["c"] - v) <= 0:
                 continue
