@@ -3,13 +3,13 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, isSr, liveProblem } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_near_on: 'cbt-fib-near-on', fib_near: 'cbt-fib-near', doc_sd: 'cbt-doc-sd', doc_leg: 'cbt-doc-leg', doc_trail: 'cbt-doc-trail', doc_half: 'cbt-doc-half', vwma_buffer: 'cbt-vwma-buffer', ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap', reject_on: 'cbt-reject-on', reject_near: 'cbt-reject-near',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -75,6 +75,7 @@ function showSltp() {
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}`).disabled = !$(`cbt-rules-${r}-on`).checked;       // an off rule keeps its number but ignores it
   for (const e of document.querySelectorAll('.cbt-near')) e.style.display = ['cpr_vwap', 'cpr_vwap_late', 'cpr_vwap_rules'].includes(strat) ? '' : 'none';
   $('cbt-near-pts').disabled = !$('cbt-near-on').checked;
+  $('cbt-fib-near').disabled = !$('cbt-fib-near-on').checked;
   $('cbt-reject-near').disabled = !$('cbt-reject-on').checked;
   for (const id of ['cbt-r2-on', 'cbt-flat-on']) $(id).style.display = ab ? 'none' : '';      // no switch to show when the strategy has them always on
   $('cbt-r2-pts').disabled = !ab && !$('cbt-r2-on').checked;
@@ -87,7 +88,7 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-trend')) e.style.display = trend ? '' : 'none';
   const simple = $('cbt-strategy').value === 'vwap_simple';          // breakout + follow-through: only the wait and the CPR gap
   for (const e of document.querySelectorAll('.cbt-simple')) e.style.display = simple ? '' : 'none';
-  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend && !isSr($('cbt-strategy').value) && !['smc', 'liq', 'ema'].includes($('cbt-strategy').value) ? '' : 'none';
+  for (const e of document.querySelectorAll('.cbt-vwap')) e.style.display = vw && !early && !simple && !trend && !isSr($('cbt-strategy').value) && !['smc', 'liq', 'ema', 'vwma', 'fib'].includes($('cbt-strategy').value) && !isDoc($('cbt-strategy').value) ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-early')) e.style.display = early ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-vstop')) e.style.display = s === 'vwap' ? '' : 'none';
   const sr = isSr($('cbt-strategy').value);                          // its two rules: no entry options of the other strategies
@@ -97,14 +98,16 @@ function showSltp() {
   if (stockSr) $('cbt-sr-rules').closest('.fg').style.display = 'none';       // Rule 1 only
   const smc = $('cbt-strategy').value === 'smc';
   for (const e of document.querySelectorAll('.cbt-smc')) e.style.display = smc ? '' : 'none';
-  const liq = $('cbt-strategy').value === 'liq', ema = $('cbt-strategy').value === 'ema';
+  const liq = $('cbt-strategy').value === 'liq', ema = $('cbt-strategy').value === 'ema', vwma = $('cbt-strategy').value === 'vwma', fib = $('cbt-strategy').value === 'fib';
+  const doc = isDoc($('cbt-strategy').value), dk = doc ? $('cbt-strategy').value.slice(4, -3) : '';
   for (const e of document.querySelectorAll('.cbt-liq')) e.style.display = liq ? '' : 'none';
-  for (const [id, own] of [['cbt-stop-mode', sr || smc || liq || ema], ['cbt-target-mode', sr || liq]]) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !own; }
+  for (const [id, own] of [['cbt-stop-mode', sr || smc || liq || ema || vwma || fib || doc], ['cbt-target-mode', sr || liq || fib || doc]]) { const o = $(id).querySelector('option[value=rule]'); o.hidden = o.disabled = !own; }
   for (const id of ['cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room']) $(id).closest('.fg').style.display = sr ? 'none' : '';
-  const ve = $('cbt-vwap-entry').value, en = early || trend || sr || smc || liq || ema ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
+  const ve = $('cbt-vwap-entry').value, en = early || trend || sr || smc || liq || ema || vwma || fib || doc ? 'signal' : simple ? 'structure' : vw ? (ve === 'hl' ? 'structure' : 'rejection') : $('cbt-entry').value;   // the VWAP rules use the wait (and the wick)
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
-  showEma(ema);
+  showEma(ema, vwma || fib || doc);
+  for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
 }
 function showUnit() {
   const pct = $('cbt-unit').value === 'pct';
@@ -157,25 +160,30 @@ function resetSltp() {                                   // the live rules, show
   srSettings(); showSltp(); showUnit();
 }
 let wasSr = false, wasSmc = false;                      // wasSmc: a strategy with its own stop (Smart Money Concepts, order block + FVG + liquidity)
-const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS };
+const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])) };
 let wasEma = false;
-/** EMA 9/21 has only its own rules: its three targets, and none of the other strategies' entry, filter or stop options. */
-function showEma(ema) {
+/** EMA 9/21, EMA 9 + VWMA 20 and the Fibonacci extension have only their own rules: none of the other strategies' entry, filter or stop options. EMA 9/21 has
+    its three targets; the other two have their own exits (`fixed`), so there is no target to pick. */
+function showEma(ema, fixed) {
   for (const e of document.querySelectorAll('.cbt-ema')) e.style.display = ema ? '' : 'none';
+  for (const key of ['vwma', 'fib']) for (const e of document.querySelectorAll(`.cbt-${key}`)) e.style.display = $('cbt-strategy').value === key ? '' : 'none';
+  $('cbt-target-mode').closest('.fg').style.display = fixed ? 'none' : '';
+  if (fixed) for (const e of document.querySelectorAll('.cbt-t-points, .cbt-t-rr, .cbt-t-sr, .cbt-t-rule')) e.style.display = 'none';
   for (const o of $('cbt-target-mode').options) {
     const own = o.value === 'cross' || o.value === 'reject';
     if (ema) o.hidden = o.disabled = !(own || o.value === 'points');
     else if (own) o.hidden = o.disabled = true;
     else if (wasEma && o.value !== 'rule') o.hidden = o.disabled = false;
   }
-  if (!ema && !wasEma) return;
+  const own = ema || fixed;
+  if (!own && !wasEma) return;
   const group = id => $(id).closest('.fg');
-  for (const id of ['cbt-entry', 'cbt-candle', 'cbt-sectors', 'cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room', 'cbt-stop-mode', 'cbt-trail-mode']) group(id).style.display = ema || (isSr($('cbt-strategy').value) && /r2|flat|room/.test(id)) ? 'none' : '';
-  group('cbt-reject-near').style.display = ema && $('cbt-target-mode').value !== 'reject' ? 'none' : '';
+  for (const id of ['cbt-entry', 'cbt-candle', 'cbt-sectors', 'cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room', 'cbt-stop-mode', 'cbt-trail-mode']) group(id).style.display = own || (isSr($('cbt-strategy').value) && /r2|flat|room/.test(id)) ? 'none' : '';
+  group('cbt-reject-near').style.display = fixed || (ema && $('cbt-target-mode').value !== 'reject') ? 'none' : '';
   $('cbt-reject-on').style.display = ema ? 'none' : '';
   group('cbt-reject-near').querySelector('span').firstChild.textContent = ema ? 'Rejected near resistance / support, within (' : 'Exit when rejected near resistance / support, within (';
   if (ema) $('cbt-reject-near').disabled = false;
-  wasEma = ema;
+  wasEma = own;
 }
 /** The Option chain tab's candles: 1-minute for VWAP + support / resistance, else 5-minute. */
 const optionTf = () => isSr($('cbt-strategy').value) ? '1' : '5';
@@ -387,7 +395,7 @@ function render() {
   const mode = p.option_mode || '', o = r.options || {};
   const off = p.strike_offset, strike = !off ? 'at-the-money strike' : `${Math.abs(off)} strike${Math.abs(off) > 1 ? 's' : ''} ${off > 0 ? 'out of' : 'in'} the money`;
   const on = mode === 'chart' ? `on the option's chart: ${p.contracts.map(contractTitle).join(', ')}` : `${p.symbols.join(', ')}${mode ? ` · real premiums, ${strike}` : ''}`;
-  DOM.setText('cbt-what', `${{ vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check', vwap_sr_stock: 'VWAP + support / resistance for stocks', smc: 'Smart Money Concepts + VWAP', liq: 'Order block + FVG + Liquidity', ema: 'EMA 9/21' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
+  DOM.setText('cbt-what', `${{ ...DOC_NAMES, vwap: 'VWAP cross', cpr_vwap: 'CPR + VWAP', cpr_vwap_late: 'CPR + VWAP + no late entry', cpr_vwap_rules: 'CPR + VWAP + entry & hammer rules', vwap_early: 'VWAP early cross', vwap_simple: 'VWAP breakout (simple)', vwap_trendline: 'VWAP + Trendline breakout', cpr_vwap_ab: 'CPR + VWAP + rules + A & B', vwap_sr: 'VWAP + support / resistance', vwap_sr_cpr: 'VWAP + support / resistance + CPR check', vwap_sr_stock: 'VWAP + support / resistance for stocks', smc: 'Smart Money Concepts + VWAP', liq: 'Order block + FVG + Liquidity', ema: 'EMA 9/21', vwma: 'EMA 9 + VWMA 20', fib: 'Fibonacci extension' }[p.strategy] || 'CPR sweep'} · ${on} · ${p.start} to ${p.end} · ${tf} · spread ${p.spread_pct}% · ${lotText} · ${p.stop_mode ? sltpText(p.exit_levels === 'option_day' && mode ? { ...p, stop_mode: 'day', target_mode: 'day', trail_mode: 'none' } : p) : ''}`);
   DOM.setText('cbt-eq-lots', `${lots} lot${lots > 1 ? 's' : ''}`);
   const card = (l, v, c = '', sub = '') => `<div class="stat-card"><div class="sc-l">${l}</div><div class="sc-v ${c}">${v}</div>${sub ? `<div class="sc-s">${sub}</div>` : ''}</div>`;
   $('cbt-cards').innerHTML = [
@@ -397,7 +405,7 @@ function render() {
     card('Profit factor', s.pf == null ? '∞' : num(s.pf)), card('Max drawdown', rupees(s.max_dd), 'down'), card('Sharpe (days traded)', s.sharpe == null ? '--' : num(s.sharpe)),
   ].join('');
   const covers = !mode ? '' : `Option prices exist only for listed contracts${o.from ? `: ${mode === 'chart' ? 'the days tested start on' : 'the first priced trade is on'} ${o.from}` : ''}. ${o.unpriced ? `${o.unpriced} trade${o.unpriced > 1 ? 's' : ''} had no option price and ${o.unpriced > 1 ? 'are' : 'is'} left out. ` : ''}${o.no_levels ? `${o.no_levels} not taken: no day low below the option's entry price. ` : ''}${o.overlap ? `${o.overlap} signal${o.overlap > 1 ? 's' : ''} skipped while an option trade was open. ` : ''}`;
-  DOM.setText('cbt-verdict', coverText(p.data_to, r.trades) + covers + (s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.'));
+  DOM.setText('cbt-verdict', coverText(p.data_to, r.trades) + volumeText(p.volume_from, p.start) + covers + (s.n < 30 ? 'Too few trades to judge.' : s.avg <= 0 ? 'Loses money on this data after costs.' : 'Profitable on this data. Check other periods before trusting it: the rules were picked from many versions.'));
   $('cbt-sym').innerHTML = table(r.by_symbol, 'Symbol');
   $('cbt-side').innerHTML = (r.by_rule?.length ? table(r.by_rule, 'Rule') : '') + table(r.by_side, 'Side') + table(r.by_exit, 'Exit');
   $('cbt-month').innerHTML = table([...r.by_month].reverse(), 'Month');
@@ -481,7 +489,7 @@ export function initBacktest() {
   $('cbt-csv').onclick = csv;
   $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
   $('cbt-unit').onchange = changeUnit;
-  $('cbt-near-on').onchange = $('cbt-reject-on').onchange = showSltp;
+  $('cbt-near-on').onchange = $('cbt-reject-on').onchange = $('cbt-fib-near-on').onchange = showSltp;
   $('cbt-r2-on').onchange = $('cbt-flat-on').onchange = showSltp;
   $('cbt-strategy').onchange = () => {                            // the VWAP strategy starts with its own stop, the CPR sweep with the sweep's
     const vw = $('cbt-strategy').value !== 'cpr';

@@ -28,6 +28,16 @@ export function emaLines(candles) {
   return { fast: line(9), slow: line(21) };
 }
 
+/** The server's 9 EMA / 20 VWMA ({tf, points: [{t, fast, slow}]}; an index needs its future's volume, so they are not computed here) on the chart's own candles.
+    Empty when the chart's timeframe is not the strategy's. */
+export function vwmaOnCandles(lines, candles) {
+  if (!lines?.points?.length || candles.length < 2) return [];
+  const step = Math.min(...candles.slice(1, 60).map((c, i) => c.ts - candles[i].ts));
+  if (step !== lines.tf * 60000) return [];
+  const at = new Map(lines.points.map(p => [p.t * 1000, p]));
+  return candles.filter(c => at.has(c.ts)).map(c => ({ time: c.ts / 1000 + IST_SHIFT, fast: at.get(c.ts).fast, slow: at.get(c.ts).slow }));
+}
+
 /** An arrow at each signal's candle. dir: 1 = CE signals only, -1 = PE only, 0 = both. */
 export function signalMarks(trades, candles, dir = 0) {
   if (!Array.isArray(trades) || !candles.length) return [];

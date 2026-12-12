@@ -464,6 +464,23 @@ def get_lot_sizes():
     return dict(_lot_sizes)
 
 
+def current_future(underlying: str) -> str | None:
+    """The nearest index future still trading ("NIFTY29DEC26FUT"), for its volume; None for anything but an index or before the contract list is loaded."""
+    name = underlying.strip().upper()
+    if name not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY") or not _is_loaded:
+        return None
+    pattern = re.compile(rf"^{name}(\d{{2}}[A-Z]{{3}}\d{{2}})FUT$")
+    today = _now_ist().date()
+    found = []
+    for symbol in list(_master_lookup):
+        m = pattern.match(symbol)
+        if m:
+            expiry = datetime.strptime(m.group(1), "%d%b%y").date()
+            if expiry >= today:
+                found.append((expiry, symbol))
+    return min(found)[1] if found else None
+
+
 def get_option_contracts(underlying: str):
     """Return all option contracts for an F&O underlying (e.g. 'NIFTY', 'RELIANCE'):
     [{symbol, token, expiry, strike, type}, ...], or [] if the underlying has no F&O."""

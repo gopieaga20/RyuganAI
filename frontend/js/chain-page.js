@@ -12,7 +12,8 @@ import { _toYahooSym } from './market-data.js';
 import { chainList, atmStrike, followStrike, contractTitle, marketOpen, liveBar } from './chain-utils.js';
 import { tradeMarks, createTradeLayer, mergeMarkers } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
-import { createLevelLines, signalMarks, emaLines } from './day-levels.js';
+import { createLevelLines, signalMarks, emaLines, vwmaOnCandles } from './day-levels.js';
+import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 import { mountStrategyPicker, onStrategyChange, strategyQuery } from './chart-strategy.js';
 
 const $ = id => document.getElementById(id);
@@ -144,7 +145,7 @@ function makeChart(side) {
   const vwap = chart.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   new ResizeObserver(() => { if (el.clientWidth) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); }).observe(el);
   const line = color => chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-  return { chart, candle, vol, vwap, ema9: side === 'U' ? line('#38bdf8') : null, ema21: side === 'U' ? line('#e879f9') : null, trade: createTradeLayer(chart), lines: side === 'U' ? createLevelLines(candle) : null, candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
+  return { chart, candle, vol, vwap, ema9: side === 'U' ? line('#38bdf8') : null, ema21: side === 'U' ? line('#e879f9') : null, vwmaFast: side === 'U' ? line('#2962ff') : null, vwmaSlow: side === 'U' ? line('#f23645') : null, trade: createTradeLayer(chart), lines: side === 'U' ? createLevelLines(candle) : null, zones: side === 'U' ? createZoneLayer(chart, candle) : null, candles: [], draw: attachDrawing(chart, candle, el), symbol: null };
 }
 
 /** Your paper trades on one chart: entry, exit and the stop / target lines on a contract's chart; marks on the underlying's (trade-marks.js). */
@@ -157,23 +158,27 @@ function paintTrades(side) {
   // the symbol's strategy signals: both sides on its own chart, the CE ones on the CE chart, the PE ones on the PE chart (intraday only)
   const hist = state.hist?.und === state.und && state.tf !== '1d' ? state.hist : null;
   const signals = hist && c.candles.length ? signalMarks(hist.trades, c.candles, side === 'U' ? 0 : side === 'CE' ? 1 : -1) : [];
-  c.candle.setMarkers(mergeMarkers(tm.markers, signals));
+  const zones = side === 'U' && hist && c.candles.length ? hist.zones : [];
+  c.zones?.set(zoneBoxes(zones, c.candles));
+  c.candle.setMarkers(mergeMarkers(tm.markers, [...signals, ...sweepMarks(zones, c.candles)].sort((a, b) => a.time - b.time)));
   c.lines?.draw(hist && c.candles.length ? hist.today : null);
   const ema = c.ema9 && hist?.kinds?.includes('ema') && c.candles.length ? emaLines(c.candles) : null;
   for (const [series, key] of [[c.ema9, 'fast'], [c.ema21, 'slow']]) series?.setData(ema ? c.candles.map((x, i) => ({ time: x.ts / 1000 + IST_SHIFT, value: ema[key][i] })) : []);
+  const vwma = hist && c.candles.length ? vwmaOnCandles(hist.vwma, c.candles) : [];
+  for (const [series, key] of [[c.vwmaFast, 'fast'], [c.vwmaSlow, 'slow']]) series?.setData(vwma.map(p => ({ time: p.time, value: p[key] })));
 }
 
 /** The day's pivots and the strategy signals of the picked symbol. */
 async function loadHistory() {
   const und = state.und, had = state.hist;
   if (had?.und === und && Date.now() - had.at < HIST_MS) return;
-  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [], kinds: had?.und === und ? had.kinds : [] };
+  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [], kinds: had?.und === und ? had.kinds : [], zones: had?.und === und ? had.zones : [], vwma: had?.und === und ? had.vwma : null };
   try {
     const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5${strategyQuery()}`, { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
     if (state.und !== und) return;
-    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [], kinds: d.kinds || [] };
+    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [], kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
     for (const side of ['U', 'CE', 'PE']) paintTrades(side);
   } catch { /* the candles still show */ }
 }

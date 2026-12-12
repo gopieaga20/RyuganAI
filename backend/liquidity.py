@@ -28,8 +28,8 @@ def _mirror(c) -> dict:
     return {**c, "o": -c["o"], "h": -c["l"], "l": -c["h"], "c": -c["c"]}
 
 
-def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, gap_open: bool = False) -> list:
-    """Bullish setups of bars[first:] as {i, extreme, pool (untouched highs then)}."""
+def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, gap_open: bool = False, zones: list = None) -> list:
+    """Bullish setups of bars[first:] as {i, extreme, pool (untouched highs then)}. `zones` collects what a chart draws: each sweep, order block and gap."""
     lows, highs = [], []                                 # untouched liquidity
     last_high = None                                     # the latest confirmed swing high
     prev_hi = prev_lo = None
@@ -44,6 +44,9 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, 
             lows.append(prev_lo)
             setup = None
             gapped, day_low = (prev_lo, c["l"]) if gap_open and c["o"] < prev_lo else (None, None)
+        if setup:                                        # its boxes reach the candle that ends it (or the entry)
+            for z in setup.get("boxes", ()):
+                z["to"] = c["t"]
         back = None                                      # a gap open taken back by this candle: the day's low so far
         if gapped is not None:
             day_low = min(day_low, c["l"])
@@ -60,6 +63,8 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, 
             setup["extreme"] = min(setup["extreme"], c["l"])
         if (reclaimed or back is not None) and i >= first:
             setup = {"at": i, "extreme": c["l"] if back is None else back, "break": last_high if last_high is not None else c["h"], "fvg": None}
+            if zones is not None:
+                zones.append({"kind": "sweep", "t": c["t"]})
         elif setup and setup["fvg"] is None:
             if i - setup["at"] > wait:
                 setup = None
@@ -68,6 +73,11 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, 
                 if c["l"] - a["h"] >= gap and c["l"] > a["h"] and b["c"] > b["o"] and (not mss or c["c"] > setup["break"]):
                     ob = next((x for x in reversed(bars[max(first, setup["at"] - SWING): i - 1]) if x["c"] < x["o"]), None)
                     setup.update(fvg=(c["l"], a["h"]), ob=(ob["h"], ob["l"]) if ob else None, armed=i)
+                    if zones is not None:
+                        setup["boxes"] = [{"kind": "fvg", "from": a["t"], "to": c["t"], "top": c["l"], "bottom": a["h"]}]
+                        if ob:
+                            setup["boxes"].append({"kind": "ob", "from": ob["t"], "to": c["t"], "top": ob["h"], "bottom": ob["l"]})
+                        zones.extend(setup["boxes"])
         elif setup:
             if i - setup["armed"] > wait:
                 setup = None
@@ -91,9 +101,10 @@ def _long(bars: list, first: int, entry: str, gap: float, wait: int, mss: bool, 
 
 
 def signals(candles: list, vwap: list, entry: str = "either", gap: float = 0.0, buffer: float = 0.0, wait: int = 12, mss: bool = True,
-            vwap_side: bool = False, rr: float = 2.0, gap_open: bool = False) -> list:
+            vwap_side: bool = False, rr: float = 2.0, gap_open: bool = False, zones: list = None) -> list:
     """The signals of the last session in `candles` (earlier sessions only give the liquidity), oldest first: {t, dir, close, vwap, rule_stop, rule_target}.
-    `vwap`: that session's running VWAP, one value for each of its candles."""
+    `vwap`: that session's running VWAP, one value for each of its candles. `zones` (a list to fill): every setup's sweep {kind, dir, t} and its fair value
+    gap and order block {kind, dir, from, to, top, bottom} in real prices, also of the setups that gave no signal."""
     if not candles:
         return []
     day = _day(candles[-1])
@@ -101,7 +112,8 @@ def signals(candles: list, vwap: list, entry: str = "either", gap: float = 0.0, 
     out = []
     for d in (1, -1):
         bars = candles if d > 0 else [_mirror(c) for c in candles]
-        for s in _long(bars, first, entry, gap, wait, mss, gap_open):
+        found = None if zones is None else []
+        for s in _long(bars, first, entry, gap, wait, mss, gap_open, found):
             c, v = candles[s["i"]], vwap[s["i"] - first]
             if vwap_side and d * (c["c"] - v) <= 0:
                 continue
@@ -112,4 +124,8 @@ def signals(candles: list, vwap: list, entry: str = "either", gap: float = 0.0, 
             ahead = [d * x for x in s["pool"] if x - d * c["c"] >= risk]          # pool is in the mirrored prices for a PE
             target = (min(ahead) if d > 0 else max(ahead)) if ahead else c["c"] + d * rr * risk
             out.append({"t": c["t"], "dir": d, "close": c["c"], "vwap": v, "rule_stop": stop, "rule_target": target})
+        for z in found or ():
+            if z["kind"] != "sweep" and d < 0:                                # back from the mirrored prices
+                z["top"], z["bottom"] = -z["bottom"], -z["top"]
+            zones.append({**z, "dir": d})
     return sorted(out, key=lambda x: x["t"])

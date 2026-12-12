@@ -2,10 +2,10 @@
 /* The "Strategy" picker of the Dashboard and Option chain charts: your chosen (or approved) strategies, any saved Backtest setting, or any built-in strategy
    with the settings the Backtest page starts it with. The picked one goes to GET /api/cpr/history as `cfg`; the choice is remembered in this browser. */
 import { CONFIG } from './config.js';
-import { SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, isSr } from './backtest-utils.js';
+import { SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, isSr } from './backtest-utils.js';
 
 const KEY = 'ryugan_chart_strategy';
-const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS };
+const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])) };
 const listeners = [];
 let presets = [];
 

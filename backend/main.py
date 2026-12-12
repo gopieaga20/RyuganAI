@@ -30,6 +30,7 @@ try:
         get_option_contracts,
         search_option_contracts,
         get_lot_sizes,
+        current_future,
         get_angel_client,
         load_master_contract,
     )
@@ -41,6 +42,7 @@ except ImportError:
     def get_option_contracts(underlying): return []
     def search_option_contracts(query, limit=40): return []
     def get_lot_sizes(): return {}
+    def current_future(underlying): return None
     def get_angel_client(): return None
     def load_master_contract(): pass
     _angel_broker = None
@@ -926,7 +928,7 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
 
 
 cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs,
-                          contracts=lambda u: get_option_contracts(u))
+                          contracts=lambda u: get_option_contracts(u), future=current_future)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
 

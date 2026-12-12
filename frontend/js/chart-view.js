@@ -10,7 +10,8 @@ import { CHART_TF } from './timeframes.js';
 import { attachDrawing } from './draw-tools.js';
 import { tradeMarks, createTradeLayer } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
-import { createLevelLines, levelsOfDay, signalMarks, emaLines } from './day-levels.js';
+import { createLevelLines, levelsOfDay, signalMarks, emaLines, vwmaOnCandles } from './day-levels.js';
+import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 import { strategyQuery } from './chart-strategy.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
@@ -28,6 +29,7 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 
 export const ChartView = (() => {
   let main = null, el = null;
+  let zoneLayer = null;                    // the order block strategy's boxes
   let candleS = null, volS = null, drawing = null, dayLines = null;     // dayLines: today's S2, S1, P, R1, R2
   let lv = {};                   // CPR level line series (step lines, one value per session)
   let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
@@ -88,6 +90,7 @@ export const ChartView = (() => {
     volS = main.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol' });
     tradeLayer = createTradeLayer(main);
     dayLines = createLevelLines(candleS);
+    zoneLayer = createZoneLayer(main, candleS);
     main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     const step = (color, width = 1, style = 0) => main.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     lv = {
@@ -96,6 +99,8 @@ export const ChartView = (() => {
       vwap: main.addLineSeries({ color: '#ff8a3d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       ema9: main.addLineSeries({ color: '#38bdf8', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       ema21: main.addLineSeries({ color: '#e879f9', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      vwmaFast: main.addLineSeries({ color: '#2962ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      vwmaSlow: main.addLineSeries({ color: '#f23645', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       target: main.addLineSeries({ color: 'rgba(61,220,151,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       stop: main.addLineSeries({ color: 'rgba(239,83,80,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
     };
@@ -111,7 +116,7 @@ export const ChartView = (() => {
       const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}${strategyQuery()}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [] };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
   }
@@ -123,12 +128,17 @@ export const ChartView = (() => {
     // one day's pivots only: today's, or in bar replay the day being replayed
     const day = !state.cpr ? null : replay.on && cs.length ? levelsOfDay(map.get(dayOf(cs[cs.length - 1]))?.levels) : state.cpr.today;
     dayLines.draw(day, { pivot: o.cpr, levels: o.levels });
+    zoneLayer.set(o.trades && state.tf.intraday ? zoneBoxes(state.cpr?.zones, cs) : []);
     if (o.vwap && state.tf.intraday && cs.length) { const v = vwapIst(cs); lv.vwap.setData(cs.map((c, i) => (Number.isFinite(v[i]) ? { time: t(c), value: v[i] } : { time: t(c) }))); }
     else lv.vwap.setData([]);
     // the EMA 9 / 21: with the EMA strategy shown, or switched on
     const ema = cs.length && (o.ema || state.cpr?.kinds.includes('ema')) ? emaLines(cs) : null;
     lv.ema9.setData(ema ? cs.map((c, i) => ({ time: t(c), value: ema.fast[i] })) : []);
     lv.ema21.setData(ema ? cs.map((c, i) => ({ time: t(c), value: ema.slow[i] })) : []);
+    // the EMA 9 / VWMA 20 strategy's own lines
+    const vwma = state.cpr && cs.length ? vwmaOnCandles(state.cpr.vwma, cs) : [];
+    lv.vwmaFast.setData(vwma.map(p => ({ time: p.time, value: p.fast })));
+    lv.vwmaSlow.setData(vwma.map(p => ({ time: p.time, value: p.slow })));
     // each trade's stop and target, from entry to exit (gaps between trades)
     for (const key of ['stop', 'target']) {
     const pts = [];
@@ -137,7 +147,8 @@ export const ChartView = (() => {
         const a = at(cs, tr.entry_t * 1000), b = at(cs, tr.exit_t * 1000);
         if (a < 0 || b < 0) continue;
         if (!Number.isFinite(tr[key])) continue;
-        for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr[key] });
+        // the library joins points across a gap, so the last point's own segment (to the next trade) is made invisible
+        for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr[key], ...(k === b ? { color: 'transparent' } : {}) });
         if (b + 1 < cs.length) pts.push({ time: t(cs[b + 1]) });
       }
     }
@@ -174,6 +185,7 @@ export const ChartView = (() => {
     for (const k of Object.keys(lv)) lv[k].setData([]);
     tradeLayer.clear();
     dayLines.clear();
+    zoneLayer.clear();
     candleS.setMarkers([]);
     idxByTime = new Map();
     updateLegend(-1);
@@ -220,6 +232,7 @@ export const ChartView = (() => {
     if (state.overlays.trades && state.cpr) {
       const last = cs.length ? cs[cs.length - 1].ts : 0;
       marks.push(...signalMarks(state.cpr.trades, cs));
+      if (state.tf.intraday) marks.push(...sweepMarks(state.cpr.zones, cs));
       for (const tr of state.cpr.trades) {
         const ce = tr.dir > 0;
         if (tr.exit_t * 1000 > last) continue;                           // in replay: the exit has not happened yet

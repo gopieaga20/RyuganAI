@@ -13,6 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 import autotrader
+import doc_strategies
 import risk
 import vwap_sr
 
@@ -49,7 +50,7 @@ ALTER TABLE research_notes ADD COLUMN IF NOT EXISTS option_line TEXT NOT NULL DE
 """
 _NAMES = {"cpr": "CPR sweep", "vwap": "VWAP cross", "cpr_vwap": "VWAP cross on the CPR's side", "cpr_vwap_late": "CPR + VWAP, not chasing", "cpr_vwap_rules": "CPR + VWAP with entry rules",
           "cpr_vwap_ab": "CPR + VWAP with entry rules", "vwap_early": "early VWAP cross", "vwap_simple": "VWAP breakout with follow-through", "vwap_trendline": "trendline breakout",
-          "vwap_sr": "VWAP + support / resistance", "vwap_sr_cpr": "VWAP + support / resistance, clear of the CPR", "vwap_sr_stock": "VWAP + support / resistance for stocks", "ema": "EMA 9/21"}
+          "vwap_sr": "VWAP + support / resistance", "vwap_sr_cpr": "VWAP + support / resistance, clear of the CPR", "vwap_sr_stock": "VWAP + support / resistance for stocks", "ema": "EMA 9/21", "vwma": "EMA 9 + VWMA 20", "fib": "Fibonacci extension"}
 
 
 def key_of(strategy: str, und: str, entry_t: int, d: int) -> str:
@@ -65,6 +66,12 @@ def rationale(cfg, t: dict) -> str:
         return f"{what}; close {side} the session VWAP; stop beyond the order block."
     if cfg.strategy == "ema":
         return f"9 EMA crossed {side} the 21 EMA, a {'green' if d > 0 else 'red'} candle retested the 9 without touching the 21 and closed back {side} it, then the next candle broke its {'high' if d > 0 else 'low'}; stop beyond that candle."
+    if cfg.strategy == "vwma":
+        return f"9 EMA crossed {side} the 20 VWMA, a {'green' if d > 0 else 'red'} candle retested the 9, then price broke its {'high' if d > 0 else 'low'}; stop beyond the crossover candle."
+    if cfg.strategy == "fib":
+        return f"Retracement to 0.618 of the {'rise from the day low' if d > 0 else 'fall from the day high'}, then a candle closed {side} the one before; stop beyond 0.5; targets 1.0 and 2.0."
+    if cfg.strategy in doc_strategies.NAMES:
+        return f"Strategy sheet {doc_strategies.NAMES[cfg.strategy]}; stop on a candle close beyond {t['stop']:,.2f}."
     if cfg.strategy == "liq":
         return f"Liquidity taken {'below' if d > 0 else 'above'}, then a fair value gap; entry on the return to the gap / order block; stop beyond the sweep."
     if cfg.strategy in vwap_sr.STRATEGIES:

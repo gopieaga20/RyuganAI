@@ -81,3 +81,18 @@ def test_the_backtest_runs_it_with_its_own_stop_and_target():
                          liq_gap=2, liq_buffer=1, liq_mss=False, max_trades=2, room_min=0).settings()
     got = cb.simulate(bars([(105, 107, 103, 105)] * 3, 3) + YESTERDAY + TODAY, "NIFTY", 65, 0.0, dt.date(2026, 11, 5), dt.date(2026, 11, 5), cfg)["trades"]
     assert [(t["dir"], t["entry"], t["stop"], t["target"]) for t in got] == [(1, 110, 96, 130)]
+
+
+def test_the_zones_for_the_chart_in_real_prices_for_both_sides():
+    zones = []
+    assert run(YESTERDAY + TODAY, TODAY, zones=zones) == run(YESTERDAY + TODAY, TODAY)
+    gap = next(z for z in zones if z["kind"] == "fvg")
+    assert (gap["dir"], gap["bottom"], gap["top"], gap["from"], gap["to"]) == (1, 104, 108, TODAY[3]["t"], TODAY[7]["t"])
+    block = next(z for z in zones if z["kind"] == "ob")
+    assert (block["bottom"], block["top"], block["from"]) == (97, 103, TODAY[2]["t"])          # the last red candle before the move
+    assert {"kind": "sweep", "dir": 1, "t": TODAY[2]["t"]} in zones
+
+    flip = lambda cs: [{**c, "o": 200 - c["o"], "h": 200 - c["l"], "l": 200 - c["h"], "c": 200 - c["c"]} for c in cs]
+    pe = []
+    run(flip(YESTERDAY + TODAY), flip(TODAY), zones=pe)
+    assert next((z["dir"], z["bottom"], z["top"]) for z in pe if z["kind"] == "fvg") == (-1, 92, 96)

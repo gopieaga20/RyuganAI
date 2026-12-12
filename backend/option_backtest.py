@@ -70,7 +70,11 @@ def price_trade(t: dict, under: dict, option: dict) -> Optional[tuple]:
         return None
     entry = fill(first, under[t["entry_t"]], t["entry"], t["dir"])
     if t["exit_t"] in option:
-        return entry, fill(option[t["exit_t"]], under[t["exit_t"]], t["exit"], t["dir"])
+        out = fill(option[t["exit_t"]], under[t["exit_t"]], t["exit"], t["dir"])
+        half = t.get("t1_t")                                                       # fib: half was sold at the first target
+        if half in option and half in under:
+            out = (out + fill(option[half], under[half], t["t1"], t["dir"])) / 2
+        return entry, out
     earlier = [k for k in option if t["entry_t"] <= k <= t["exit_t"]]           # no trade in the contract at that moment: its last price before it
     return (entry, option[max(earlier)]["c"]) if earlier else None
 
@@ -86,8 +90,11 @@ def exit_on_option(option: dict, entry_t: int, entry: float) -> Optional[dict]:
     day = autotrader.now_ist(entry_t).date()
     last = None
     for c in (c for c in candles if c["t"] >= entry_t and autotrader.now_ist(c["t"]).date() == day):
-        last = c
-        if autotrader.minutes(autotrader.now_ist(c["t"])) >= cs.EXIT_MIN:
+        before, last = last, c
+        minute = autotrader.minutes(autotrader.now_ist(c["t"]))
+        if minute >= cs.EXIT_MIN:                                               # no 15:15 candle: the last price before it, not the 15:25 closing print
+            if minute > cs.EXIT_MIN and before is not None:
+                return {**lv, "exit": before["c"], "exit_t": before["t"], "why": "15:15"}
             return {**lv, "exit": c["o"], "exit_t": c["t"], "why": "15:15"}
         if c["l"] <= stop:
             return {**lv, "exit": min(c["o"], stop), "exit_t": c["t"], "why": "SL"}
@@ -134,6 +141,8 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
         und = autotrader.underlying_of(sym) or sym.strip().upper().replace(" ", "")
         job["progress"] = f"Loading {req.tf}-minute candles: {sym} ({n + 1} of {len(req.symbols)})"
         bars = await (cb._candles(sym, days, "1m") if req.tf == 1 else cb._candles(sym, days))
+        if req.strategy == "vwma" and bars:
+            bars = await cb.index_volume(bars, und, days, "1m" if req.tf == 1 else "5m")
         contracts = cb.hooks["contracts"](und) if cb.hooks.get("contracts") else []
         if not bars or not contracts:
             missing.append(sym)
@@ -190,7 +199,8 @@ async def run_chart(req, job: dict, charts: dict) -> dict:
         lot = req.lot_qty or (cb.hooks["lot"](name) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
         r = await asyncio.to_thread(cb.simulate, bars, CHART_UND, qty, req.spread_pct, req.start, req.end, cfg, lambda sig: sig["dir"] > 0)
-        charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": req.tf, "strategy": req.strategy}
+        charts[symbol] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": True, "tf": req.tf, "strategy": req.strategy,
+                          "zones": [z for z in r.get("zones", []) if z["dir"] > 0]}
         sizes[symbol] = lot
         days = [d["day"] for d in r["days"]]
         first_day = min([x for x in (first_day, days[0] if days else None) if x], default=None)

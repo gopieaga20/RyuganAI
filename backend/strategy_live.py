@@ -28,6 +28,7 @@ import auth
 import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
+import doc_strategies
 import notify
 import research
 import risk
@@ -47,7 +48,7 @@ LIVE_TF = (1, 3, 5)                    # candle minutes a saved setting can run 
 ALERT_FRESH = 180                      # seconds after its entry candle ended during which a signal is still sent
 hooks: dict = {"open": None, "candles": None}   # set by main.py: open: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; candles: async (symbol, minutes) -> candles; the rest comes from cpr_sweep.hooks
 MAX_OPEN = 2                           # strategy positions open at once, across all running strategies (changeable: POST /api/strategy/limits)
-MAX_STRATEGIES = 12
+MAX_STRATEGIES = 24                    # the twelve of the strategy sheet and a dozen of the owner's own
 _active: dict = {"loaded": False, "list": [], "max_open": MAX_OPEN, "symbols": {}}   # list: the running strategies, each {name, cfg (saved page state), settings (engine), tf, lots, lot_qty, approved}
 
 
@@ -188,7 +189,7 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
         if t["signal_t"] == forming:
             continue
         end = t["why"] == "end of data"
-        flip = t["why"] in ("VWAP flip", "Rejected", "EMA cross") and t["exit_t"] == forming                  # decided by a close that has not happened yet
+        flip = t["why"] in ("VWAP flip", "Rejected", "EMA cross", "VWMA close", *doc_strategies.CLOSE_EXITS) and t["exit_t"] == forming                  # decided by a close that has not happened yet
         out.append({**t, "open": end or flip, "final": not (end or flip)})
     return out
 
@@ -241,6 +242,8 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 if (und, tf) not in fetched:
                     fetched[(und, tf)] = await _fetch(now) if und == UNDERLYING and tf == 5 else (await hooks["candles"](symbol, tf) or [])
                 candles = fetched[(und, tf)]
+                if cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap"):
+                    candles = await cb.index_volume(candles, und, 9, f"{tf}m")
                 if not candles or cs._ist(candles[-1]).date() != now.date():
                     continue
                 own = und == UNDERLYING and not sc["lots"]                         # the strategy's own size
@@ -274,10 +277,11 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                             did.append("skipped")
                             continue
                         option: dict = {}
-                        result = await _enter(pool, today, t, job, now, by_option, (rules, capital), option)
+                        opt_levels = by_option and cfg.strategy not in doc_strategies.NAMES        # the strategy sheet keeps its own stops and targets
+                        result = await _enter(pool, today, t, job, now, opt_levels, (rules, capital), option)
                         if result == "opened":
                             await research.record(pool, name=e["name"], und=und, cfg=cfg, t=t, events=events, funds=funds, traded=True, option=option or None)
-                            allrows.append({"status": "OPEN", "preset": e["name"], "symbol": und, "entry_t": t["entry_t"], "opt_exit": by_option})
+                            allrows.append({"status": "OPEN", "preset": e["name"], "symbol": und, "entry_t": t["entry_t"], "opt_exit": opt_levels})
                         did.append(result)
                     elif row["status"] == "OPEN" and t["final"] and not row.get("opt_exit"):
                         result = await _exit(pool, row, t, now, t["why"])
@@ -404,9 +408,11 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), opti
     lines = [f"STRATEGY SIGNAL: {name}"]
     if t.get("rule") in vwap_sr.HEADINGS:
         lines.append(vwap_sr.HEADINGS[t["rule"]])
-    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}",
+    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}" + (" (a candle close beyond it)" if t.get("close_stop") else ""),
               f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else
               f"Exit at {t['exit_on']}, else 15:15" if t.get("exit_on") else "Exit 15:15 (no target)"]
+    if t.get("t1") is not None:
+        lines.append(f"First target {t['t1']:,.2f}: book half there" + ("" if t.get("close_stop") else " and move the stop to the entry"))
     if agree:
         lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
     if option:
@@ -467,6 +473,8 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
                     continue
                 if cs._ist(candles[-1]).date() != now.date():
                     continue
+                if e["settings"].strategy == "vwma" or e["settings"].strategy.startswith("doc_gap"):
+                    candles = await cb.index_volume(candles, und, 9, f"{e['tf']}m")
                 found[e["name"]] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
             except Exception as err:                                              # one bad symbol must never stop the others
                 failed.append(symbol)

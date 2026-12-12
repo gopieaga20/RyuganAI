@@ -128,6 +128,10 @@ test('the last signal time is described and checked', () => {
   assert.match(sltpText({ ...SLTP_DEFAULTS, last_signal: '13:00' }), /no new trades after 13:00/);
   assert.match(formProblem({ ...base, last_signal: '15:00' }), /09:30 to 14:30/);
   assert.equal(formProblem({ ...base, last_signal: '13:00' }), null);
+  for (const strategy of ['fib', 'ema', 'vwma', 'smc', 'liq']) {          // built on candles: 15:00 is allowed
+    assert.equal(formProblem({ ...base, strategy, last_signal: '15:00' }), null);
+    assert.match(formProblem({ ...base, strategy, last_signal: '15:05' }), /09:30 to 15:00/);
+  }
 });
 
 test('the top 3 sectors check is described', () => {

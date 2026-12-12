@@ -5,12 +5,13 @@
 import { CONFIG } from './config.js';
 import { tradeDrawing } from './backtest-utils.js';
 import { attachDrawing } from './draw-tools.js';
+import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 
 const IST_SHIFT = 19800;                   // lightweight-charts draws UTC: shift so the axis reads IST
 const css = (n, f) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || f;
 
 export const BacktestChart = (() => {
-  let chart = null, el = null, candleS = null, series = [], seq = 0, drawing = null;
+  let chart = null, el = null, candleS = null, series = [], seq = 0, drawing = null, zones = null;
 
   function make() {
     if (chart || !window.LightweightCharts) return !!chart;
@@ -27,6 +28,7 @@ export const BacktestChart = (() => {
     candleS = chart.addCandlestickSeries({ upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down });
     new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth })).observe(el);
     drawing = attachDrawing(chart, candleS, el);
+    zones = createZoneLayer(chart, candleS);
     return true;
   }
 
@@ -58,15 +60,21 @@ export const BacktestChart = (() => {
       lvl('pdh', 'rgba(74,222,128,.8)', 1, 1, 'PDH'); lvl('pdl', 'rgba(248,113,113,.8)', 1, 1, 'PDL');
     }
     line('#ff8a3d', 2, 0, 'VWAP', false).setData(j.vwap.map(x => ({ time: T(x.t), value: x.v })));
+    zones.set(zoneBoxes(j.zones, cs.map(c => ({ ts: c.t * 1000 }))));
     if (j.ema) for (const [key, color, title] of [['fast', '#38bdf8', 'EMA 9'], ['slow', '#e879f9', 'EMA 21']]) {
       const s = line(color, 2, 0, title);
       s.applyOptions({ lineType: 0 });
       s.setData(j.ema.map(x => ({ time: T(x.t), value: x[key] })));
     }
+    if (j.vwma) for (const [key, color, title] of [['fast', '#2962ff', 'EMA 9'], ['slow', '#f23645', 'VWMA 20']]) {
+      const s = line(color, 2, 0, title);
+      s.applyOptions({ lineType: 0 });
+      s.setData(j.vwma.map(x => ({ time: T(x.t), value: x[key] })));
+    }
     const d = tradeDrawing(trades, cs);
     for (const g of d.segments) line(g.color, 2, g.style, g.title).setData(cs.filter(c => c.t >= g.from && c.t <= g.to).map(c => ({ time: T(c.t), value: g.value })));
     for (const l of d.trendlines) line('#22d3ee', 2, 0, 'Trendline', false).setData(l.map(x => ({ time: T(x.time), value: x.value })));
-    candleS.setMarkers(d.markers.filter(m => m.time != null).map(m => ({ ...m, time: T(m.time) })));
+    candleS.setMarkers([...d.markers.filter(m => m.time != null).map(m => ({ ...m, time: T(m.time) })), ...sweepMarks(j.zones, cs.map(c => ({ ts: c.t * 1000 })))].sort((a, b) => a.time - b.time));
     // the trading day in view, a little of the previous afternoon on the left
     const first = today.length ? Math.max(0, cs.indexOf(today[0]) - Math.round(today.length / 4)) : 0;
     chart.timeScale().setVisibleLogicalRange({ from: first, to: cs.length + 2 });
