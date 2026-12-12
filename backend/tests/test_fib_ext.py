@@ -95,3 +95,15 @@ def test_the_option_delays_an_entry_in_the_backtest(monkeypatch):
     assert plain["trades"][0]["entry"] == 1074
     assert waiting["trades"][0]["entry"] == 1088 and waiting["trades"][0]["t1"] == 1100        # the candle after the one closing at 1088 above 1080
     assert run(SETUP + RUN, fib_near_on=True, fib_near=5)["trades"][0]["entry"] == 1074       # 6 away is not within 5
+
+
+def test_the_pullback_of_a_larger_swing_is_not_traded_the_other_way():
+    # down 100 after a rise of 250: the mirror setup (a PE) on the pullback
+    rise = [(-150, -140, -150, -145), (-145, 0, -146, -2)]
+    pe = [(2 * 0 - x for x in row) for row in SETUP + RUN]
+    pe = [tuple(r) for r in pe]
+    rows = rise + [(o, max(h, l), min(h, l), c) for o, h, l, c in pe]
+    both = fib_ext.signals(day(rows), 80, 10, one_side=False)
+    one = fib_ext.signals(day(rows), 80, 10)
+    assert any(s["dir"] == -1 for s in both) and not any(s["dir"] == -1 for s in one)
+    assert fib_ext.signals(day(SETUP + RUN), 80, 10) == fib_ext.signals(day(SETUP + RUN), 80, 10, one_side=False)

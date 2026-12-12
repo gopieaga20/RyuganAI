@@ -297,6 +297,7 @@ Both lines on hlc3. Crossover candle green CE / red PE (or the candle just befor
 
 ## Fibonacci extension (`backend/fib_ext.py`, strategy `fib`)
 Leg from the day's low to the highest high since (PE mirrored), at least `fib_leg`. Retracement to 0.618, a close back beyond it, then a later candle of the trade's colour closing past the previous high / low: in at the next open; one entry a leg. Stop `fib_buffer` beyond 0.5. `simulate` books half at 1.0 (`t1`, `t1_t`), moves the stop to the entry, and targets 2.0. The charts get the levels as `zones` of kind `fib`. The live paper trade holds the whole quantity to the final exit (no half booking); the alert says to book half.
+`fib_one_side` (default on): a signal is taken only when its direction has the day's larger swing so far (`fib_ext._biggest`), so the pullback of a large rise is not sold as a PE.
 Optional wait (`fib_near_on` / `fib_near`, default off, backtest only): when yesterday's high, R1, the CPR (top, bottom, pivot) or the first 15 minutes' high (CE) / yesterday's low, S1, the CPR or the first 15 minutes' low (PE) is within `fib_near` points ahead of the entry, the entry waits for a candle to close beyond that level and is taken at the next open (`fib_ext.level_set`, `wait_breakout`; none before `last_signal`: skipped). Live paper trading does not use it.
 
 

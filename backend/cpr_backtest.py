@@ -178,6 +178,7 @@ class Settings:
     fib_buffer: float = 10.0          # fib: the stop this far beyond 0.5; half booked at 1.0 (stop to the entry), the rest at 2.0
     fib_near_on: bool = False         # fib: an entry with yesterday's high / R1 / the first 15 minutes' high (CE) or low / S1 / low (PE) within fib_near points ahead waits for a close beyond it
     fib_near: float = 10.0
+    fib_one_side: bool = True          # fib: only the side of the day's bigger swing so far (no PE on the pullback of a larger rise)
     doc_sd: float = 2.0               # doc_* (the strategy sheet, doc_strategies.py): VWAP band width in standard deviations (9-12)
     doc_leg: float = 80.0             # doc_* 3-6: the least swing the Fib is drawn on
     doc_trail: bool = False           # doc_*: move the stop to each new higher low (lower high)
@@ -727,7 +728,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             sigs = ema_vwma.signals(bars, cfg.vwma_buffer * ks)
         elif fib:
             ks = scale(und, today[0]["o"], cfg) if today else 1.0
-            sigs = fib_ext.signals(today, cfg.fib_leg * ks, cfg.fib_buffer * ks, first_min, last_min)
+            sigs = fib_ext.signals(today, cfg.fib_leg * ks, cfg.fib_buffer * ks, first_min, last_min, cfg.fib_one_side)
         elif cfg.strategy == "vwap_trendline":
             sigs = trendline_signals(today, und != cs.UNDERLYING, cfg.trend_swing)
         elif rules:
@@ -1112,6 +1113,7 @@ class BacktestReq(BaseModel):
     fib_buffer: float = Field(default=10.0, ge=0, le=500)
     fib_near_on: bool = False
     fib_near: float = Field(default=10.0, ge=0, le=500)
+    fib_one_side: bool = True
     doc_sd: float = Field(default=2.0, ge=0.5, le=4)
     doc_leg: float = Field(default=80.0, ge=0, le=5000)
     doc_trail: bool = False

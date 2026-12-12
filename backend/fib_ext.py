@@ -5,6 +5,7 @@ Leg: from the day's low to the highest high since it. level(r) = low + r * (high
 Retracement: price comes back to 0.618. Armed: a candle then closes back above 0.618 (a close back under it disarms).
 Entry: a later green candle closes above the previous candle's high; bought at the next candle's open. One entry a leg.
 Stop: `buffer` beyond 0.5. Target 1 = 1.0 (half is booked there and the stop moves to the entry); target 2 = 2.0 for the rest; else 15:15 (cpr_backtest.simulate).
+One side (on by default): only the side of the day's bigger swing so far, the one the Fib is drawn on. After a large rise, its pullback is not sold as a PE.
 """
 import datetime as dt
 
@@ -16,7 +17,18 @@ def _minute(c) -> int:
     return t.hour * 60 + t.minute
 
 
-def signals(today: list, min_leg: float = 80.0, buffer: float = 10.0, first_min: int = 570, last_min: int = 870) -> list:
+def _biggest(candles: list, d: int) -> float:
+    """The largest rise (d = 1: a low to a later high) or fall (d = -1) within these candles."""
+    ahead, back = ("h", "l") if d > 0 else ("l", "h")
+    start, best = None, 0.0
+    for c in candles:
+        if start is None or d * (c[back] - start) < 0:
+            start = c[back]
+        best = max(best, d * (c[ahead] - start))
+    return best
+
+
+def signals(today: list, min_leg: float = 80.0, buffer: float = 10.0, first_min: int = 570, last_min: int = 870, one_side: bool = True) -> list:
     """The entries of one session, oldest first: {t (the confirming candle), dir, close, rule_stop, t1, rule_target (2.0), leg {start, end, from (time)},
     fib_rule (1: the leg ends at the day's extreme; 2: it does not, a turn from the other extreme)}. Entry times are the next candle's, first_min to last_min."""
     out = []
@@ -30,9 +42,11 @@ def signals(today: list, min_leg: float = 80.0, buffer: float = 10.0, first_min:
                     size = end - start
                     stop = start + 0.5 * size - d * buffer
                     if d * (today[i + 1]["o"] - stop) > 0 and (start, end) != used and first_min <= _minute(today[i + 1]) <= last_min:
+                        seen = today[:i + 1]
+                        wanted = not one_side or _biggest(seen, d) >= _biggest(seen, -d)
                         extreme = max(x["h"] for x in today[:i]) if d > 0 else min(x["l"] for x in today[:i])
-                        out.append({"t": c["t"], "dir": d, "close": c["c"], "rule_stop": stop, "t1": end, "rule_target": start + 2 * size,
-                                    "leg": {"start": start, "end": end, "from": since}, "fib_rule": 1 if d * (end - extreme) >= 0 else 2})
+                        out += [] if not wanted else [{"t": c["t"], "dir": d, "close": c["c"], "rule_stop": stop, "t1": end, "rule_target": start + 2 * size,
+                                    "leg": {"start": start, "end": end, "from": since}, "fib_rule": 1 if d * (end - extreme) >= 0 else 2}]
                         used, armed, touched = (start, end), False, False
             if start is None or d * (c[back] - start) < 0:
                 start, end, since, touched, armed = c[back], c[back], c["t"], False, False
