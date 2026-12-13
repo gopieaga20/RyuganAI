@@ -4,17 +4,18 @@ Every stop is structural and is hit only when a candle CLOSES beyond it. Entry i
 strategy, at most `max_trades` a day. A target is hit on touch; where there are two, half is booked at the first.
 
 1 / 2   gap_ce / gap_pe      opens beyond yesterday's low (high); closes back inside; retests it and holds; crosses yesterday's close on strong volume; the next
-                             candle also closes beyond the close. T1 yesterday's open (if past the close), T2 yesterday's high (low). Stop: the retest's low.
+                             candle closes past that candle's high (low). T1 yesterday's open (if past the close), T2 yesterday's high (low). Stop: the retest's low.
 3 / 4   fibpb_ce / fibpb_pe  the day's swing (>= leg points); pullback to the 0.618 retracement, a long-wick rejection, a close back above 0.618. A close beyond
                              0.786 cancels. T1 the swing high, T2 the 1.618 extension. Stop: the pullback's low.
 5 / 6   failfib_pe / failfib_ce  the same swing (5: up, 6: down); 0.618 touched, no close back beyond it, then a close beyond 0.786: trade the other way. T1 the
                              swing start, T2 1.618 from the swing end. Stop: the failed bounce's high (low).
-7 / 8   e9v_ce / e9v_pe      9 EMA crosses the session VWAP; a pullback touches the EMA but not the VWAP; a close above that candle's high. Exit: a rejection
-                             (long-wick) candle, then a close below its low.
-9 / 10  band_ce / band_pe    close above the upper VWAP band; a pullback that does not touch VWAP; a close above the pullback candle's high. Exit: 70% of a
-                             candle's body back inside the band (after price has closed outside it), or a close below VWAP.
-11 / 12 brej_pe / brej_ce    a close back inside the upper (lower) band; skipped when the other band is nearer than the stop. Target: the other band (optionally
-                             half at VWAP). Stop: the crossing candle's high (low).
+7 / 8   e9v_ce / e9v_pe      9 EMA crosses the session VWAP; a pullback touches the EMA but not the VWAP; a close above that candle's high and above the body of
+                             the day's first candle (else wait for it). Stop: the crossover candle's low. Exit: a rejection candle, then a close below its low.
+9 / 10  band_ce / band_pe    close beyond the VWAP band; a pullback; a close past the pullback candle's high (low) that is also past VWAP, and for 9 above the upper
+                             band. Exit: 70% of a candle's body back inside the band (after price has closed outside it), or a close past VWAP. Stop: the pullback.
+11 / 12 brej_pe / brej_ce    a close back inside the upper (lower) band, then a red (green) candle closing past its low (high); skipped when the other band is
+                             nearer than the stop. Half at VWAP, the rest at the other band. Stop: the crossing candle's high (low).
+Each condition can be switched (CONDITIONS; `flip` lists the ids changed from their default). The form's copy is DOC_CONDITIONS in frontend/js/backtest-utils.js.
 Band = session VWAP +/- sd standard deviations of the typical price (volume weighted for a stock, equal weights for an index).
 """
 import datetime as dt
@@ -38,6 +39,20 @@ EXIT_ON = {"doc_e9v_ce": "a rejection candle followed by a close past it", "doc_
            "doc_band_ce": "a close back inside the band or past VWAP", "doc_band_pe": "a close back inside the band or past VWAP",
            "doc_brej_pe": "a touch of the lower VWAP band", "doc_brej_ce": "a touch of the upper VWAP band"}
 CLOSE_EXITS = ("SL (close)", "Trail stop (close)", "Candle exit", "Band exit", "VWAP close")      # decided by a candle's close
+
+# condition ids per kind, on by default unless listed in DEFAULT_OFF
+CONDITIONS = {"gap": ("gap", "retest", "volume", "next", "close"), "fibpb": ("wick", "valid", "close"), "failfib": ("fail", "close"),
+              "e9v": ("pull", "novwap", "open", "close", "reject_exit"), "band": ("band", "vwap", "skip_touch", "close", "band_exit", "vwap_exit"),
+              "brej": ("confirm", "room", "close")}
+DEFAULT_OFF = {("band", "skip_touch"), ("band_pe", "band")}
+
+
+def conditions(key: str, flip: str = "") -> set:
+    """The ids that are on for this strategy: its defaults, with those named in `flip` (comma separated) reversed."""
+    kind = key[4:-3]
+    changed = set(flip.split(",")) if flip else set()
+    off = lambda c: (kind, c) in DEFAULT_OFF or (key[4:], c) in DEFAULT_OFF
+    return {c for c in CONDITIONS[kind] if off(c) == (c in changed)}
 
 
 def _minute(c) -> int:
@@ -84,46 +99,63 @@ def pin(c) -> bool:
 
 
 # ───────────── signals: {t (confirming candle), i, stop, t1, target, leg?} ─────────────
-def _gap(today, prev, before, d, k, log):
+def _gap(today, prev, before, d, k, log, on):
     """Strategies 1 (d = +1) and 2."""
     if not prev or not today:
         return []
     pdh, pdl, pdo, pdc = max(c["h"] for c in prev), min(c["l"] for c in prev), prev[0]["o"], prev[-1]["c"]
     near, far = (pdl, pdh) if d > 0 else (pdh, pdl)                    # the side gapped past / the far target
-    edge, side, far_name = ("low", "above", "high") if d > 0 else ("high", "below", "low")
-    if d * (today[0]["o"] - near) >= 0:
+    edge, side, far_side = ("low", "above", "high") if d > 0 else ("high", "below", "low")
+    gapped = d * (today[0]["o"] - near) < 0
+    if "gap" in on and not gapped:
         log(today[0], "x", f"No gap past yesterday's {edge} ({near:.1f}): nothing to do today")
         return []
     low, high = ("l", "h") if d > 0 else ("h", "l")
     bars = before + today
-    state, stop, out = 0, None, []
+    state, stop, out, was_out = 0, None, [], gapped
+    lower = lambda a, b: b if a is None or d * (b - a) < 0 else a
     for i, c in enumerate(today):
         if state > 0 and d * (c["c"] - near) < 0:                      # closed back outside: start again
             log(c, "x", f"Closed back outside yesterday's {edge}: start again")
             state, stop = 0, None
         if state == 0:
-            if d * (c["c"] - near) > 0:
+            was_out = was_out or d * (c[low] - near) < 0
+            if was_out and d * (c["c"] - near) > 0:
                 log(c, "1", f"Closed back {side} yesterday's {edge} ({near:.1f})")
                 state = 1
-            continue
-        if d * (c[low] - (near + d * TOUCH * k)) <= 0:                 # the retest, which holds (checked above)
+                if "retest" not in on:
+                    state, stop = 2, c[low]
+                else:
+                    continue
+            else:
+                continue
+        elif "retest" not in on:
+            stop = lower(stop, c[low])
+        elif d * (c[low] - (near + d * TOUCH * k)) <= 0:               # the retest, which holds (checked above)
             if state == 1:
                 log(c, "2", f"Retest of yesterday's {edge} held")
             state = max(state, 2)
-            stop = c[low] if stop is None or d * (c[low] - stop) < 0 else stop
+            stop = lower(stop, c[low])
+        signal = False
         if state == 3:
-            if d * (c["c"] - pdc) > 0:
-                t1 = pdo if d * (pdo - pdc) > 0 else None
-                log(c, "4", f"This candle also closed {side} yesterday's close: signal")
-                return [{"t": c["t"], "i": i, "stop": stop, "t1": t1, "target": far}]
-            log(c, "x", "The next candle did not hold past yesterday's close")
-            state = 2
-        if state == 2 and i and d * (today[i - 1]["c"] - pdc) <= 0 < d * (c["c"] - pdc):
-            if strong(bars, len(before) + i):
-                log(c, "3", f"Closed {side} yesterday's close ({pdc:.1f}) on strong volume")
-                state = 3
+            if d * (c["c"] - today[i - 1][high]) > 0:
+                log(c, "4", f"Closed past the previous candle's {far_side}: signal")
+                signal = True
             else:
-                log(c, "x", f"Closed {side} yesterday's close ({pdc:.1f}) but the volume was weak")
+                log(c, "x", f"The next candle did not close past the previous candle's {far_side}")
+                state = 2
+        elif state == 2 and i and d * (today[i - 1]["c"] - pdc) <= 0 < d * (c["c"] - pdc):
+            if "volume" not in on or strong(bars, len(before) + i):
+                log(c, "3", f"Crossed {side} yesterday's close ({pdc:.1f})" + ("" if "next" in on else ": signal"))
+                if "next" in on:
+                    state = 3
+                else:
+                    signal = True
+            else:
+                log(c, "x", f"Crossed {side} yesterday's close ({pdc:.1f}) but the volume was weak")
+        if signal:
+            t1 = pdo if d * (pdo - pdc) > 0 else None
+            return [{"t": c["t"], "i": i, "stop": stop, "t1": t1, "target": far}]
     return out
 
 
@@ -140,7 +172,7 @@ def _swing(today, d, leg):
         yield (start, end, since, fresh) if d * (end - start) >= leg else (None, None, None, True)
 
 
-def _fib(today, d, k, leg, failed, log):
+def _fib(today, d, k, leg, failed, log, on):
     """Strategies 3 / 4 (failed False) and 5 / 6 (failed True). d is the swing's direction; a failed bounce trades against it."""
     back = "l" if d > 0 else "h"
     out, touched, rejected, done, turn = [], None, False, None, None
@@ -160,7 +192,7 @@ def _fib(today, d, k, leg, failed, log):
                 continue
         since_touch = today[touched:i + 1]
         if failed:
-            if i > touched and d * (c["c"] - l618) > 0:                # closed back beyond 0.618: the bounce did not fail
+            if "fail" in on and i > touched and d * (c["c"] - l618) > 0:                # closed back beyond 0.618: the bounce did not fail
                 log(c, "x", f"Closed back past 0.618 ({l618:.1f}): the bounce did not fail")
                 touched = None
             elif d * (c["c"] - l786) < 0:
@@ -171,10 +203,12 @@ def _fib(today, d, k, leg, failed, log):
                             "leg": {"start": start, "end": end, "from": since}})
                 done, touched = (start, end), None
             continue
-        if d * (c["c"] - l786) < 0 or d * (c["c"] - start) < 0:       # invalid: this swing is spent
+        if "valid" in on and (d * (c["c"] - l786) < 0 or d * (c["c"] - start) < 0):       # invalid: this swing is spent
             log(c, "x", f"Closed past 0.786 ({l786:.1f}): this swing is spent")
             done, touched = (start, end), None
             continue
+        if "wick" not in on:
+            rejected = True
         rng = c["h"] - c["l"]
         wick = min(c["o"], c["c"]) - c["l"] if d > 0 else c["h"] - max(c["o"], c["c"])
         if not rejected and d * (c[back] - l618) <= 0 and rng > 0 and wick >= 0.5 * rng:
@@ -189,42 +223,54 @@ def _fib(today, d, k, leg, failed, log):
     return out
 
 
-def _e9v(today, before, d, band, log):
+def first_body(today, d) -> float:
+    """The top (d = +1) or bottom of the body of the day's first candle: a green one's close or a red one's open, and the reverse for a PE."""
+    pick = max if d > 0 else min
+    return pick(today[0]["o"], today[0]["c"])
+
+
+def _e9v(today, before, d, band, log, on):
     """Strategies 7 (d = +1) and 8."""
     low, high = ("l", "h") if d > 0 else ("h", "l")
     ema = ema9(before, today)
-    over, past = ("above", "above") if d > 0 else ("below", "below")
-    pulled = "high" if d > 0 else "low"
-    out, armed, retest, stop = [], False, None, None
+    over, pulled = ("above", "high") if d > 0 else ("below", "low")
+    level = first_body(today, d) if today else 0.0
+    out, armed, retest, cross, told = [], False, None, None, False
     for i, c in enumerate(today):
         vw = band[i][0]
         if i and d * (ema[i - 1] - band[i - 1][0]) <= 0 < d * (ema[i] - vw):
-            armed, retest, stop = True, None, None
+            armed, retest, cross, told = True, None, c, False
             log(c, "1", f"9 EMA crossed {over} VWAP")
-            continue
+            if "pull" in on:
+                continue
         if not armed:
             continue
-        if d * (ema[i] - vw) <= 0 or d * (c[low] - vw) <= 0:           # the pullback reached VWAP: wait for a fresh cross
+        if d * (ema[i] - vw) <= 0 or ("novwap" in on and c is not cross and d * (c[low] - vw) <= 0):   # wait for a fresh cross
             log(c, "x", "The pullback reached VWAP: wait for a new cross")
             armed, retest = False, None
             continue
-        if retest is not None and d * (c["c"] - retest[high]) > 0:
-            log(c, "3", f"Closed {past} the pullback candle's {pulled} ({retest[high]:.1f}): signal")
-            out.append({"t": c["t"], "i": i, "stop": stop, "t1": None, "target": None})
-            armed, retest = False, None
-            continue
-        if d * (c[low] - ema[i]) <= 0:
-            log(c, "2", f"Pullback touched the 9 EMA; now needs a close {past} {c[high]:.1f}")
+        ready = "pull" not in on or (retest is not None and d * (c["c"] - retest[high]) > 0)
+        if ready:
+            if "open" not in on or d * (c["c"] - level) > 0:
+                why = f"Closed {over} the pullback candle's {pulled} ({retest[high]:.1f})" if "pull" in on else "Entry on the cross"
+                log(c, "3", why + (f" and {over} the first candle ({level:.1f})" if "open" in on else "") + ": signal")
+                out.append({"t": c["t"], "i": i, "stop": cross[low], "t1": None, "target": None})
+                armed, retest = False, None
+                continue
+            if not told:
+                log(c, "x", f"Not yet {over} the day's first candle ({level:.1f}): wait")
+                told = True
+        if "pull" in on and d * (c[low] - ema[i]) <= 0:
+            log(c, "2", f"Pullback touched the 9 EMA; now needs a close {over} {c[high]:.1f}")
             retest = c
-            stop = c[low] if stop is None or d * (c[low] - stop) < 0 else stop
     return out
 
 
-def _band(today, d, band, log):
+def _band(today, d, band, log, on):
     """Strategies 9 (d = +1) and 10."""
     low, high = ("l", "h") if d > 0 else ("h", "l")
     edge = 1 if d > 0 else 2
-    side, pulled = ("upper", "high") if d > 0 else ("lower", "low")
+    side, pulled, over = ("upper", "high", "above") if d > 0 else ("lower", "low", "below")
     out, armed, pull = [], False, None
     for i, c in enumerate(today):
         if i < BAND_FROM:
@@ -235,12 +281,13 @@ def _band(today, d, band, log):
                 armed, pull = True, None
                 log(c, "1", f"Closed outside the {side} VWAP band")
             continue
-        if d * (c[low] - vw) <= 0:
+        if "skip_touch" in on and d * (c[low] - vw) <= 0:
             log(c, "x", "The pullback reached VWAP: wait for a new breakout")
             armed, pull = False, None
             continue
-        if pull is not None and d * (c["c"] - pull[high]) > 0:
-            log(c, "3", f"Closed past the pullback candle's {pulled} ({pull[high]:.1f}): signal")
+        if (pull is not None and d * (c["c"] - pull[high]) > 0 and ("band" not in on or d * (c["c"] - band[i][edge]) > 0)
+                and ("vwap" not in on or d * (c["c"] - vw) > 0)):
+            log(c, "3", f"Closed past the pullback candle's {pulled} ({pull[high]:.1f})" + (f" and {over} the {side} band" if "band" in on else "") + ": signal")
             out.append({"t": c["t"], "i": i, "stop": pull[low], "t1": None, "target": None})
             armed, pull = False, None
             continue
@@ -250,51 +297,63 @@ def _band(today, d, band, log):
     return out
 
 
-def _brej(today, d, band, half, log):
+def _brej(today, d, band, half, log, on):
     """Strategies 11 (d = -1: back below the upper band) and 12."""
     edge, other = (2, 1) if d > 0 else (1, 2)
-    stop_side = "l" if d > 0 else "h"
+    stop_side, beyond = ("l", "h") if d > 0 else ("h", "l")
+    side, colour, past = ("lower", "green", "high") if d > 0 else ("upper", "red", "low")
     out = []
     for i, c in enumerate(today):
         if i < BAND_FROM or not (d * (today[i - 1]["c"] - band[i - 1][edge]) < 0 < d * (c["c"] - band[i][edge])):
             continue
-        stop = c[stop_side]
-        side = "lower" if d > 0 else "upper"
-        if d * (band[i][other] - c["c"]) < d * (c["c"] - stop):        # the other band is nearer than the stop
-            log(c, "x", f"Closed back inside the {side} band, but the other band is nearer than the stop: skipped")
+        stop, j = c[stop_side], i
+        if "confirm" in on:
+            log(c, "1", f"Closed back inside the {side} VWAP band")
+            j = i + 1
+            if j >= len(today):
+                continue
+            n = today[j]
+            if not (d * (n["c"] - n["o"]) > 0 and d * (n["c"] - c[beyond]) > 0):
+                log(n, "x", f"The next candle was not {colour} closing past the crossover candle's {past} ({c[beyond]:.1f})")
+                continue
+        entry = today[j]
+        if "room" in on and d * (band[j][other] - entry["c"]) < d * (entry["c"] - stop):   # the other band is nearer than the stop
+            log(entry, "x", "The other band is nearer than the stop: skipped")
             continue
-        t1 = band[i][0] if half and d * (band[i][0] - c["c"]) > 0 else None
-        log(c, "1", f"Closed back inside the {side} VWAP band: signal")
-        out.append({"t": c["t"], "i": i, "stop": stop, "t1": t1, "target": None, "band_target": other})
+        t1 = band[j][0] if half and d * (band[j][0] - entry["c"]) > 0 else None
+        log(entry, "2" if "confirm" in on else "1", (f"A {colour} candle closed past the crossover candle's {past}" if "confirm" in on else f"Closed back inside the {side} VWAP band") + ": signal")
+        out.append({"t": entry["t"], "i": j, "stop": stop, "t1": t1, "target": None, "band_target": other})
     return out
 
 
-def signals(key: str, today: list, before: list, k: float, leg: float, sd: float, weighted: bool, half: bool = False, log=lambda *a: None):
+def signals(key: str, today: list, before: list, k: float, leg: float, sd: float, weighted: bool, half: bool = False, log=lambda *a: None, flip: str = ""):
     """(signals oldest first, the session's VWAP and bands). `before`: earlier sessions' candles, the last one being yesterday's."""
     d = DIRS[key]
+    on = conditions(key, flip)
     band = lines(today, weighted, sd)
     day = lambda c: dt.datetime.fromtimestamp(c["t"], _IST).date()
     prev = [c for c in before if day(c) == day(before[-1])] if before else []
     kind = key[4:-3]
     if kind == "gap":
-        found = _gap(today, prev, before, d, k, log)
+        found = _gap(today, prev, before, d, k, log, on)
     elif kind == "fibpb":
-        found = _fib(today, d, k, leg, False, log)
+        found = _fib(today, d, k, leg, False, log, on)
     elif kind == "failfib":
-        found = _fib(today, -d, k, leg, True, log)
+        found = _fib(today, -d, k, leg, True, log, on)
     elif kind == "e9v":
-        found = _e9v(today, before, d, band, log)
+        found = _e9v(today, before, d, band, log, on)
     elif kind == "band":
-        found = _band(today, d, band, log)
+        found = _band(today, d, band, log, on)
     else:
-        found = _brej(today, d, band, half, log)
+        found = _brej(today, d, band, half, log, on)
     return found, band
 
 
-def walk(key: str, sig: dict, today: list, band: list, trail: bool) -> dict:
+def walk(key: str, sig: dict, today: list, band: list, trail: bool, on: set = None) -> dict:
     """The trade of one signal from the next candle's open: {entry_t, entry, exit_t, exit, why, stop (at the end), t1_t, points}."""
     d, n = DIRS[key], sig["i"] + 1
     kind = key[4:-3]
+    on = conditions(key) if on is None else on
     entry, stop, t1, target = today[n]["o"], sig["stop"], sig["t1"], sig["target"]
     if t1 is not None and d * (t1 - entry) <= 0:
         t1 = None
@@ -315,21 +374,24 @@ def walk(key: str, sig: dict, today: list, band: list, trail: bool) -> dict:
         if goal is not None and d * (best - goal) >= 0 and d * (goal - entry) > 0:
             out = (c["o"] if d * (c["o"] - goal) >= 0 else goal, c, "Target")
             break
-        if d * (c["c"] - cur) < 0:
+        if "close" not in on and d * ((c["l"] if d > 0 else c["h"]) - cur) <= 0:            # the stop on a touch
+            out = (c["o"] if d * (c["o"] - cur) <= 0 else cur, c, "SL" if cur == stop else "Trail stop")
+            break
+        if "close" in on and d * (c["c"] - cur) < 0:
             out = (c["c"], c, "SL (close)" if cur == stop else "Trail stop (close)")
             break
-        if kind == "e9v":
+        if kind == "e9v" and "reject_exit" in on:
             if rej is not None and d * (c["c"] - rej["l" if d > 0 else "h"]) < 0:
                 out = (c["c"], c, "Candle exit")
                 break
             rej = c if pin(c) else None
         elif kind == "band":
-            if d * (c["c"] - band[j][0]) < 0:
+            if "vwap_exit" in on and d * (c["c"] - band[j][0]) < 0:
                 out = (c["c"], c, "VWAP close")
                 break
             body, line = abs(c["c"] - c["o"]), band[j][edge]
             beyond = max(0.0, min(body, d * (line - (min(c["o"], c["c"]) if d > 0 else max(c["o"], c["c"])))))
-            if outside and d * (c["c"] - line) < 0 and (body == 0 or beyond >= 0.7 * body):
+            if "band_exit" in on and outside and d * (c["c"] - line) < 0 and (body == 0 or beyond >= 0.7 * body):
                 out = (c["c"], c, "Band exit")
                 break
             outside = outside or d * (c["c"] - line) > 0
@@ -346,17 +408,19 @@ def walk(key: str, sig: dict, today: list, band: list, trail: bool) -> dict:
 
 
 # ───────────── what the backtest chart shows: the strategy's own lines and each rule step ─────────────
-def explain(key: str, today: list, before: list, k: float, leg: float, sd: float, weighted: bool) -> dict:
+def explain(key: str, today: list, before: list, k: float, leg: float, sd: float, weighted: bool, flip: str = "", half: bool = True) -> dict:
     """{lines: [{title, color, dashed, steps, points: [{t, v}]}], steps: [{t, n ("1".."4" or "x"), text}]} of one session.
     The steps are reported by the same code that finds the signals, so the chart cannot disagree with the trades."""
     steps = []
-    _, band = signals(key, today, before, k, leg, sd, weighted, log=lambda c, n, text: steps.append({"t": c["t"], "n": n, "text": text}))
+    _, band = signals(key, today, before, k, leg, sd, weighted, half, flip=flip, log=lambda c, n, text: steps.append({"t": c["t"], "n": n, "text": text}))
     d, kind = DIRS[key], key[4:-3]
     line = lambda title, color, values, dashed=False, stepped=False: {"title": title, "color": color, "dashed": dashed, "steps": stepped,
                                                                      "points": [{"t": c["t"], "v": round(v, 2)} for c, v in zip(today, values) if v is not None]}
     out = []
     if kind == "e9v":
         out = [line("EMA 9", "#38bdf8", ema9(before, today))]
+        if today and "open" in conditions(key, flip):
+            out.append(line("1st candle", "#94a3b8", [first_body(today, d)] * len(today), dashed=True))
     elif kind in ("band", "brej"):
         out = [line(name, "#2dd4bf", [None if i < BAND_FROM else b[j] for i, b in enumerate(band)], dashed=True) for j, name in ((1, "Upper band"), (2, "Lower band"))]
     elif kind == "gap" and before and today:

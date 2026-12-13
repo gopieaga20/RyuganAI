@@ -3,13 +3,13 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_near_on: 'cbt-fib-near-on', fib_near: 'cbt-fib-near', fib_one_side: 'cbt-fib-one-side', doc_sd: 'cbt-doc-sd', doc_leg: 'cbt-doc-leg', doc_trail: 'cbt-doc-trail', doc_half: 'cbt-doc-half', vwma_buffer: 'cbt-vwma-buffer', ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_near_on: 'cbt-fib-near-on', fib_near: 'cbt-fib-near', fib_one_side: 'cbt-fib-one-side', doc_sd: 'cbt-doc-sd', doc_leg: 'cbt-doc-leg', doc_trail: 'cbt-doc-trail', doc_half: 'cbt-doc-half', doc_flip: 'cbt-doc-flip', doc_max_stop: 'cbt-doc-max-stop', vwma_buffer: 'cbt-vwma-buffer', ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap', reject_on: 'cbt-reject-on', reject_near: 'cbt-reject-near',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -54,6 +54,25 @@ function sltp() {
   const o = {};
   for (const [k, id] of Object.entries(SLTP_IDS)) o[k] = getField(k, id);
   return o;
+}
+/** The strategy sheet's conditions as tick boxes under Entry rules and Stop-loss; what differs from the sheet is kept in the hidden cbt-doc-flip. */
+function showConditions() {
+  const list = docConditions($('cbt-strategy').value, $('cbt-doc-flip').value);
+  for (const section of ['entry', 'stop']) {
+    $(`cbt-cond-${section}`).replaceChildren(...list.filter(x => x.section === section).map(x => {
+      const row = document.createElement('div'), label = document.createElement('label'), box = document.createElement('input');
+      row.className = 'fg'; box.type = 'checkbox'; box.checked = x.on; box.disabled = x.locked;
+      box.onchange = () => {
+        const changed = new Set($('cbt-doc-flip').value.split(',').filter(Boolean));
+        if (box.checked === x.def) changed.delete(x.id); else changed.add(x.id);
+        $('cbt-doc-flip').value = [...changed].join(',');
+      };
+      label.append(box, ` ${x.label}`);
+      if (x.locked) label.title = 'The entry itself: it cannot be switched off';
+      row.append(label);
+      return row;
+    }));
+  }
 }
 function showSltp() {
   const s = $('cbt-stop-mode').value, t = $('cbt-target-mode').value;
@@ -107,6 +126,10 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
   showEma(ema, vwma || fib || doc);
+  const only = ema || vwma || fib || doc;                                // these have their own stop, or fixed points
+  for (const v of ['sweep', 'vwap']) { const o = $('cbt-stop-mode').querySelector(`option[value=${v}]`); o.hidden = only; if (v === 'sweep' || only) o.disabled = only; }
+  $('cbt-stop-mode').querySelector('option[value=rule]').textContent = sr ? "The rule's own (Rule 1: VWAP, Rule 2: HH1 / LL1)" : "The strategy's own stop";
+  showConditions();
   for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
 }
 function showUnit() {
@@ -178,7 +201,7 @@ function showEma(ema, fixed) {
   const own = ema || fixed;
   if (!own && !wasEma) return;
   const group = id => $(id).closest('.fg');
-  for (const id of ['cbt-entry', 'cbt-candle', 'cbt-sectors', 'cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room', 'cbt-stop-mode', 'cbt-trail-mode']) group(id).style.display = own || (isSr($('cbt-strategy').value) && /r2|flat|room/.test(id)) ? 'none' : '';
+  for (const id of ['cbt-entry', 'cbt-candle', 'cbt-sectors', 'cbt-r2-pts', 'cbt-flat-near', 'cbt-flat-move', 'cbt-room', 'cbt-trail-mode']) group(id).style.display = own || (isSr($('cbt-strategy').value) && /r2|flat|room/.test(id)) ? 'none' : '';
   group('cbt-reject-near').style.display = fixed || (ema && $('cbt-target-mode').value !== 'reject') ? 'none' : '';
   $('cbt-reject-on').style.display = ema ? 'none' : '';
   group('cbt-reject-near').querySelector('span').firstChild.textContent = ema ? 'Rejected near resistance / support, within (' : 'Exit when rejected near resistance / support, within (';

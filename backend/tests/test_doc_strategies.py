@@ -133,3 +133,37 @@ def test_explain_reports_every_step_without_changing_the_signals():
         got = ds.explain(key, today, before, 1.0, 20, 1.0, False)
         assert len([s for s in got["steps"] if s["text"].endswith(": signal")]) == len(plain), key
         assert all(s["n"] in ("1", "2", "3", "4", "x") for s in got["steps"])
+
+
+def test_the_form_lists_the_same_conditions():
+    js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "backtest-utils.js").read_text(encoding="utf-8")
+    block = js[js.index("export const DOC_CONDITIONS"):js.index("const DOC_DEFAULT_OFF")]
+    for kind, ids in ds.CONDITIONS.items():
+        part = block[block.index(f"  {kind}: "):]
+        part = part[:part.find("\n  }") if False else len(part)]
+        for i in ids:
+            assert (f"['{i}'," in part) or (i == "close" and "STOP_CLOSE" in part), (kind, i)
+
+
+def test_the_sheet_updates_of_dec_12():
+    assert ds.conditions("doc_band_ce") >= {"band", "vwap"} and "band" not in ds.conditions("doc_band_pe") and "band" in ds.conditions("doc_band_pe", "band")
+    assert "skip_touch" not in ds.conditions("doc_band_ce") and "open" not in ds.conditions("doc_e9v_ce", "open")
+    # strategy 7: a first candle whose body tops out above the retest breakout makes it wait
+    first = {"t": 0, "o": 120.0, "h": 121.0, "l": 99.0, "c": 100.0}
+    assert ds.first_body([first], 1) == 120.0 and ds.first_body([first], -1) == 100.0
+
+
+def test_brej_needs_the_next_candle_to_confirm():
+    flat = [(0, 10, -10, 0), (0, -10, 10, 0)] * 3
+    today = day(flat + [(0, 40, 0, 35), (35, 36, 1, 2), (2, 3, -6, -5)])
+    sigs, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room")
+    assert [s["i"] for s in sigs] == [8]
+    plain, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,confirm")
+    assert [s["i"] for s in plain] == [7]
+
+
+def test_a_fixed_points_stop_for_the_sheet_strategies():
+    bars = [bar(d, i, 1000, 1001, 999, 1000) for d in (3, 4) for i in range(75)] + day(SWING + [(98, 99, 60, 62), (50, 52, 35, 51), (51, 60, 50, 59), (59, 60, 55, 56)])
+    got = cb.simulate(bars, "NIFTY", 1, 0.5, dt.date(2026, 11, 5), dt.date(2026, 11, 5), cb.Settings(strategy="doc_fibpb_ce", stop_mode="points", stop_pts=12, first_entry="09:30"))
+    (t,) = got["trades"]
+    assert t["stop"] == t["entry"] - 12

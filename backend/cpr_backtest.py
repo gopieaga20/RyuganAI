@@ -182,7 +182,9 @@ class Settings:
     doc_sd: float = 2.0               # doc_* (the strategy sheet, doc_strategies.py): VWAP band width in standard deviations (9-12)
     doc_leg: float = 80.0             # doc_* 3-6: the least swing the Fib is drawn on
     doc_trail: bool = False           # doc_*: move the stop to each new higher low (lower high)
-    doc_half: bool = False            # doc_* 11 / 12: book half at VWAP on the way to the other band
+    doc_half: bool = True             # doc_* 11 / 12: book half at VWAP on the way to the other band
+    doc_flip: str = ""                # doc_*: condition ids changed from their default (doc_strategies.CONDITIONS), comma separated
+    doc_max_stop: float = 0.0         # doc_*: skip a trade whose stop is farther than this from the entry (0 = off)
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
     last_signal: str = "14:30"        # no signal candle starting after this IST time (the strategy: 14:30)
@@ -656,17 +658,17 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         cfg = replace(cfg, strategy="cpr_vwap_rules", r2_on=True, flat_on=True)
     ema = cfg.strategy == "ema"
     if ema:                                                                     # its own five rules only: none of the other filters or exits
-        cfg = replace(cfg, stop_mode="rule" if cfg.stop_mode != "day" else "day", entry="signal", candle="any", room_min=0, trail_mode="none",
+        cfg = replace(cfg, stop_mode=cfg.stop_mode if cfg.stop_mode in ("day", "points") else "rule", entry="signal", candle="any", room_min=0, trail_mode="none",
                       reject_on=False, near_on=False, r2_on=False, flat_on=False)
         gate = None
     vwma = cfg.strategy == "vwma"
     if vwma:                                                                    # its own rules only; the exit is a close past the VWMA
-        cfg = replace(cfg, stop_mode="rule" if cfg.stop_mode != "day" else "day", target_mode="none", entry="signal", candle="any", room_min=0,
+        cfg = replace(cfg, stop_mode=cfg.stop_mode if cfg.stop_mode in ("day", "points") else "rule", target_mode="none", entry="signal", candle="any", room_min=0,
                       trail_mode="none", reject_on=False, near_on=False, r2_on=False, flat_on=False)
         gate = None
     fib = cfg.strategy == "fib"
     if fib:                                                                     # its own stop and two targets
-        cfg = replace(cfg, stop_mode="rule" if cfg.stop_mode != "day" else "day", target_mode="rule", entry="signal", candle="any", room_min=0,
+        cfg = replace(cfg, stop_mode=cfg.stop_mode if cfg.stop_mode in ("day", "points") else "rule", target_mode="rule", entry="signal", candle="any", room_min=0,
                       trail_mode="none", reject_on=False, near_on=False, r2_on=False, flat_on=False)
         gate = None
     out_days, trades = [], []
@@ -927,20 +929,25 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
     """One session of a strategy-sheet strategy (doc_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
     key = cfg.strategy
     ks = scale(und, today[0]["o"], cfg) if today else 1.0
-    sigs, band = doc_strategies.signals(key, today, before, ks, cfg.doc_leg, cfg.doc_sd, und != cs.UNDERLYING, cfg.doc_half)
+    sigs, band = doc_strategies.signals(key, today, before, ks, cfg.doc_leg, cfg.doc_sd, und != cs.UNDERLYING, cfg.doc_half, flip=cfg.doc_flip)
+    on = doc_strategies.conditions(key, cfg.doc_flip)
     first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
     out, free_from, d = [], 0, doc_strategies.DIRS[key]
     for sig in sigs:
         n = sig["i"] + 1
         if len(out) >= cfg.max_trades or n >= len(today):
             break
+        if cfg.stop_mode == "points":                                          # a fixed stop from the fill instead of the sheet's
+            sig = {**sig, "stop": today[n]["o"] - d * cfg.stop_pts * ks}
         if sig["t"] < free_from or _minute(sig) > last_min or _minute(today[n]) < first_min or d * (today[n]["o"] - sig["stop"]) <= 0:
             continue
-        w = doc_strategies.walk(key, sig, today, band, cfg.doc_trail)
+        if cfg.doc_max_stop > 0 and abs(today[n]["o"] - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check
+            continue
+        w = doc_strategies.walk(key, sig, today, band, cfg.doc_trail, on)
         entry, held, tgt = w["entry"], (w["exit_t"] - w["entry_t"]) / 86400, sig["target"]
         trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "breakout_t": None, "entry_t": w["entry_t"], "entry": round(entry, 2), "stop": round(sig["stop"], 2),
                  "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - sig["stop"]), 2), "exit_t": w["exit_t"], "exit": round(w["exit"], 2), "why": w["why"],
-                 "exit_stop": round(w["stop"], 2), "close_stop": True, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),
+                 "exit_stop": round(w["stop"], 2), "close_stop": "close" in on, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),
                  "pnl": round(option_pnl(w["points"], entry, held, is_index, lot, spread_pct), 2)}
         if w["t1"] is not None:
             trade["t1"], trade["t1_t"] = round(w["t1"], 2), w["t1_t"]
@@ -1117,7 +1124,9 @@ class BacktestReq(BaseModel):
     doc_sd: float = Field(default=2.0, ge=0.5, le=4)
     doc_leg: float = Field(default=80.0, ge=0, le=5000)
     doc_trail: bool = False
-    doc_half: bool = False
+    doc_half: bool = True
+    doc_flip: str = Field(default="", max_length=200)
+    doc_max_stop: float = Field(default=0.0, ge=0, le=5000)
     liq_entry: Literal["fvg", "ob", "either"] = "either"
     liq_gap: float = Field(default=3.0, ge=0, le=500)
     liq_buffer: float = Field(default=5.0, ge=0, le=500)
@@ -1307,7 +1316,7 @@ def day_chart(c: dict, day: str) -> Optional[dict]:
     cfg = c.get("cfg")
     if cfg is not None and cfg.strategy in doc_strategies.NAMES:             # the strategy sheet: its lines and rule steps
         before = [x for d in days[max(0, k - 3): k] for x in by[d]]
-        explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_leg, cfg.doc_sd, c["und"] != cs.UNDERLYING)
+        explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_leg, cfg.doc_sd, c["und"] != cs.UNDERLYING, cfg.doc_flip, cfg.doc_half)
     return {"explain": explain, "zones": zones, "ema": ema, "vwma": vwma, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
             "candles": candles, "vwap": vwap}
 
