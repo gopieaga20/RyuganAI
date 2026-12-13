@@ -4,7 +4,7 @@ Every stop is structural and is hit only when a candle CLOSES beyond it. Entry i
 strategy, at most `max_trades` a day. A target is hit on touch. Reaching Target 1 closes the whole trade (condition "run" on: half is booked there, the stop
 moves to the entry and the rest runs to Target 2).
 
-1 / 2   gap_ce / gap_pe      opens beyond yesterday's low (high); closes back inside; retests it and holds; crosses yesterday's close on strong volume; the next
+1 / 2   gap_ce / gap_pe      opens below (above) yesterday's close; goes past yesterday's low (high) and closes back inside; retests it and holds; crosses yesterday's close on strong volume; the next
                              candle closes past that candle's high (low). T1 yesterday's open (if past the close), T2 yesterday's high (low). Stop: the retest's low.
 3 / 4   fibpb_ce / fibpb_pe  the day's swing (>= leg points) under the trend-based Fib extension: level r = swing start + r x the swing, so 0.618 lies above 0.5
                              for a rise. A pullback to 0.618, a long-wick rejection, a close back beyond 0.618. A close past a 0.786 retracement cancels.
@@ -110,15 +110,15 @@ def _gap(today, prev, before, d, k, log, on):
     if not prev or not today:
         return []
     pdh, pdl, pdo, pdc = max(c["h"] for c in prev), min(c["l"] for c in prev), prev[0]["o"], prev[-1]["c"]
-    near, far = (pdl, pdh) if d > 0 else (pdh, pdl)                    # the side gapped past / the far target
+    near, far = (pdl, pdh) if d > 0 else (pdh, pdl)                    # the side reclaimed / the far target
     edge, side, far_side = ("low", "above", "high") if d > 0 else ("high", "below", "low")
-    gapped = d * (today[0]["o"] - near) < 0
+    gapped = d * (today[0]["o"] - pdc) < 0                              # the gap is from yesterday's close
     if "gap" in on and not gapped:
-        log(today[0], "x", f"No gap past yesterday's {edge} ({near:.1f}): nothing to do today")
+        log(today[0], "x", f"No gap {'down below' if d > 0 else 'up above'} yesterday's close ({pdc:.1f}): nothing to do today")
         return []
     low, high = ("l", "h") if d > 0 else ("h", "l")
     bars = before + today
-    state, stop, out, was_out = 0, None, [], gapped
+    state, stop, out, was_out = 0, None, [], d * (today[0]["o"] - near) < 0      # opened past yesterday's low (high) already
     lower = lambda a, b: b if a is None or d * (b - a) < 0 else a
     for i, c in enumerate(today):
         if state > 0 and d * (c["c"] - near) < 0:                      # closed back outside: start again

@@ -49,7 +49,7 @@ export const DOC_NAMES = {
 export const isDoc = s => Object.hasOwn(DOC_NAMES, s);
 export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 const DOC_TEXT = {
-  gap: 'gap past yesterday\'s low (CE) / high (PE), close back, retest, cross of yesterday\'s close · exit at yesterday\'s open, else the far high / low',
+  gap: 'gap from yesterday\'s close, past its low (CE) / high (PE) and back, retest, cross of yesterday\'s close · exit at yesterday\'s open, else the far high / low',
   fibpb: 'trend-based Fib: a pullback to 0.618 and a close back beyond it · exit at the swing end',
   failfib: 'trend-based Fib: 0.618 fails to hold, then a close past the 0.786 retracement: trade the other way · stop at 0.5 · exit at the swing start',
   e9v: '9 EMA crosses the VWAP, a close past the pullback candle, then another past that one · stop at the crossover candle · exit on a candle wholly past the 9 EMA',
@@ -61,7 +61,7 @@ const locked = label => ['', 'entry', label, true];
 const RUN = ['run', 'stop', 'After Target 1, let half run to Target 2 (stop moves to entry)'];
 const STOP_CLOSE = ['close', 'stop', 'Stop only when a candle closes beyond it (off: on a touch)'];
 export const DOC_CONDITIONS = {
-  gap: (ce, low = ce ? 'low' : 'high') => [['gap', 'entry', `Day opens gapped past yesterday's ${low}`], locked(`A candle closes back inside yesterday's ${low}`), ['retest', 'entry', `Retest of yesterday's ${low} holds`],
+  gap: (ce, low = ce ? 'low' : 'high') => [['gap', 'entry', `Day opens gapped ${ce ? 'down below' : 'up above'} yesterday's close`], locked(`A candle closes back inside yesterday's ${low}`), ['retest', 'entry', `Retest of yesterday's ${low} holds`],
     locked('A candle crosses yesterday\'s close'), ['volume', 'entry', 'The cross has strong volume'], ['next', 'entry', `Next candle closes past the previous candle's ${ce ? 'high' : 'low'}`], STOP_CLOSE, RUN],
   fibpb: ce => [locked('Pullback reaches the trend-based 0.618'), ['wick', 'entry', 'Long-wick rejection candle at 0.618'], locked(`A candle closes back ${ce ? 'above' : 'below'} 0.618`),
     ['valid', 'entry', 'Cancel on a close past the 0.786 retracement or the swing start'], STOP_CLOSE, RUN],

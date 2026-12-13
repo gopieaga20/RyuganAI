@@ -48,6 +48,14 @@ def test_gap_reversal_both_ways():
         assert s["i"] == 5 and s["stop"] == 1000 + d * 1 and s["t1"] == 1000 + d * 50 and s["target"] == 1000 + d * 100
 
 
+def test_the_gap_is_measured_from_yesterdays_close():
+    # opens below yesterday's close but above its low, dips under the low and closes back: a setup
+    for d in (1, -1):
+        (s,), _ = gap(d, [(20, 22, -10, 8)] + GAP[2:])
+        assert s["stop"] == 1000 + d * 1
+    assert gap(1, [(45, 46, -40, -25)] + GAP[1:])[0] == []          # opened above yesterday's close: no gap down
+
+
 def test_a_close_back_below_the_low_starts_again():
     assert gap(1, GAP[:3] + [(12, 13, -10, -5)] + GAP[4:])[0] == []
 
