@@ -130,7 +130,7 @@ function showSltp() {
   for (const v of ['sweep', 'vwap']) { const o = $('cbt-stop-mode').querySelector(`option[value=${v}]`); o.hidden = only; if (v === 'sweep' || only) o.disabled = only; }
   $('cbt-stop-mode').querySelector('option[value=rule]').textContent = sr ? "The rule's own (Rule 1: VWAP, Rule 2: HH1 / LL1)" : "The strategy's own stop";
   showConditions();
-  for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej'], ['cbt-doc-e9v', dk === 'e9v']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
+  for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej'], ['cbt-doc-near', dk === 'e9v' || dk === 'brej']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
 }
 function showUnit() {
   const pct = $('cbt-unit').value === 'pct';

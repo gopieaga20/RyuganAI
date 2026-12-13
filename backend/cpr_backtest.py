@@ -945,7 +945,7 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
         if cfg.doc_max_stop > 0 and abs(today[n]["o"] - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check
             continue
         w = doc_strategies.walk(key, sig, today, band, cfg.doc_trail, on)
-        entry, held, tgt = w["entry"], (w["exit_t"] - w["entry_t"]) / 86400, sig["target"]
+        entry, held, tgt = w["entry"], (w["exit_t"] - w["entry_t"]) / 86400, w["target"]
         trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "breakout_t": None, "entry_t": w["entry_t"], "entry": round(entry, 2), "stop": round(sig["stop"], 2),
                  "target": round(tgt, 2) if tgt is not None else None, "risk": round(abs(entry - sig["stop"]), 2), "exit_t": w["exit_t"], "exit": round(w["exit"], 2), "why": w["why"],
                  "exit_stop": round(w["stop"], 2), "close_stop": "close" in on, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),

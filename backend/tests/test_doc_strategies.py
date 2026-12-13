@@ -64,9 +64,17 @@ def test_stop_is_hit_only_on_a_close():
 def test_half_at_the_first_target():
     today = day(GAP + [(58, 70, 50, 60), (60, 110, 59, 108)])
     s = {"i": 5, "stop": 1001, "t1": 1065, "target": 1100}
-    w = ds.walk("doc_gap_ce", s, today, [(0, 0, 0)] * len(today), False)
+    band = [(0, 0, 0)] * len(today)
     entry = 1052
+    w = ds.walk("doc_gap_ce", s, today, band, False, ds.conditions("doc_gap_ce", "run"))
     assert w["why"] == "Target" and w["points"] == 0.5 * (1065 - entry) + 0.5 * (1100 - entry)
+    # as the sheet has it now: reaching Target 1 closes the whole trade
+    w = ds.walk("doc_gap_ce", s, today, band, False)
+    assert w["why"] == "Target" and w["points"] == 1065 - entry and w["target"] == 1065 and w["t1"] is None
+    # "run": after Target 1 the rest leaves at the entry, so the trade stays in profit
+    back = day(GAP + [(58, 70, 50, 60), (60, 61, -40, -30)])
+    w = ds.walk("doc_gap_ce", s, back, band + [(0, 0, 0)], False, ds.conditions("doc_gap_ce", "run"))
+    assert w["why"] == "Trail stop" and w["points"] == 0.5 * (1065 - entry)
 
 
 SWING = [(5, 10, 0, 8), (8, 40, 8, 38), (38, 70, 37, 69), (69, 100, 68, 98)]        # 0.618 retracement 38.2, 0.786 21.4
@@ -89,9 +97,9 @@ def test_a_close_beyond_the_786_retracement_cancels_the_pullback():
 def test_failed_bounce_trades_the_other_way_with_targets_on_the_right_side():
     rows = SWING + [(98, 99, 55, 58), (58, 60, 40, 45), (45, 46, 15, 18), (18, 19, 10, 12)]
     (s,), _ = ds.signals("doc_failfib_pe", day(rows), [], 1.0, 80, 2.0, False)
-    assert s["i"] == 6 and s["t1"] == 1000 and abs(s["target"] - (1100 - 161.8)) < 0.01 and s["stop"] == 1060
+    assert s["i"] == 6 and s["t1"] == 1000 and abs(s["target"] - (1100 - 161.8)) < 0.01 and s["stop"] == 1050
     (c,), _ = ds.signals("doc_failfib_ce", day(rows, -1), [], 1.0, 80, 2.0, False)
-    assert c["t1"] == 1000 and abs(c["target"] - (900 + 161.8)) < 0.01 and c["stop"] == 940
+    assert c["t1"] == 1000 and abs(c["target"] - (900 + 161.8)) < 0.01 and c["stop"] == 950
 
 
 def test_rejection_candle():
@@ -143,12 +151,12 @@ def test_the_form_lists_the_same_conditions():
         part = block[block.index(f"  {kind}: "):]
         part = part[:part.find("\n  }") if False else len(part)]
         for i in ids:
-            assert (f"['{i}'," in part) or (i == "close" and "STOP_CLOSE" in part), (kind, i)
+            assert (f"['{i}'," in part) or (i == "close" and "STOP_CLOSE" in part) or (i == "run" and "RUN" in part), (kind, i)
 
 
 def test_the_sheet_updates_of_dec_12():
     assert ds.conditions("doc_band_pe") >= {"band", "vwap", "colour", "targets"} and "band_exit" not in ds.conditions("doc_band_ce") and "band_exit" in ds.conditions("doc_band_ce", "band_exit")
-    assert "skip_touch" not in ds.conditions("doc_band_ce") and "open" not in ds.conditions("doc_e9v_ce", "open")
+    assert "skip_touch" not in ds.conditions("doc_band_ce") and "open" not in ds.conditions("doc_e9v_ce") and "open" in ds.conditions("doc_e9v_ce", "open")
     # strategy 7 / 8: past the first candle's high / low by its colour
     red = {"t": 0, "o": 120.0, "h": 121.0, "l": 99.0, "c": 100.0}
     assert ds.first_level([red], 1) == 99.0 and ds.first_level([red], -1) == 121.0
@@ -157,9 +165,9 @@ def test_the_sheet_updates_of_dec_12():
 def test_brej_needs_the_next_candle_to_confirm():
     flat = [(0, 10, -10, 0), (0, -10, 10, 0)] * 3
     today = day(flat + [(0, 40, 0, 35), (35, 36, 1, 2), (2, 3, -6, -5)])
-    sigs, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room")
+    sigs, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,first")
     assert [s["i"] for s in sigs] == [8]
-    plain, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,confirm")
+    plain, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,confirm,first")
     assert [s["i"] for s in plain] == [7]
 
 
@@ -179,3 +187,11 @@ def test_yesterdays_targets_and_the_band_stop():
     sig = {"i": 0, "stop": 1010, "t1": None, "target": None}
     assert ds.walk("doc_brej_pe", sig, today, [(1000, 1100, 900)] * 3, False)["why"] == "end of data"
     assert ds.walk("doc_brej_pe", sig, today, [(1000, 1005, 900)] * 3, False)["why"] == "SL (close)"
+
+
+def test_strategy_7_needs_the_candle_after_the_check_candle_and_leaves_below_the_ema():
+    band = [(1000, 1100, 900)] * 4
+    today = day([(10, 12, 8, 11), (11, 13, 9, 12), (6, 7, -3, -2), (0, 1, -1, 0)])
+    sig = {"i": 0, "stop": 900, "t1": None, "target": None, "ema": [1000, 1005, 1008, 1008]}
+    assert ds.walk("doc_e9v_ce", sig, today, band, False)["why"] == "EMA exit"
+    assert {"confirm", "ema_exit"} <= ds.conditions("doc_e9v_ce") and not {"open", "sr", "reject_exit"} & ds.conditions("doc_e9v_ce")

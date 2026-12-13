@@ -412,7 +412,7 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), opti
               f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else
               f"Exit at {t['exit_on']}, else 15:15" if t.get("exit_on") else "Exit 15:15 (no target)"]
     if t.get("t1") is not None:
-        lines.append(f"First target {t['t1']:,.2f}: book half there" + ("" if t.get("close_stop") else " and move the stop to the entry"))
+        lines.append(f"First target {t['t1']:,.2f}: book half there and move the stop to the entry")
     if agree:
         lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
     if option:
