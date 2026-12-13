@@ -1,9 +1,17 @@
 'use strict';
-/* Pure geometry for the chart drawing tools (no DOM, so node tests can import it). A drawing is { id, type, a: {time, price}, b? }, with time in the
+/* Pure geometry for the chart drawing tools (no DOM, so node tests can import it). A drawing is { id, type, a: {time, price}, b?, c? }, with time in the
    chart's own seconds, so it stays on the same moment and price whatever the timeframe. */
 
-/** Tools that need one click; the others need two. */
+/** Tools that need one click, and those that need three; the others need two. */
 export const ONE_POINT = new Set(['hline', 'vline']);
+export const clicksFor = type => ONE_POINT.has(type) ? 1 : type === 'fibext' ? 3 : 2;
+/** Trend-based Fib extension: the move a -> b laid off from c (where the pullback ended), at these multiples (TradingView's). */
+export const EXT_LEVELS = [0, 0.5, 0.618, 1, 1.272, 1.618, 2];
+/** Where its level lines start and end (pixels): from the leftmost of a and c to the rightmost point, at least 150 wide. */
+export function extSpan(a, b, c) {
+  const x1 = Math.min(a.x, c.x);
+  return [x1, Math.max(b.x, c.x, x1 + 150)];
+}
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 
 /** The usual seconds between bars (the middle gap, so nights and weekends do not count). */
@@ -79,7 +87,11 @@ function toSegment(p, a, b, ray = false) {
 }
 
 /** Pixels from point p to a drawing whose ends are already in pixels (a, b). */
-export function distanceTo(type, p, a, b) {
+export function distanceTo(type, p, a, b, c) {
+  if (type === 'fibext') {                                        // its level lines and the two anchor lines
+    const [x1, x2] = extSpan(a, b, c);
+    return Math.min(toSegment(p, a, b), toSegment(p, b, c), ...EXT_LEVELS.map(f => { const y = c.y + (b.y - a.y) * f; return toSegment(p, { x: x1, y }, { x: x2, y }); }));
+  }
   if (type === 'hline') return Math.abs(p.y - a.y);
   if (type === 'vline') return Math.abs(p.x - a.x);
   if (type === 'trend' || type === 'ray') return toSegment(p, a, b, type === 'ray');
@@ -94,5 +106,5 @@ export function distanceTo(type, p, a, b) {
 /** The drawing moved by `bars` along the axis and `dPrice` in price. */
 export function moved(shape, times, bars, dPrice) {
   const shift = pt => pt && { time: logicalToTime(times, timeToLogical(times, pt.time) + bars), price: +(pt.price + dPrice).toFixed(2) };
-  return { ...shape, a: shift(shape.a), ...(shape.b ? { b: shift(shape.b) } : {}) };
+  return { ...shape, a: shift(shape.a), ...(shape.b ? { b: shift(shape.b) } : {}), ...(shape.c ? { c: shift(shape.c) } : {}) };
 }

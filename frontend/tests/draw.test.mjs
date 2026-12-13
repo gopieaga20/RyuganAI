@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeToLogical, logicalToTime, distanceTo, moved, barOf, endsOf, coordinateAt } from '../js/draw-utils.js';
+import { timeToLogical, logicalToTime, distanceTo, moved, barOf, endsOf, coordinateAt, clicksFor, EXT_LEVELS } from '../js/draw-utils.js';
 
 const times = [0, 300, 600, 900, 90000];                       // a night between the last two bars
 
@@ -64,4 +64,14 @@ test('older than the loaded bars, nights and weekends are not counted', () => {
   assert.equal(timeToLogical(five, at(4, 15, 20)), -75);            // Friday, same time: one session of 75 candles, not a weekend of them
   assert.equal(logicalToTime(five, -75), at(4, 15, 20));
   assert.equal(timeToLogical(five, logicalToTime(five, 80)), 80);   // and past the last candle
+});
+
+test('the trend-based Fib extension: three clicks, levels laid off from the third point', () => {
+  assert.deepEqual([clicksFor('hline'), clicksFor('fib'), clicksFor('fibext')], [1, 2, 3]);
+  assert.ok(EXT_LEVELS.includes(0.618) && EXT_LEVELS.includes(1.618));
+  const a = { x: 0, y: 100 }, b = { x: 50, y: 0 }, c = { x: 80, y: 60 };          // a rise of 100 px, then a pullback
+  assert.equal(distanceTo('fibext', { x: 100, y: 60 - 100 * 1.618 }, a, b, c), 0);   // on the 1.618 line
+  assert.ok(distanceTo('fibext', { x: 100, y: 25 }, a, b, c) > 7);                   // between two lines
+  const s = moved({ type: 'fibext', a: { time: 0, price: 1 }, b: { time: 300, price: 2 }, c: { time: 600, price: 3 } }, times, 1, 1);
+  assert.deepEqual(s.c, { time: 900, price: 4 });
 });
