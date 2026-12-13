@@ -25,7 +25,7 @@ PAPER_SYMBOLS = (sl.NIFTY_SYMBOL, "SENSEX")
 
 def settings_of(key: str) -> dict:
     return {"strategy": key, "stop_mode": "rule", "target_mode": "rule", "trail_mode": "none", "room_min": 0, "max_trades": 3, "first_entry": "09:30", "last_signal": "14:30",
-            "tf": 5, "unit": "pts", "lots": 1, "doc_sd": 2.0, "doc_leg": 80, "doc_trail": False, "doc_half": True, "doc_flip": "", "doc_max_stop": 0}
+            "tf": 5, "unit": "pts", "lots": 1, "doc_sd": 2.0, "doc_leg": 80, "doc_trail": False, "doc_half": True, "doc_flip": "", "doc_max_stop": 0, "doc_near": 10}
 
 
 def plan(running: list, saved: dict, universe: list, paper: bool, alerts: bool, remove: bool):

@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_leg: 80, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_leg: 80, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 /** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
 export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, smc_buffer: 2, reject_near: 4, liq_gap: 1, liq_buffer: 2, ema_buffer: 0.5, vwma_buffer: 3, fib_leg: 20, fib_buffer: 3, doc_leg: 20, sectors: 'off' };
 /** The option symbols of one chain row: side "CE", "PE" or "both". */
@@ -47,13 +47,13 @@ export const DOC_NAMES = {
   doc_brej_ce: '12. VWAP lower band rejection (CE)',
 };
 export const isDoc = s => Object.hasOwn(DOC_NAMES, s);
-export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0 };
+export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 const DOC_TEXT = {
   gap: 'gap past yesterday\'s low (CE) / high (PE), close back, retest, cross of yesterday\'s close · half at yesterday\'s open, the rest at the far high / low',
-  fibpb: 'pullback to the 0.618 retracement and a close back beyond it · half at the swing end, the rest at 1.618',
-  failfib: '0.618 fails to hold, then a close beyond 0.786: trade the other way · half at the swing start, the rest at 1.618',
+  fibpb: 'trend-based Fib: a pullback to 0.618 and a close back beyond it · half at the swing end, the rest at 1.618',
+  failfib: 'trend-based Fib: 0.618 fails to hold, then a close past the 0.786 retracement: trade the other way · half at the swing start, the rest at 1.618',
   e9v: '9 EMA crosses the VWAP, then a close past the pullback candle · stop at the crossover candle',
-  band: 'close outside the VWAP band, a pullback, a close past the pullback candle · stop at the pullback',
+  band: 'close outside the VWAP band, a pullback, a close past the pullback candle · stop at the pullback · targets from yesterday',
   brej: 'close back inside the VWAP band · stop beyond the crossover candle · target the other band',
 };
 /** The strategy sheet's conditions that can be switched, per kind: [id, section, label, not switchable]. The same ids as CONDITIONS in backend/doc_strategies.py. */
@@ -62,18 +62,18 @@ const STOP_CLOSE = ['close', 'stop', 'Stop only when a candle closes beyond it (
 export const DOC_CONDITIONS = {
   gap: (ce, low = ce ? 'low' : 'high') => [['gap', 'entry', `Day opens gapped past yesterday's ${low}`], locked(`A candle closes back inside yesterday's ${low}`), ['retest', 'entry', `Retest of yesterday's ${low} holds`],
     locked('A candle crosses yesterday\'s close'), ['volume', 'entry', 'The cross has strong volume'], ['next', 'entry', `Next candle closes past the previous candle's ${ce ? 'high' : 'low'}`], STOP_CLOSE],
-  fibpb: ce => [locked('Pullback touches the 0.618 retracement'), ['wick', 'entry', 'Long-wick rejection candle at 0.618'], locked(`A candle closes back ${ce ? 'above' : 'below'} 0.618`),
-    ['valid', 'entry', 'Cancel on a close past 0.786 or the swing start'], STOP_CLOSE],
-  failfib: () => [locked('Price touches 0.618 of the swing'), ['fail', 'entry', 'Cancel on a close back past 0.618'], locked('A candle closes past 0.786'), STOP_CLOSE],
-  e9v: ce => [locked(`9 EMA crosses ${ce ? 'above' : 'below'} VWAP`), ['pull', 'entry', `Pullback to the 9 EMA, then a close past that candle's ${ce ? 'high' : 'low'}`], ['novwap', 'entry', 'The pullback must not touch VWAP'],
-    ['open', 'entry', `Entry ${ce ? 'above' : 'below'} the body of the day's first candle (else wait)`], STOP_CLOSE, ['reject_exit', 'stop', 'Exit: rejection candle, then a close past it']],
+  fibpb: ce => [locked('Pullback reaches the trend-based 0.618'), ['wick', 'entry', 'Long-wick rejection candle at 0.618'], locked(`A candle closes back ${ce ? 'above' : 'below'} 0.618`),
+    ['valid', 'entry', 'Cancel on a close past the 0.786 retracement or the swing start'], STOP_CLOSE],
+  failfib: () => [locked('Price reaches the trend-based 0.618'), ['fail', 'entry', 'Cancel on a close back past 0.618'], locked('A candle closes past the 0.786 retracement'), STOP_CLOSE],
+  e9v: ce => [locked(`9 EMA crosses ${ce ? 'above' : 'below'} VWAP`), ['pull', 'entry', `Pullback to the 9 EMA, then a close past that candle's ${ce ? 'high' : 'low'}`], ['novwap', 'entry', 'The pullback must not touch VWAP'], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`],
+    ['open', 'entry', `Entry past the day's first candle: ${ce ? 'its high if green, low if red' : 'its low if green, high if red'} (else wait)`], ['sr', 'entry', `No ${ce ? 'resistance' : 'support'} just ahead (else wait)`], STOP_CLOSE, ['reject_exit', 'stop', 'Exit: rejection candle, then a close past it']],
   band: ce => [locked(`A candle closes ${ce ? 'above the upper' : 'below the lower'} band`), locked(`Pullback candle, then a close past its ${ce ? 'high' : 'low'}`),
-    ['band', 'entry', `That close is also ${ce ? 'above the upper' : 'below the lower'} band`], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`], ['skip_touch', 'entry', 'Skip the setup if the pullback touches VWAP'],
-    STOP_CLOSE, ['vwap_exit', 'stop', `Exit on any close ${ce ? 'below' : 'above'} VWAP`], ['band_exit', 'stop', 'Exit: 70% of a candle\'s body back inside the band']],
+    ['band', 'entry', `That close is also ${ce ? 'above the upper' : 'below the lower'} band`], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`], ['colour', 'entry', `That candle is ${ce ? 'green' : 'red'}`], ['skip_touch', 'entry', 'Skip the setup if the pullback touches VWAP'],
+    STOP_CLOSE, ['targets', 'stop', `Targets: yesterday's ${ce ? 'last higher low, then its high' : 'last lower high, then its low'}`], ['vwap_exit', 'stop', `Exit on a ${ce ? 'red' : 'green'} candle that opens and closes ${ce ? 'below' : 'above'} VWAP`], ['band_exit', 'stop', 'Exit: 70% of a candle\'s body back inside the band']],
   brej: ce => [locked(`A candle closes back inside the ${ce ? 'lower' : 'upper'} band`), ['confirm', 'entry', `Next candle is ${ce ? 'green' : 'red'} and closes past its ${ce ? 'high' : 'low'}`],
-    ['room', 'entry', 'Skip if the other band is nearer than the stop'], STOP_CLOSE],
+    ['room', 'entry', 'Skip if the other band is nearer than the stop'], STOP_CLOSE, ['band_stop', 'stop', `The stop also needs that close ${ce ? 'below the lower' : 'above the upper'} band`]],
 };
-const DOC_DEFAULT_OFF = ['band:skip_touch', 'band_pe:band'];
+const DOC_DEFAULT_OFF = ['band:skip_touch', 'band:band_exit', 'e9v_ce:vwap'];
 /** One strategy's conditions with what is ticked: [{id, section, label, locked, on, def}]; `flip` = the ids changed from their default. */
 export function docConditions(strategy, flip = '') {
   if (!isDoc(strategy)) return [];
@@ -199,7 +199,7 @@ export function elapsedText(seconds) {
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['doc_max_stop', 'buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer', 'ema_buffer', 'vwma_buffer', 'fib_leg', 'fib_buffer', 'fib_near', 'doc_leg'];
+export const DISTANCE_KEYS = ['doc_max_stop', 'doc_near', 'buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer', 'ema_buffer', 'vwma_buffer', 'fib_leg', 'fib_buffer', 'fib_near', 'doc_leg'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);

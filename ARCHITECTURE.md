@@ -319,3 +319,4 @@ Built for the owner's own use on the lines of the NISM research-analyst syllabus
 
 Strategy sheet on the backtest chart: `doc_strategies.explain()` returns the strategy's own lines and each rule step (reported by the signal code itself through `log`); `day_chart` sends it and `backtest-chart.js` draws it, listing the steps under the chart. Fib strategies 3-6 draw the 0.618-0.786 retracement band (`doc_strategies.zones`).
 Strategy sheet conditions: each is a tick box on the backtest form (`DOC_CONDITIONS` in backtest-utils.js, `doc_strategies.CONDITIONS`); the setting `doc_flip` lists the ids changed from their default. Every strategy can use a fixed-points stop (`stop_mode` points).
+Sheet strategies 3-6 use the trend-based Fib extension (0.618 = swing start + 0.618 x swing, so above 0.5 for a rise); their 0.786 is a retracement from the swing end.

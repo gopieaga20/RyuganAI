@@ -630,6 +630,7 @@
           <div class="bt-grid">
             <div class="cbt-doc" id="cbt-cond-entry" style="display:none;grid-column:1/-1"></div>
             <input type="hidden" id="cbt-doc-flip" value="">
+            <div class="fg cbt-doc-e9v" style="display:none"><label title="Strategies 7 and 8: no entry while a resistance (CE: yesterday's high, R1, today's swing highs) or support (PE) is this close ahead">Resistance / support ahead within (<span class="cbt-u">pts</span>)</label><input type="number" id="cbt-doc-near" value="10" min="0" max="500" step="any"></div>
             <div class="fg"><label>Entry</label><select id="cbt-entry"><option value="signal">At once after the sweep (strategy)</option> <option value="rejection">Wait for a rejection of the CPR</option> <option value="structure">Wait for a higher low (CE) / lower high (PE)</option></select></div>
             <div class="fg"><label title="The strategy takes the sweep candle whatever its colour">Signal candle colour</label><select id="cbt-candle"><option value="any">Any (strategy)</option> <option value="match">Red for PE, green for CE</option></select></div>
             <div class="fg"><label title="The sectors ticked below (each the weighted move of its biggest stocks since today's open) must be with the trade: up for CE, down for PE. Loads their stocks too, so runs take longer">Sector check</label><select id="cbt-sectors"><option value="off">Off (strategy)</option><option value="all">All ticked sectors with the trade</option><option value="two">All but one with the trade</option></select></div>

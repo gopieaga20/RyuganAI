@@ -72,25 +72,26 @@ def test_half_at_the_first_target():
 SWING = [(5, 10, 0, 8), (8, 40, 8, 38), (38, 70, 37, 69), (69, 100, 68, 98)]        # 0.618 retracement 38.2, 0.786 21.4
 
 
-def test_fib_pullback_waits_for_the_rejection_at_618():
-    rows = SWING + [(98, 99, 60, 62), (50, 52, 35, 51), (51, 60, 50, 59)]
+def test_fib_pullback_uses_the_trend_based_618():
+    # a rise of 0 to 100: 0.618 is 61.8 (above 0.5), the 0.786 retracement 21.4
+    rows = SWING + [(98, 99, 60, 60), (60, 64, 45, 63)]
     (s,), _ = ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 80, 2.0, False)
-    assert s["i"] == 5 and s["stop"] == 1035 and s["t1"] == 1100 and abs(s["target"] - 1161.8) < 0.01
+    assert s["i"] == 5 and s["stop"] == 1045 and s["t1"] == 1100 and abs(s["target"] - 1161.8) < 0.01
     (p,), _ = ds.signals("doc_fibpb_pe", day(rows, -1), [], 1.0, 80, 2.0, False)
-    assert p["stop"] == 965 and p["t1"] == 900 and abs(p["target"] - 838.2) < 0.01
+    assert p["stop"] == 955 and p["t1"] == 900 and abs(p["target"] - 838.2) < 0.01
 
 
-def test_a_close_beyond_786_cancels_the_pullback():
-    rows = SWING + [(98, 99, 15, 18), (38, 52, 25, 51)]
+def test_a_close_beyond_the_786_retracement_cancels_the_pullback():
+    rows = SWING + [(98, 99, 15, 18), (38, 70, 25, 65)]
     assert ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 80, 2.0, False)[0] == []
 
 
 def test_failed_bounce_trades_the_other_way_with_targets_on_the_right_side():
-    rows = SWING + [(98, 99, 37, 37), (37, 42, 30, 33), (33, 34, 15, 18), (18, 19, 10, 12)]
+    rows = SWING + [(98, 99, 55, 58), (58, 60, 40, 45), (45, 46, 15, 18), (18, 19, 10, 12)]
     (s,), _ = ds.signals("doc_failfib_pe", day(rows), [], 1.0, 80, 2.0, False)
-    assert s["i"] == 6 and s["t1"] == 1000 and abs(s["target"] - (1100 - 161.8)) < 0.01 and s["stop"] == 1042
+    assert s["i"] == 6 and s["t1"] == 1000 and abs(s["target"] - (1100 - 161.8)) < 0.01 and s["stop"] == 1060
     (c,), _ = ds.signals("doc_failfib_ce", day(rows, -1), [], 1.0, 80, 2.0, False)
-    assert c["t1"] == 1000 and abs(c["target"] - (900 + 161.8)) < 0.01 and c["stop"] == 958
+    assert c["t1"] == 1000 and abs(c["target"] - (900 + 161.8)) < 0.01 and c["stop"] == 940
 
 
 def test_rejection_candle():
@@ -146,11 +147,11 @@ def test_the_form_lists_the_same_conditions():
 
 
 def test_the_sheet_updates_of_dec_12():
-    assert ds.conditions("doc_band_ce") >= {"band", "vwap"} and "band" not in ds.conditions("doc_band_pe") and "band" in ds.conditions("doc_band_pe", "band")
+    assert ds.conditions("doc_band_pe") >= {"band", "vwap", "colour", "targets"} and "band_exit" not in ds.conditions("doc_band_ce") and "band_exit" in ds.conditions("doc_band_ce", "band_exit")
     assert "skip_touch" not in ds.conditions("doc_band_ce") and "open" not in ds.conditions("doc_e9v_ce", "open")
-    # strategy 7: a first candle whose body tops out above the retest breakout makes it wait
-    first = {"t": 0, "o": 120.0, "h": 121.0, "l": 99.0, "c": 100.0}
-    assert ds.first_body([first], 1) == 120.0 and ds.first_body([first], -1) == 100.0
+    # strategy 7 / 8: past the first candle's high / low by its colour
+    red = {"t": 0, "o": 120.0, "h": 121.0, "l": 99.0, "c": 100.0}
+    assert ds.first_level([red], 1) == 99.0 and ds.first_level([red], -1) == 121.0
 
 
 def test_brej_needs_the_next_candle_to_confirm():
@@ -163,7 +164,18 @@ def test_brej_needs_the_next_candle_to_confirm():
 
 
 def test_a_fixed_points_stop_for_the_sheet_strategies():
-    bars = [bar(d, i, 1000, 1001, 999, 1000) for d in (3, 4) for i in range(75)] + day(SWING + [(98, 99, 60, 62), (50, 52, 35, 51), (51, 60, 50, 59), (59, 60, 55, 56)])
+    bars = [bar(d, i, 1000, 1001, 999, 1000) for d in (3, 4) for i in range(75)] + day(SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 66, 60, 65), (65, 66, 61, 62)])
     got = cb.simulate(bars, "NIFTY", 1, 0.5, dt.date(2026, 11, 5), dt.date(2026, 11, 5), cb.Settings(strategy="doc_fibpb_ce", stop_mode="points", stop_pts=12, first_entry="09:30"))
     (t,) = got["trades"]
     assert t["stop"] == t["entry"] - 12
+
+
+def test_yesterdays_targets_and_the_band_stop():
+    rows = [(5, 10, low, 5) for low in (0, 0, -20, 0, 0, 0, -10, 0, 0)] + [(5, 60, 1, 50)]
+    prev = day(rows, 1, 4)
+    assert ds.yesterday_targets(prev, 1) == (990, 1060)           # the last swing low above the one before it (-10 after -20), then the high
+    # strategy 11: past the crossover's high but not above the upper band is not a stop
+    today = day([(0, 1, -1, 0), (0, 12, 0, 11), (11, 12, 10, 11)])
+    sig = {"i": 0, "stop": 1010, "t1": None, "target": None}
+    assert ds.walk("doc_brej_pe", sig, today, [(1000, 1100, 900)] * 3, False)["why"] == "end of data"
+    assert ds.walk("doc_brej_pe", sig, today, [(1000, 1005, 900)] * 3, False)["why"] == "SL (close)"
