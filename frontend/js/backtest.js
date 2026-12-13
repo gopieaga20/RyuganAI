@@ -3,7 +3,7 @@
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
+import { SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, inUnit, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
@@ -218,10 +218,11 @@ function srSettings() {
     setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-room', SLTP_DEFAULTS.room_min);
   }
   wasSmc = !!OWN[$('cbt-strategy').value];
-  if (wasSmc) for (const [k, v] of Object.entries(OWN[$('cbt-strategy').value])) setField(SLTP_IDS[k], v);
+  const unit = onChart ? 'pts' : $('cbt-unit').value;
+  if (wasSmc) for (const [k, v] of Object.entries(inUnit(OWN[$('cbt-strategy').value], unit))) setField(SLTP_IDS[k], v);
   if (wasSmc) $('cbt-tf').value = '5';
   if (sr) {
-    for (const [k, v] of Object.entries(SR_SETTINGS)) setField(SLTP_IDS[k], v);
+    for (const [k, v] of Object.entries(inUnit(SR_SETTINGS, unit))) setField(SLTP_IDS[k], v);
     $('cbt-opt-exits').value = 'strategy';
     $('cbt-tf').value = '1';                                          // the strategy's candles
   } else if (wasSr && !wasSmc) {

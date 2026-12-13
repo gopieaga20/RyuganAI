@@ -206,6 +206,11 @@ export function convertDistance(v, to) {
   return +x.toFixed(to === 'pct' ? 4 : 1);
 }
 
+/** A strategy's own settings are written in points; in % mode its distances are converted before they go into the boxes. */
+export function inUnit(settings, unit) {
+  return Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, unit === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(v, 'pct') : v]));
+}
+
 /** Pure checks on the form (exported for tests). */
 export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   p = withFixedRules(p);
