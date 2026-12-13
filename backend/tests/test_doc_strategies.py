@@ -39,7 +39,7 @@ GAP = [(-30, -20, -40, -25), (-25, 10, -28, 8), (8, 15, 2, 12), (12, 20, 1, 18),
 
 def gap(d, rows=GAP):
     prev = day(PREV, d, 4)
-    return ds.signals("doc_gap_ce" if d > 0 else "doc_gap_pe", day(rows, d), prev, 1.0, 80, 2.0, False)
+    return ds.signals("doc_gap_ce" if d > 0 else "doc_gap_pe", day(rows, d), prev, 1.0, 3, 2.0, False)
 
 
 def test_gap_reversal_both_ways():
@@ -92,28 +92,28 @@ def test_fib_pullback_needs_the_candle_after_the_close_back_past_618():
     # a rise of 0 to 100: 0.618 is 61.8 (above 0.5), the 0.786 retracement 21.4
     rows = SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 70, 62, 68)]
     for d in (1, -1):
-        (s,), _ = ds.signals("doc_fibpb_ce" if d > 0 else "doc_fibpb_pe", day(rows, d), [], 1.0, 80, 2.0, False)
+        (s,), _ = ds.signals("doc_fibpb_ce" if d > 0 else "doc_fibpb_pe", day(rows, d), [], 1.0, 3, 2.0, False)
         assert s["i"] == 6 and s["stop"] == 1000 + d * 45 and s["t1"] == 1000 + d * 100 and abs(s["target"] - (1000 + d * 161.8)) < 0.01
     weak = SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 64, 56, 57)]                      # the next candle is red
-    assert ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 80, 2.0, False)[0] == []
-    (plain,), _ = ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 80, 2.0, False, flip="confirm")
+    assert ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 3, 2.0, False)[0] == []
+    (plain,), _ = ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 3, 2.0, False, flip="confirm")
     assert plain["i"] == 5
 
 
 def test_a_close_beyond_the_786_retracement_cancels_the_pullback():
     rows = SWING + [(98, 99, 15, 18), (38, 70, 25, 65), (65, 72, 64, 70)]
-    assert ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 80, 2.0, False)[0] == []
+    assert ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 3, 2.0, False)[0] == []
 
 
 def test_failed_bounce_draws_a_second_fib_and_trades_its_618():
     # 0.618 (61.8) gives way; the move runs from 100 down to 10, so the second 0.618 is 44.4, its 0.5 is 55 and 1.618 is -45.6
     rows = SWING + [(98, 99, 55, 58), (58, 60, 40, 45), (45, 46, 15, 18), (18, 19, 10, 12), (12, 50, 12, 46), (46, 47, 38, 40), (40, 41, 30, 33)]
     for d in (1, -1):
-        (s,), _ = ds.signals("doc_failfib_pe" if d > 0 else "doc_failfib_ce", day(rows, d), [], 1.0, 80, 2.0, False)
+        (s,), _ = ds.signals("doc_failfib_pe" if d > 0 else "doc_failfib_ce", day(rows, d), [], 1.0, 3, 2.0, False)
         assert s["i"] == 10 and s["stop"] == 1000 + d * 55 and s["t1"] == 1000 + d * 10 and abs(s["target"] - (1000 - d * 45.62)) < 0.01
         assert s["leg"]["start"] == 1000 + d * 100 and s["leg"]["end"] == 1000 + d * 10
     held = SWING + [(98, 99, 55, 58), (58, 72, 57, 70), (70, 71, 38, 40), (40, 41, 30, 33)]     # closed back past the first 0.618
-    assert ds.signals("doc_failfib_pe", day(held), [], 1.0, 80, 2.0, False)[0] == []
+    assert ds.signals("doc_failfib_pe", day(held), [], 1.0, 3, 2.0, False)[0] == []
 
 
 def test_rejection_candle():
@@ -123,7 +123,7 @@ def test_rejection_candle():
 
 def test_band_rejection_is_skipped_when_the_other_band_is_too_near():
     today = day([(0, 1, -1, 0)] * 6 + [(0, 30, 0, 30), (30, 200, 1, 2)])
-    assert ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False)[0] == []
+    assert ds.signals("doc_brej_pe", today, [], 1.0, 3, 1.0, False)[0] == []
 
 
 def test_every_strategy_runs_in_the_backtest():
@@ -179,9 +179,9 @@ def test_the_sheet_updates_of_dec_12():
 def test_brej_needs_the_next_candle_to_confirm():
     flat = [(0, 10, -10, 0), (0, -10, 10, 0)] * 3
     today = day(flat + [(0, 40, 0, 35), (35, 36, 1, 2), (2, 3, -6, -5)])
-    sigs, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,first")
+    sigs, _ = ds.signals("doc_brej_pe", today, [], 1.0, 3, 1.0, False, flip="room,first")
     assert [s["i"] for s in sigs] == [8]
-    plain, _ = ds.signals("doc_brej_pe", today, [], 1.0, 80, 1.0, False, flip="room,confirm,first")
+    plain, _ = ds.signals("doc_brej_pe", today, [], 1.0, 3, 1.0, False, flip="room,confirm,first")
     assert [s["i"] for s in plain] == [7]
 
 
@@ -225,9 +225,9 @@ def test_fixed_points_stop_and_target():
 def test_strategy_7_enters_when_the_ema_is_above_vwap_from_the_open():
     before = [bar(4, i, 1100, 1101, 1099, 1100) for i in range(30)]
     today = day([(0, 5, -5, 4), (4, 8, 3, 7), (7, 12, 6, 11), (11, 15, 10, 14)])
-    (s,), _ = ds.signals("doc_e9v_ce", today, before, 1.0, 80, 2.0, False)
+    (s,), _ = ds.signals("doc_e9v_ce", today, before, 1.0, 3, 2.0, False)
     assert s["i"] == 2 and s["stop"] == 1006
-    assert ds.signals("doc_e9v_ce", today, before, 1.0, 80, 2.0, False, flip="already")[0] == []
+    assert ds.signals("doc_e9v_ce", today, before, 1.0, 3, 2.0, False, flip="already")[0] == []
 
 
 def test_strategy_9_starts_with_a_close_across_vwap_not_the_band():
@@ -235,3 +235,28 @@ def test_strategy_9_starts_with_a_close_across_vwap_not_the_band():
     band = [(1000, 1100, 900)] * len(today)
     (s,) = ds._band(today, 1, band, lambda *a: None, ds.conditions("doc_band_ce"), [])
     assert s["i"] == len(today) - 1 and s["stop"] == 1006
+
+
+def test_the_next_fib_trade_is_drawn_from_the_recent_swing():
+    # trade 1 off the rise 0 to 100; its pullback low 45 then starts the next swing, to 150 (0.618 = 109.9, not 92.7 from the day's low)
+    rows = SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 70, 62, 68), (68, 150, 66, 148), (148, 149, 95, 96), (96, 116, 94, 114), (115, 125, 114, 122)]
+    for d in (1, -1):
+        one, two = ds.signals("doc_fibpb_ce" if d > 0 else "doc_fibpb_pe", day(rows, d), [], 1.0, 3, 2.0, False)[0]
+        assert one["i"] == 6 and two["i"] == 10
+        assert two["leg"]["start"] == 1000 + d * 45 and two["t1"] == 1000 + d * 150 and two["stop"] == 1000 + d * 94
+
+
+def swings(rows, d=1, least=10):
+    return [x[:2] for x in ds._swing(day(rows, d), d, [least] * len(rows))]
+
+
+def test_swing_moves_to_the_recent_low_only_after_a_real_pullback():
+    # up 0-100; a pause to 80 (above the 0.618 level 61.8), a new high 120; a pullback to 40 (below 74), a new high 130: that low starts the swing
+    rows = [(0, 100, 0, 99), (99, 100, 80, 85), (85, 120, 84, 118), (118, 119, 40, 45), (45, 130, 44, 128), (128, 129, -5, 0)]
+    for d in (1, -1):
+        got = swings(rows, d)
+        assert got[2] == (1000, 1000 + d * 120)
+        assert got[3] == (1000, 1000 + d * 120)
+        assert got[4] == (1000 + d * 40, 1000 + d * 130)
+        assert got[5] == (None, None)                              # below the day's start: a new swing begins there
+    assert swings([(0, 8, 0, 7)])[0] == (None, None)               # smaller than the least size

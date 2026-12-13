@@ -180,7 +180,7 @@ class Settings:
     fib_near: float = 10.0
     fib_one_side: bool = True          # fib: only the side of the day's bigger swing so far (no PE on the pullback of a larger rise)
     doc_sd: float = 2.0               # doc_* (the strategy sheet, doc_strategies.py): VWAP band width in standard deviations (9-12)
-    doc_leg: float = 80.0             # doc_* 3-6: the least swing the Fib is drawn on
+    doc_swing: float = 3.0            # doc_* 3-6: the least swing the Fib is drawn on, in average candles (no points: it fits any price)
     doc_trail: bool = False           # doc_*: move the stop to each new higher low (lower high)
     doc_half: bool = True             # doc_* 11 / 12: book half at VWAP on the way to the other band
     doc_flip: str = ""                # doc_*: condition ids changed from their default (doc_strategies.CONDITIONS), comma separated
@@ -930,7 +930,7 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
     """One session of a strategy-sheet strategy (doc_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
     key = cfg.strategy
     ks = scale(und, today[0]["o"], cfg) if today else 1.0
-    sigs, band = doc_strategies.signals(key, today, before, ks, cfg.doc_leg, cfg.doc_sd, und != cs.UNDERLYING, cfg.doc_half, flip=cfg.doc_flip, near=cfg.doc_near)
+    sigs, band = doc_strategies.signals(key, today, before, ks, cfg.doc_swing, cfg.doc_sd, und != cs.UNDERLYING, cfg.doc_half, flip=cfg.doc_flip, near=cfg.doc_near)
     on = doc_strategies.conditions(key, cfg.doc_flip)
     first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
     out, free_from, d = [], 0, doc_strategies.DIRS[key]
@@ -1127,7 +1127,7 @@ class BacktestReq(BaseModel):
     fib_near: float = Field(default=10.0, ge=0, le=500)
     fib_one_side: bool = True
     doc_sd: float = Field(default=2.0, ge=0.5, le=4)
-    doc_leg: float = Field(default=80.0, ge=0, le=5000)
+    doc_swing: float = Field(default=3.0, ge=0, le=20)
     doc_trail: bool = False
     doc_half: bool = True
     doc_flip: str = Field(default="", max_length=200)
@@ -1322,7 +1322,7 @@ def day_chart(c: dict, day: str) -> Optional[dict]:
     cfg = c.get("cfg")
     if cfg is not None and cfg.strategy in doc_strategies.NAMES:             # the strategy sheet: its lines and rule steps
         before = [x for d in days[max(0, k - 3): k] for x in by[d]]
-        explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_leg, cfg.doc_sd, c["und"] != cs.UNDERLYING, cfg.doc_flip, cfg.doc_half, cfg.doc_near)
+        explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_swing, cfg.doc_sd, c["und"] != cs.UNDERLYING, cfg.doc_flip, cfg.doc_half, cfg.doc_near)
     return {"explain": explain, "zones": zones, "ema": ema, "vwma": vwma, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
             "candles": candles, "vwap": vwap}
 
