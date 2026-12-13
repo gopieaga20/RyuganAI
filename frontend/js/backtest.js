@@ -126,11 +126,21 @@ function showSltp() {
   for (const e of document.querySelectorAll('.cbt-rej')) e.style.display = en === 'rejection' ? '' : 'none';
   for (const e of document.querySelectorAll('.cbt-rej-wait')) e.style.display = en !== 'signal' ? '' : 'none';
   showEma(ema, vwma || fib || doc);
+  showDocTarget(doc);
   const only = ema || vwma || fib || doc;                                // these have their own stop, or fixed points
   for (const v of ['sweep', 'vwap']) { const o = $('cbt-stop-mode').querySelector(`option[value=${v}]`); o.hidden = only; if (v === 'sweep' || only) o.disabled = only; }
   $('cbt-stop-mode').querySelector('option[value=rule]').textContent = sr ? "The rule's own (Rule 1: VWAP, Rule 2: HH1 / LL1)" : "The strategy's own stop";
   showConditions();
   for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej'], ['cbt-doc-near', dk === 'e9v' || dk === 'brej']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
+}
+/** The strategy sheet's strategies: their own targets, or fixed points from the entry. */
+function showDocTarget(doc) {
+  const t = $('cbt-target-mode'), rule = t.querySelector('option[value=rule]');
+  rule.textContent = doc ? "The strategy's own target" : '15-minute support / resistance, or fixed points (strategy)';
+  if (!doc) return;
+  t.closest('.fg').style.display = '';
+  for (const o of t.options) o.hidden = o.disabled = !['rule', 'points'].includes(o.value);
+  for (const e of document.querySelectorAll('.cbt-t-points')) e.style.display = t.value === 'points' ? '' : 'none';
 }
 function showUnit() {
   const pct = $('cbt-unit').value === 'pct';

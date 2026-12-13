@@ -50,31 +50,34 @@ export const isDoc = s => Object.hasOwn(DOC_NAMES, s);
 export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 const DOC_TEXT = {
   gap: 'gap from yesterday\'s close, past its low (CE) / high (PE) and back, retest, cross of yesterday\'s close · exit at yesterday\'s open, else the far high / low',
-  fibpb: 'trend-based Fib: a pullback to 0.618 and a close back beyond it · exit at the swing end',
-  failfib: 'trend-based Fib: 0.618 fails to hold, then a close past the 0.786 retracement: trade the other way · stop at 0.5 · exit at the swing start',
+  fibpb: 'trend-based Fib: a pullback to 0.618, a close back beyond it, then one more candle the same way · exit at the swing end',
+  failfib: 'trend-based Fib: 0.618 fails to hold, then a second Fib over that move: a bounce to its 0.618, a close back past it and one more candle · stop at its 0.5 · exit at its swing end',
   e9v: '9 EMA crosses the VWAP, a close past the pullback candle, then another past that one · stop at the crossover candle · exit on a candle wholly past the 9 EMA',
-  band: 'close outside the VWAP band, a pullback, a close past the pullback candle · stop at the pullback · exit at the first of yesterday\'s targets',
+  band: 'close across VWAP, a pullback, a close past the pullback candle and the VWAP band · stop at the pullback · exit at the first of yesterday\'s targets',
   brej: 'close back inside the VWAP band · stop beyond the crossover candle · exit at VWAP',
 };
 /** The strategy sheet's conditions that can be switched, per kind: [id, section, label, not switchable]. The same ids as CONDITIONS in backend/doc_strategies.py. */
 const locked = label => ['', 'entry', label, true];
 const RUN = ['run', 'stop', 'After Target 1, let half run to Target 2 (stop moves to entry)'];
-const STOP_CLOSE = ['close', 'stop', 'Stop only when a candle closes beyond it (off: on a touch)'];
+const STOP_CLOSE = ['close', 'stop', 'Stop only when a candle closes beyond it (off, or a fixed-points stop: on a touch)'];
 export const DOC_CONDITIONS = {
   gap: (ce, low = ce ? 'low' : 'high') => [['gap', 'entry', `Day opens gapped ${ce ? 'down below' : 'up above'} yesterday's close`], locked(`A candle closes back inside yesterday's ${low}`), ['retest', 'entry', `Retest of yesterday's ${low} holds`],
     locked('A candle crosses yesterday\'s close'), ['volume', 'entry', 'The cross has strong volume'], ['next', 'entry', `Next candle closes past the previous candle's ${ce ? 'high' : 'low'}`], STOP_CLOSE, RUN],
   fibpb: ce => [locked('Pullback reaches the trend-based 0.618'), ['wick', 'entry', 'Long-wick rejection candle at 0.618'], locked(`A candle closes back ${ce ? 'above' : 'below'} 0.618`),
+    ['confirm', 'entry', `The next candle is ${ce ? 'green and closes higher' : 'red and closes lower'}`], ['open_above', 'entry', `It also opens ${ce ? 'above' : 'below'} that close`],
     ['valid', 'entry', 'Cancel on a close past the 0.786 retracement or the swing start'], STOP_CLOSE, RUN],
-  failfib: () => [locked('Price reaches the trend-based 0.618'), ['fail', 'entry', 'Cancel on a close back past 0.618'], locked('A candle closes past the 0.786 retracement'), STOP_CLOSE, ['stop05', 'stop', 'Stop at the 0.5 level (off: the failed bounce)'], RUN],
-  e9v: ce => [locked(`9 EMA crosses ${ce ? 'above' : 'below'} VWAP`), ['pull', 'entry', `Pullback to the 9 EMA, then a close past that candle's ${ce ? 'high' : 'low'}`], ['novwap', 'entry', 'The pullback must not touch VWAP'], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`],
+  failfib: ce => [locked('Price reaches the trend-based 0.618 and a candle closes beyond it'), ['fail', 'entry', 'Cancel on a close back past that 0.618'], locked(`Second Fib over that move: a bounce to its 0.618, then a close back ${ce ? 'above' : 'below'} it`),
+    ['confirm', 'entry', `The next candle is ${ce ? 'green and closes higher' : 'red and closes lower'}`], ['open_above', 'entry', `It also opens ${ce ? 'above' : 'below'} that close`],
+    ['valid', 'entry', 'Cancel on a close past the second 0.786 retracement or the swing end'], STOP_CLOSE, ['stop05', 'stop', 'Stop at the second 0.5 level (off: the failed bounce)'], RUN],
+  e9v: ce => [locked(`9 EMA crosses ${ce ? 'above' : 'below'} VWAP`), ['already', 'entry', `Also when the 9 EMA is already ${ce ? 'above' : 'below'} VWAP from the open: a ${ce ? 'green' : 'red'} candle wholly ${ce ? 'above' : 'below'} VWAP`], ['pull', 'entry', `Pullback to the 9 EMA, then a close past that candle's ${ce ? 'high' : 'low'}`], ['novwap', 'entry', 'The pullback must not touch VWAP'], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`],
     ['confirm', 'entry', `The next candle closes past that one, without a long wick`], ['open', 'entry', `Entry past the day's first candle: ${ce ? 'its high if green, low if red' : 'its low if green, high if red'} (else wait)`], ['sr', 'entry', `No ${ce ? 'resistance' : 'support'} just ahead (else wait)`], STOP_CLOSE, ['ema_exit', 'stop', `Exit on a ${ce ? 'red' : 'green'} candle that opens and closes ${ce ? 'below' : 'above'} the 9 EMA`], ['reject_exit', 'stop', 'Exit: rejection candle, then a close past it']],
-  band: ce => [locked(`A candle closes ${ce ? 'above the upper' : 'below the lower'} band`), locked(`Pullback candle, then a close past its ${ce ? 'high' : 'low'}`),
+  band: ce => [locked(`A candle closes ${ce ? 'above' : 'below'} VWAP`), locked(`Pullback candle, then a close past its ${ce ? 'high' : 'low'}`),
     ['band', 'entry', `That close is also ${ce ? 'above the upper' : 'below the lower'} band`], ['vwap', 'entry', `That close is ${ce ? 'above' : 'below'} VWAP`], ['colour', 'entry', `That candle is ${ce ? 'green' : 'red'}`], ['open_above', 'entry', `It also opens ${ce ? 'above' : 'below'} those levels`], ['skip_touch', 'entry', 'Skip the setup if the pullback touches VWAP'],
     STOP_CLOSE, ['targets', 'stop', `Targets: yesterday's ${ce ? 'last higher low, then its high' : 'last lower high, then its low'}`], ['vwap_exit', 'stop', `Exit on a ${ce ? 'red' : 'green'} candle that opens and closes ${ce ? 'below' : 'above'} VWAP`], ['band_exit', 'stop', 'Exit: 70% of a candle\'s body back inside the band'], RUN],
   brej: ce => [locked(`A candle closes back inside the ${ce ? 'lower' : 'upper'} band`), ['confirm', 'entry', `Next candle is ${ce ? 'green' : 'red'} and closes past its ${ce ? 'high' : 'low'}`],
     ['room', 'entry', 'Skip if the other band is nearer than the stop'], ['first', 'entry', `Skip near the day's first candle ${ce ? 'low' : 'high'}`], STOP_CLOSE, ['band_stop', 'stop', `The stop also needs that close ${ce ? 'below the lower' : 'above the upper'} band`], RUN],
 };
-const DOC_DEFAULT_OFF = ['band:skip_touch', 'band:band_exit', 'e9v_ce:vwap', 'e9v:open', 'e9v:sr', 'e9v:reject_exit', 'gap:run', 'fibpb:run', 'failfib:run', 'band:run', 'brej:run'];
+const DOC_DEFAULT_OFF = ['fibpb:wick', 'fibpb:open_above', 'failfib:open_above', 'band:skip_touch', 'band:band_exit', 'e9v_ce:vwap', 'e9v:open', 'e9v:sr', 'e9v:reject_exit', 'gap:run', 'fibpb:run', 'failfib:run', 'band:run', 'brej:run'];
 /** One strategy's conditions with what is ticked: [{id, section, label, locked, on, def}]; `flip` = the ids changed from their default. */
 export function docConditions(strategy, flip = '') {
   if (!isDoc(strategy)) return [];
@@ -112,7 +115,7 @@ function sltpRules(p) {
   const u = p.unit === 'pct' ? '%' : ' pts';
   if (isDoc(p.strategy)) {
     const kind = p.strategy.slice(4, -3);
-    const extra = [['band', 'brej'].includes(kind) ? `band ${p.doc_sd ?? 2} SD` : '', ['fibpb', 'failfib'].includes(kind) ? `swing of ${p.doc_leg ?? 80}${u} or more` : '', p.stop_mode === 'points' ? `fixed stop ${p.stop_pts}${u}` : '', p.doc_trail ? 'stop trails each new higher low / lower high' : '', p.doc_max_stop > 0 ? `skip a stop wider than ${p.doc_max_stop}${u}` : '', docConditions(p.strategy, p.doc_flip).some(x => x.on !== x.def) ? 'conditions changed' : '', kind === 'brej' && p.doc_half ? 'Target 1 at VWAP' : ''].filter(Boolean);
+    const extra = [['band', 'brej'].includes(kind) ? `band ${p.doc_sd ?? 2} SD` : '', ['fibpb', 'failfib'].includes(kind) ? `swing of ${p.doc_leg ?? 80}${u} or more` : '', p.stop_mode === 'points' ? `fixed stop ${p.stop_pts}${u}, on a touch` : '', p.target_mode === 'points' ? `fixed target ${p.target_pts}${u} in place of the sheet\'s targets` : '', p.doc_trail ? 'stop trails each new higher low / lower high' : '', p.doc_max_stop > 0 ? `skip a stop wider than ${p.doc_max_stop}${u}` : '', docConditions(p.strategy, p.doc_flip).some(x => x.on !== x.def) ? 'conditions changed' : '', kind === 'brej' && p.doc_half ? 'Target 1 at VWAP' : ''].filter(Boolean);
     return [DOC_TEXT[kind], ...extra, p.max_trades > 1 ? `up to ${p.max_trades} trades a day` : '', p.last_signal ? `no new trades after ${p.last_signal}` : ''].filter(Boolean).join(' · ');
   }
   if (p.strategy === 'ema') {

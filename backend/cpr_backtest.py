@@ -934,12 +934,16 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
     on = doc_strategies.conditions(key, cfg.doc_flip)
     first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
     out, free_from, d = [], 0, doc_strategies.DIRS[key]
+    if cfg.stop_mode == "points":
+        on = on - {"close"}                                                    # a fixed stop is a price: out as soon as it is touched
     for sig in sigs:
         n = sig["i"] + 1
         if len(out) >= cfg.max_trades or n >= len(today):
             break
         if cfg.stop_mode == "points":                                          # a fixed stop from the fill instead of the sheet's
             sig = {**sig, "stop": today[n]["o"] - d * cfg.stop_pts * ks}
+        if cfg.target_mode == "points" and cfg.target_pts > 0:                 # a fixed target from the fill instead of the sheet's targets
+            sig = {**{k: v for k, v in sig.items() if k != "band_target"}, "t1": None, "target": today[n]["o"] + d * cfg.target_pts * ks}
         if sig["t"] < free_from or _minute(sig) > last_min or _minute(today[n]) < first_min or d * (today[n]["o"] - sig["stop"]) <= 0:
             continue
         if cfg.doc_max_stop > 0 and abs(today[n]["o"] - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check

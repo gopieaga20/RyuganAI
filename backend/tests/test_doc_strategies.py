@@ -88,26 +88,32 @@ def test_half_at_the_first_target():
 SWING = [(5, 10, 0, 8), (8, 40, 8, 38), (38, 70, 37, 69), (69, 100, 68, 98)]        # 0.618 retracement 38.2, 0.786 21.4
 
 
-def test_fib_pullback_uses_the_trend_based_618():
+def test_fib_pullback_needs_the_candle_after_the_close_back_past_618():
     # a rise of 0 to 100: 0.618 is 61.8 (above 0.5), the 0.786 retracement 21.4
-    rows = SWING + [(98, 99, 60, 60), (60, 64, 45, 63)]
-    (s,), _ = ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 80, 2.0, False)
-    assert s["i"] == 5 and s["stop"] == 1045 and s["t1"] == 1100 and abs(s["target"] - 1161.8) < 0.01
-    (p,), _ = ds.signals("doc_fibpb_pe", day(rows, -1), [], 1.0, 80, 2.0, False)
-    assert p["stop"] == 955 and p["t1"] == 900 and abs(p["target"] - 838.2) < 0.01
+    rows = SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 70, 62, 68)]
+    for d in (1, -1):
+        (s,), _ = ds.signals("doc_fibpb_ce" if d > 0 else "doc_fibpb_pe", day(rows, d), [], 1.0, 80, 2.0, False)
+        assert s["i"] == 6 and s["stop"] == 1000 + d * 45 and s["t1"] == 1000 + d * 100 and abs(s["target"] - (1000 + d * 161.8)) < 0.01
+    weak = SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 64, 56, 57)]                      # the next candle is red
+    assert ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 80, 2.0, False)[0] == []
+    (plain,), _ = ds.signals("doc_fibpb_ce", day(weak), [], 1.0, 80, 2.0, False, flip="confirm")
+    assert plain["i"] == 5
 
 
 def test_a_close_beyond_the_786_retracement_cancels_the_pullback():
-    rows = SWING + [(98, 99, 15, 18), (38, 70, 25, 65)]
+    rows = SWING + [(98, 99, 15, 18), (38, 70, 25, 65), (65, 72, 64, 70)]
     assert ds.signals("doc_fibpb_ce", day(rows), [], 1.0, 80, 2.0, False)[0] == []
 
 
-def test_failed_bounce_trades_the_other_way_with_targets_on_the_right_side():
-    rows = SWING + [(98, 99, 55, 58), (58, 60, 40, 45), (45, 46, 15, 18), (18, 19, 10, 12)]
-    (s,), _ = ds.signals("doc_failfib_pe", day(rows), [], 1.0, 80, 2.0, False)
-    assert s["i"] == 6 and s["t1"] == 1000 and abs(s["target"] - (1100 - 161.8)) < 0.01 and s["stop"] == 1050
-    (c,), _ = ds.signals("doc_failfib_ce", day(rows, -1), [], 1.0, 80, 2.0, False)
-    assert c["t1"] == 1000 and abs(c["target"] - (900 + 161.8)) < 0.01 and c["stop"] == 950
+def test_failed_bounce_draws_a_second_fib_and_trades_its_618():
+    # 0.618 (61.8) gives way; the move runs from 100 down to 10, so the second 0.618 is 44.4, its 0.5 is 55 and 1.618 is -45.6
+    rows = SWING + [(98, 99, 55, 58), (58, 60, 40, 45), (45, 46, 15, 18), (18, 19, 10, 12), (12, 50, 12, 46), (46, 47, 38, 40), (40, 41, 30, 33)]
+    for d in (1, -1):
+        (s,), _ = ds.signals("doc_failfib_pe" if d > 0 else "doc_failfib_ce", day(rows, d), [], 1.0, 80, 2.0, False)
+        assert s["i"] == 10 and s["stop"] == 1000 + d * 55 and s["t1"] == 1000 + d * 10 and abs(s["target"] - (1000 - d * 45.62)) < 0.01
+        assert s["leg"]["start"] == 1000 + d * 100 and s["leg"]["end"] == 1000 + d * 10
+    held = SWING + [(98, 99, 55, 58), (58, 72, 57, 70), (70, 71, 38, 40), (40, 41, 30, 33)]     # closed back past the first 0.618
+    assert ds.signals("doc_failfib_pe", day(held), [], 1.0, 80, 2.0, False)[0] == []
 
 
 def test_rejection_candle():
@@ -203,3 +209,29 @@ def test_strategy_7_needs_the_candle_after_the_check_candle_and_leaves_below_the
     sig = {"i": 0, "stop": 900, "t1": None, "target": None, "ema": [1000, 1005, 1008, 1008]}
     assert ds.walk("doc_e9v_ce", sig, today, band, False)["why"] == "EMA exit"
     assert {"confirm", "ema_exit"} <= ds.conditions("doc_e9v_ce") and not {"open", "sr", "reject_exit"} & ds.conditions("doc_e9v_ce")
+
+
+def test_fixed_points_stop_and_target():
+    bars = [bar(d, i, 1000, 1001, 999, 1000) for d in (3, 4) for i in range(75)] + day(SWING + [(98, 99, 60, 60), (60, 64, 45, 63), (63, 70, 62, 68), (68, 90, 40, 70), (70, 72, 68, 70)])
+    d5 = dt.date(2026, 11, 5)
+    run = lambda **kw: cb.simulate(bars, "NIFTY", 1, 0.5, d5, d5, cb.Settings(strategy="doc_fibpb_ce", first_entry="09:30", **kw))["trades"][0]
+    t = run(stop_mode="rule", target_mode="points", target_pts=15)
+    assert t["why"] == "Target" and t["points"] == 15 and t["target"] == t["entry"] + 15
+    # entry 1068, the next candle reaches both 1056 and 1083: the stop counts, at its price, without waiting for a close
+    t = run(stop_mode="points", stop_pts=12, target_mode="points", target_pts=15)
+    assert t["why"] == "SL" and t["points"] == -12 and not t["close_stop"]
+
+
+def test_strategy_7_enters_when_the_ema_is_above_vwap_from_the_open():
+    before = [bar(4, i, 1100, 1101, 1099, 1100) for i in range(30)]
+    today = day([(0, 5, -5, 4), (4, 8, 3, 7), (7, 12, 6, 11), (11, 15, 10, 14)])
+    (s,), _ = ds.signals("doc_e9v_ce", today, before, 1.0, 80, 2.0, False)
+    assert s["i"] == 2 and s["stop"] == 1006
+    assert ds.signals("doc_e9v_ce", today, before, 1.0, 80, 2.0, False, flip="already")[0] == []
+
+
+def test_strategy_9_starts_with_a_close_across_vwap_not_the_band():
+    today = day([(-3, -1, -5, -2)] * ds.BAND_FROM + [(-2, 12, -3, 10), (10, 11, 6, 7), (101, 112, 100, 110)])
+    band = [(1000, 1100, 900)] * len(today)
+    (s,) = ds._band(today, 1, band, lambda *a: None, ds.conditions("doc_band_ce"), [])
+    assert s["i"] == len(today) - 1 and s["stop"] == 1006
