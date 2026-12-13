@@ -947,7 +947,7 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
         if key in doc_strategies.EXIT_ON:
             trade["exit_on"] = doc_strategies.EXIT_ON[key]
         if "leg" in sig:
-            zones += fib_ext.zones({"leg": sig["leg"], "dir": 1 if sig["leg"]["end"] > sig["leg"]["start"] else -1}, w["exit_t"])[:3]
+            zones += doc_strategies.zones(sig, w["exit_t"])
         out.append(trade)
         free_from = w["exit_t"]
     return out
@@ -1220,7 +1220,7 @@ async def _run(req: BacktestReq) -> None:
             bars = resample(candles, req.tf, req.tf if req.tf in (1, 3) else 5)
             r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings(), gate)
             data_to = max([data_to] + [c["t"] for c in bars if cs._ist(c).date() <= req.end])
-            charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy, "zones": r.get("zones")}
+            charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy, "zones": r.get("zones"), "und": und, "cfg": req.settings()}
             for t in r["trades"]:
                 t["sym"], t["lot"], t["lots"], t["qty"] = sym, lot, req.lots, qty
             per[sym] = summarise(r["trades"])
@@ -1303,7 +1303,12 @@ def day_chart(c: dict, day: str) -> Optional[dict]:
         shown = {x["t"] for x in candles}
         vwma = [p for p in vwma_lines([x for d in days[max(0, k - ema_vwma.DAYS + 1): k + 1] for x in by[d]]) if p["t"] in shown]
     zones = [z for z in c.get("zones") or () if dt.datetime.fromtimestamp(z.get("t") or z["from"], autotrader.IST).date() == want]
-    return {"zones": zones, "ema": ema, "vwma": vwma, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
+    explain = None
+    cfg = c.get("cfg")
+    if cfg is not None and cfg.strategy in doc_strategies.NAMES:             # the strategy sheet: its lines and rule steps
+        before = [x for d in days[max(0, k - 3): k] for x in by[d]]
+        explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_leg, cfg.doc_sd, c["und"] != cs.UNDERLYING)
+    return {"explain": explain, "zones": zones, "ema": ema, "vwma": vwma, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
             "candles": candles, "vwap": vwap}
 
 

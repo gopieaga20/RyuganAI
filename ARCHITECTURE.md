@@ -316,3 +316,5 @@ Built for the owner's own use on the lines of the NISM research-analyst syllabus
 - Research notes (`research_notes`, one row per strategy / symbol / entry / side): rationale, risks, flags, fundamentals, whether alerted / traded, result (from `signal_followup` or the paper exit). Never deleted by the app. `GET /api/research`, `/api/research/export` (CSV).
 - Fundamentals (the screener's table): P/E, P/B, EV/EBITDA, score and gate per stock row; per symbol "CE only if it passes" (`risk.fund_refusal`). `POST /api/risk/fundamentals/refresh` fetches the scan list's stocks.
 - Backtest summaries include a Sharpe ratio of the daily results.
+
+Strategy sheet on the backtest chart: `doc_strategies.explain()` returns the strategy's own lines and each rule step (reported by the signal code itself through `log`); `day_chart` sends it and `backtest-chart.js` draws it, listing the steps under the chart. Fib strategies 3-6 draw the 0.618-0.786 retracement band (`doc_strategies.zones`).

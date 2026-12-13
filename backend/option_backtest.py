@@ -150,7 +150,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
         lot = req.lot_qty or (cb.hooks["lot"](und) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
         r = await asyncio.to_thread(cb.simulate, bars, und, qty, req.spread_pct, start, req.end, req.settings(), gate)
-        charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy}
+        charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy, "und": und, "cfg": req.settings()}
         sizes[sym] = lot
         under = {c["t"]: c for c in bars}
         open_until = 0

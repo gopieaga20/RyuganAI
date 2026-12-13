@@ -8,6 +8,8 @@ import { attachDrawing } from './draw-tools.js';
 import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 
 const IST_SHIFT = 19800;                   // lightweight-charts draws UTC: shift so the axis reads IST
+const STEP_COLOR = { x: '#94a3b8' };
+const hhmm = t => new Date((t + IST_SHIFT) * 1000).toISOString().slice(11, 16);
 const css = (n, f) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || f;
 
 export const BacktestChart = (() => {
@@ -71,14 +73,37 @@ export const BacktestChart = (() => {
       s.applyOptions({ lineType: 0 });
       s.setData(j.vwma.map(x => ({ time: T(x.t), value: x[key] })));
     }
+    for (const l of j.explain?.lines || []) {
+      const s = line(l.color, 2, l.dashed ? 2 : 0, l.title);
+      s.applyOptions({ lineType: l.steps ? 1 : 0 });
+      s.setData(l.points.map(x => ({ time: T(x.t), value: x.v })));
+    }
+    const steps = j.explain?.steps || [];
+    const marks = steps.map(s => ({ time: s.t, position: 'inBar', shape: 'circle', color: STEP_COLOR[s.n] || '#facc15', text: s.n === 'x' ? '✕' : s.n }));
+    showSteps(steps, trades, !!j.explain);
     const d = tradeDrawing(trades, cs);
     for (const g of d.segments) line(g.color, 2, g.style, g.title).setData(cs.filter(c => c.t >= g.from && c.t <= g.to).map(c => ({ time: T(c.t), value: g.value })));
     for (const l of d.trendlines) line('#22d3ee', 2, 0, 'Trendline', false).setData(l.map(x => ({ time: T(x.time), value: x.value })));
-    candleS.setMarkers([...d.markers.filter(m => m.time != null).map(m => ({ ...m, time: T(m.time) })), ...sweepMarks(j.zones, cs.map(c => ({ ts: c.t * 1000 })))].sort((a, b) => a.time - b.time));
+    candleS.setMarkers([...[...d.markers, ...marks].filter(m => m.time != null).map(m => ({ ...m, time: T(m.time) })), ...sweepMarks(j.zones, cs.map(c => ({ ts: c.t * 1000 })))].sort((a, b) => a.time - b.time));
     // the trading day in view, a little of the previous afternoon on the left
     const first = today.length ? Math.max(0, cs.indexOf(today[0]) - Math.round(today.length / 4)) : 0;
     chart.timeScale().setVisibleLogicalRange({ from: first, to: cs.length + 2 });
     return '';
+  }
+
+  /** The strategy sheet's rule steps of the day, in words; a signal that became no trade says so. */
+  function showSteps(steps, trades, on) {
+    const box = document.getElementById('cbt-steps');
+    if (!box) return;
+    box.textContent = '';
+    if (!on) return;
+    const taken = new Set(trades.map(t => t.signal_t));
+    const rows = [['b', steps.length ? 'Rule steps on this day (numbered on the chart; ✕ = the setup was reset or skipped)' : 'No step of this strategy happened on this day.']];
+    for (const s of steps) {
+      const missed = s.text.endsWith(': signal') && !taken.has(s.t) ? ' (no trade: outside the entry hours, a trade already open, the day\'s limit or price already past the stop)' : '';
+      rows.push(['div', `${hhmm(s.t)}  ${s.n === 'x' ? '✕' : `Step ${s.n}`} · ${s.text}${missed}`]);
+    }
+    for (const [tag, text] of rows) box.appendChild(Object.assign(document.createElement(tag), { textContent: text, style: 'display:block' }));
   }
 
   function theme() {

@@ -122,3 +122,14 @@ def test_setup_adds_the_twelve_and_keeps_the_owners_own(monkeypatch):
         assert cb.BacktestReq(symbols=["NIFTY"], start=dt.date(2026, 1, 1), end=dt.date(2026, 2, 1), **e["cfg"])
     again, out2 = setup.plan(running, out, ["NIFTY 50", "SENSEX"], paper=False, alerts=False, remove=True)
     assert [e["name"] for e in again] == ["Mine"] and out2["SENSEX"]["strategies"] == ["Mine"]
+
+
+def test_explain_reports_every_step_without_changing_the_signals():
+    base = dt.datetime(2026, 11, 5, 9, 15, tzinfo=ds._IST).timestamp()
+    rows = lambda start, n: [{"t": int(start + i * 300), "o": 100.0 + i % 7, "h": 112.0 + i % 9, "l": 88.0 - i % 5, "c": 100.0 + (i * 13) % 17, "v": 1} for i in range(n)]
+    before, today = rows(base - 86400, 75), rows(base, 75)
+    for key in ds.NAMES:
+        plain, _ = ds.signals(key, today, before, 1.0, 20, 1.0, False)
+        got = ds.explain(key, today, before, 1.0, 20, 1.0, False)
+        assert len([s for s in got["steps"] if s["text"].endswith(": signal")]) == len(plain), key
+        assert all(s["n"] in ("1", "2", "3", "4", "x") for s in got["steps"])
