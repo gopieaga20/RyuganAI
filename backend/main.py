@@ -49,6 +49,7 @@ except ImportError:
 
 from nse_client import get_fo_underlyings, get_event_calendar, events_on
 from db import ResilientPool
+import candle_cache
 import autotrader
 import live_broker
 from brokers import registry as brokers
@@ -178,12 +179,16 @@ async def _auto_signal(symbol: str) -> dict:
 
 
 
+async def _recent_candles(price_sym: str, interval: str, days: int) -> list:
+    """Shared by everything that reads live candles (candle_cache.py), so one symbol is not asked for again and again."""
+    return await candle_cache.recent(get_angel_historical, price_sym, interval, days)
+
+
 async def _cpr_candles():
-    return await asyncio.to_thread(get_angel_historical, "^NSEI", "5m", 10)
+    return await _recent_candles("^NSEI", "5m", 10)
 
 
 _cpr_cache: dict = {}                    # price symbol -> (5-minute bucket, candles)
-_cpr_gate = asyncio.Semaphore(2)         # Angel limits candle requests; the scanner and the auto-trader ask for many symbols at once
 
 
 async def _scan_candles(symbol: str) -> list:
@@ -193,30 +198,15 @@ async def _scan_candles(symbol: str) -> list:
     hit = _cpr_cache.get(price_sym)
     if hit and hit[0] == bucket and hit[1][-1]["t"] >= bucket * 300 - 300:         # already holds the candle that just closed
         return hit[1]
-    async with _cpr_gate:
-        candles = await asyncio.to_thread(get_angel_historical, price_sym, "5m", 10)
-        await asyncio.sleep(0.35)
+    candles = await _recent_candles(price_sym, "5m", 10)
     if candles:
         _cpr_cache[price_sym] = (bucket, candles)
     return candles
 
 
-_live_cache: dict = {}                   # (price symbol, minutes) -> (half-minute, candles)
-
-
 async def _live_candles(symbol: str, tf: int = 1) -> list:
     """About 9 days of 1, 3 or 5-minute candles for the VWAP + S/R alerts and the approved / picked strategy."""
-    price_sym = _to_price_symbol(symbol)
-    bucket = int(time.time()) // 30
-    hit = _live_cache.get((price_sym, tf))
-    if hit and hit[0] == bucket:
-        return hit[1]
-    async with _cpr_gate:
-        candles = await asyncio.to_thread(get_angel_historical, price_sym, f"{tf}m", 9)
-        await asyncio.sleep(0.35)
-    if candles:
-        _live_cache[(price_sym, tf)] = (bucket, candles)
-    return candles
+    return await _recent_candles(_to_price_symbol(symbol), f"{tf}m", 9)
 
 
 vwap_sr.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
@@ -924,6 +914,8 @@ app.include_router(research.router)
 
 async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") -> list:
     """5-minute candles (or 1m / 3m for the backtest's finer timeframes) for the CPR backtest / chart history (Angel, throttled windows)."""
+    if days <= candle_cache.DAYS:                                             # charts and the future's volume; a backtest's long history is its own fetch
+        return await _recent_candles(price_sym, interval, days)
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
