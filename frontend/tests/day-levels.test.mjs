@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayLevelLines, levelsOfDay, signalMarks, createLevelLines } from '../js/day-levels.js';
+import { dayLevelLines, levelsOfDay, signalMarks, shortName, createLevelLines } from '../js/day-levels.js';
 
 const L = { P: 100, R1: 110, S1: 90, R2: 120, S2: 80 };
 
@@ -28,4 +28,11 @@ test('each option chart gets the signals of its own side', () => {
   const trades = [{ dir: 1, signal_t: 1_000_000, strategy: 'A' }, { dir: -1, signal_t: 1_000_300 }];
   assert.deepEqual(signalMarks(trades, candles).map(m => m.text), ['A CE', 'CPR PE']);
   assert.deepEqual(signalMarks(trades, candles, -1).map(m => [m.text, m.shape]), [['CPR PE', 'arrowUp']]);
+});
+
+test('strategies signalling on the same candle share one mark', () => {
+  const candles = [{ ts: 0 }, { ts: 300000 }];
+  const trades = ['3. Trend Fib pullback (CE)', '7. EMA 9 + VWAP retest (CE)', 'OB', 'Extra one'].map(strategy => ({ strategy, dir: 1, signal_t: 300 }));
+  assert.deepEqual(signalMarks(trades, candles).map(m => m.text), ['S3+S7+OB+1 more CE']);
+  assert.equal(shortName('A very long saved setting'), 'A very long s…');
 });

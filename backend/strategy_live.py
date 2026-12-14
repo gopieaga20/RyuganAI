@@ -164,11 +164,11 @@ vwap_sr.hooks["approved"] = approved
 
 
 async def chart_runs(pool, und: str) -> list:
-    """[(name, Settings, candle minutes)] of the strategies one symbol's charts show: the ones chosen for it (a stock: the approved ones unless changed)."""
+    """[(name, Settings, candle minutes)] of the strategies one symbol's charts show: every approved one (their alerts) and any other chosen for it."""
     s = await load(pool)
     symbol = NIFTY_SYMBOL if und == UNDERLYING else und
     chosen = symbol_cfg(symbol, s["strategies"], s["symbols"])["strategies"]
-    return [(e["name"], e["settings"], e["tf"]) for e in s["strategies"] if e["name"] in chosen and pickable(e, und)]
+    return [(e["name"], e["settings"], e["tf"]) for e in s["strategies"] if (e["approved"] or e["name"] in chosen) and pickable(e, und)]
 
 
 def _plain(r) -> dict:

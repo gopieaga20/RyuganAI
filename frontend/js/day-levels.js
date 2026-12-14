@@ -41,18 +41,30 @@ export function vwmaOnCandles(lines, candles) {
 /** An arrow at each signal's candle. dir: 1 = CE signals only, -1 = PE only, 0 = both. */
 export function signalMarks(trades, candles, dir = 0) {
   if (!Array.isArray(trades) || !candles.length) return [];
-  const out = [];
+  const groups = new Map();                              // one mark per candle and side, however many strategies signalled there
   for (const t of trades) {
     if (dir && t.dir !== dir) continue;
     const a = candleAt(candles, t.signal_t * 1000);
     if (a < 0) continue;
-    const ce = t.dir > 0, name = String(t.strategy || 'CPR');
+    const key = `${a}:${t.dir > 0}`;
+    if (!groups.has(key)) groups.set(key, { a, ce: t.dir > 0, names: [] });
+    const name = shortName(t.strategy);
+    if (!groups.get(key).names.includes(name)) groups.get(key).names.push(name);
+  }
+  const out = [...groups.values()].map(({ a, ce, names }) => {
     // on an option's own chart the signal means "buy this", so the arrow points up under the candle
     const up = dir ? true : ce;
-    out.push({ time: candles[a].ts / 1000 + IST_SHIFT, position: up ? 'belowBar' : 'aboveBar', shape: up ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', size: 2,
-      text: `${name.length > 14 ? `${name.slice(0, 13)}…` : name} ${ce ? 'CE' : 'PE'}` });
-  }
+    const shown = names.length > 3 ? `${names.slice(0, 3).join('+')}+${names.length - 3} more` : names.join('+');
+    return { time: candles[a].ts / 1000 + IST_SHIFT, position: up ? 'belowBar' : 'aboveBar', shape: up ? 'arrowUp' : 'arrowDown', color: ce ? '#3ddc97' : '#ff6b6b', size: 2,
+      text: `${shown} ${ce ? 'CE' : 'PE'}` };
+  });
   return out.sort((x, y) => x.time - y.time);
+}
+
+/** A strategy's name on a mark: the sheet's numbered ones as S1 to S12, others cut to fit. */
+export function shortName(strategy) {
+  const name = String(strategy || 'CPR'), n = name.match(/^(\d+)\./);
+  return n ? `S${n[1]}` : name.length > 14 ? `${name.slice(0, 13)}…` : name;
 }
 
 /** The price lines on one candle series. */

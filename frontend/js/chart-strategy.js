@@ -46,7 +46,7 @@ function options(select) {
     g.append(...items.map(([v, text]) => opt(v, text)));
     return g;
   };
-  select.replaceChildren(opt('', 'My strategies'),
+  select.replaceChildren(opt('', 'All approved + my strategies'),
     ...(presets.length ? [group('Saved settings', presets.map(p => [`saved:${p.name}`, p.name]))] : []),
     group('Built-in', builtins().map(([v, text]) => [`builtin:${v}`, text])));
   select.value = value;

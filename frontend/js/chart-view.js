@@ -143,10 +143,12 @@ export const ChartView = (() => {
     for (const key of ['stop', 'target']) {
     const pts = [];
     if (o.trades && state.cpr) {
-      for (const tr of state.cpr.trades) {
+      let until = -1;                                  // several strategies overlap: one line can show one trade at a time, the earliest
+      for (const tr of [...state.cpr.trades].sort((x, y) => x.entry_t - y.entry_t)) {
         const a = at(cs, tr.entry_t * 1000), b = at(cs, tr.exit_t * 1000);
         if (a < 0 || b < 0) continue;
-        if (!Number.isFinite(tr[key])) continue;
+        if (!Number.isFinite(tr[key]) || a <= until) continue;
+        until = b;
         // the library joins points across a gap, so the last point's own segment (to the next trade) is made invisible
         for (let k = a; k <= b; k++) pts.push({ time: t(cs[k]), value: tr[key], ...(k === b ? { color: 'transparent' } : {}) });
         if (b + 1 < cs.length) pts.push({ time: t(cs[b + 1]) });

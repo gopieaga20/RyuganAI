@@ -38,7 +38,7 @@ def test_a_long_watchlist_is_split_into_messages_telegram_accepts():
     assert sum(m.count("STOCK LEVELS") for m in got) == len(got) and premarket.levels_messages([], TODAY) == []
 
 
-def test_a_stocks_chart_shows_the_approved_strategies_unless_others_are_chosen(monkeypatch):
+def test_a_stocks_chart_shows_every_approved_strategy_and_the_chosen_ones(monkeypatch):
     state = {"strategies": [{"name": "A", "settings": "sa", "tf": 5, "approved": True}, {"name": "B", "settings": "sb", "tf": 1, "approved": False}], "symbols": {}}
 
     async def load(pool):
@@ -47,4 +47,6 @@ def test_a_stocks_chart_shows_the_approved_strategies_unless_others_are_chosen(m
     monkeypatch.setattr(sl, "pickable", lambda e, und: True)
     assert asyncio.run(sl.chart_runs(None, "RELIANCE")) == [("A", "sa", 5)]
     state["symbols"] = {"RELIANCE": {"strategies": ["B"], "paper": False, "alert": True}}
-    assert asyncio.run(sl.chart_runs(None, "RELIANCE")) == [("B", "sb", 1)]
+    assert asyncio.run(sl.chart_runs(None, "RELIANCE")) == [("A", "sa", 5), ("B", "sb", 1)]
+    state["symbols"] = {"RELIANCE": {"strategies": [], "paper": False, "alert": False}}
+    assert asyncio.run(sl.chart_runs(None, "RELIANCE")) == [("A", "sa", 5)]
