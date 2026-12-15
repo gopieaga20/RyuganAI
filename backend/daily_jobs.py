@@ -22,6 +22,7 @@ CHECK_S = 60
 # name -> (words for the page, due from, latest)
 JOBS = {
     "premarket": ("Pre-market report", (8, 45), (11, 0)),
+    "sector": ("Sector report 9:15", (9, 15), (10, 30)),
     "trend_pre": ("Heavyweights trend 9:00", (9, 0), (9, 44)),
     "trend_open": ("Heavyweights trend 9:45", (9, 45), (12, 0)),
     "signal_summary": ("Signals of the day: target / stop-loss / pending", (15, 25), (18, 0)),

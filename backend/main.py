@@ -53,6 +53,7 @@ import candle_cache
 import candle_source
 import nifty50
 import confluence
+import sector_report
 import autotrader
 import live_broker
 from brokers import registry as brokers
@@ -127,11 +128,12 @@ async def lifespan(app: FastAPI):
     approved_task = asyncio.create_task(strategy_live.alert_loop(pool))
     confluence_task = asyncio.create_task(confluence.loop(pool))
     source_task = asyncio.create_task(_source_watch(pool))
+    sector_task = asyncio.create_task(sector_report.loop(pool))
     followup_task = asyncio.create_task(signal_followup.loop(pool))
     summary_task = asyncio.create_task(signal_followup.summary_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, confluence_task, source_task, followup_task, summary_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, confluence_task, source_task, sector_task, followup_task, summary_task):
         task.cancel()
         try:
             await task

@@ -44,7 +44,7 @@ async function toggle(on) {
 }
 
 /* ───────────── Telegram alerts ───────────── */
-const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr', 'approved', 'results', 'confluence'];
+const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr', 'approved', 'results', 'confluence', 'sector'];
 
 async function loadReports() {
   try {
