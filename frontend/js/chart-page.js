@@ -9,6 +9,7 @@ import { CHART_TF, DEFAULT_TF } from './timeframes.js';
 import { sessionChange } from './scan-utils.js';
 import { fieldsFor, fieldValue, collect } from './strategy-form.js';
 import { symbolMatches } from './symbol-search.js';
+import { WL } from './watchlist.js';
 
 const $ = id => document.getElementById(id);
 const base = () => `${CONFIG.PROXY_BASE || ''}/api`;
@@ -34,6 +35,7 @@ export async function selectSymbol(sym, tf) {
   ChartView.reset(sel.sym);
   DOM.setText('ch-price', '--'); DOM.setText('ch-chg', ''); DOM.setText('ch-sub', 'Loading…');
   DOM.setText('ch-title', sel.sym);
+  drawWatch();
   document.querySelectorAll('#ch-tf button').forEach(b => b.classList.toggle('active', b.dataset.tf === sel.tf));
   loadApplied();
   const n = await ChartView.load(sel.sym, sel.tf);
@@ -70,6 +72,13 @@ function openPicker(open) {
   drawMatches();
   loadStocks().then(drawMatches);
   $('ch-pop-search').focus();
+}
+
+/* ───────────── watchlist ───────────── */
+/** "Add to watchlist" shows only while this symbol is not in the list that is showing in the sidebar. */
+function drawWatch() {
+  const b = $('ch-wl');
+  if (b) b.hidden = !sel.sym || WL.has(sel.sym);
 }
 
 /* ───────────── apply ───────────── */
@@ -174,6 +183,11 @@ function wire() {
 
   mountStrategyPicker($('ch-strategy'));
   onStrategyChange(() => { ChartView.reloadStrategy(); drawApply(); drawSettings(); DOM.setText('ch-set-msg', ''); });
+  WL.onChange(drawWatch);
+  $('ch-wl').addEventListener('click', () => {
+    const list = WL.add(sel.sym);
+    DOM.setText('ch-apply-msg', `Added ${sel.sym} to the watchlist “${list}”.`);
+  });
   $('ch-paper').addEventListener('change', e => {
     const strategy = chosenStrategy();
     if (!strategy) {                                    // none picked: off removes every applied strategy; on needs one picked first
@@ -289,6 +303,7 @@ export function openChartPage() {
   remember();
   ChartView.resize();
   drawApply();
+  drawWatch();
 }
 
 export function onThemeChange() { ChartView.applyTheme(); }

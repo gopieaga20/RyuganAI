@@ -2,6 +2,7 @@
 
 import { DOM } from './dom-utils.js';
 import { getPrice, _toYahooSym } from './market-data.js';
+import { inWatchlist } from './symbols.js';
 
 /* ═══════════════════════════════════════════
    MODULE: WATCHLIST MANAGER
@@ -15,6 +16,8 @@ export const WL = (() => {
     'Bank Nifty Options': ['BANK NIFTY', 'HDFC BANK', 'ICICI BANK', 'AXISBANK', 'KOTAKBANK'],
   };
   let state = { lists: {}, active: 'Nifty 50' };
+  const listeners = [];
+  const changed = () => listeners.forEach(fn => fn());      // the list or the symbols in it changed (not a price refresh)
 
   function load() {
     try {
@@ -69,12 +72,25 @@ export const WL = (() => {
   }
 
   return {
-    init() { load(); renderSelect(); renderItems(); },
+    init() { load(); renderSelect(); renderItems(); changed(); },
+
+    /** Call `fn` whenever the active list, or what is in it, changes. */
+    onChange(fn) { listeners.push(fn); },
+    /** Is this symbol in the list that is showing? */
+    has(sym) { return inWatchlist(state.lists[state.active], sym); },
+    /** Add a symbol to the list that is showing (nothing happens when it is there). Returns that list's name. */
+    add(sym) {
+      const name = state.active;
+      if (!state.lists[name]) state.lists[name] = [];
+      if (!inWatchlist(state.lists[name], sym)) { state.lists[name].push(String(sym).trim().toUpperCase()); save(); renderItems(); changed(); }
+      return name;
+    },
 
     switchList(name) {
       state.active = name;
       save();
       renderItems();
+      changed();
     },
 
     refresh() { renderItems(); },
@@ -90,13 +106,14 @@ export const WL = (() => {
       }
       if (inp) inp.value = '';
       renderItems();
+      changed();
     },
 
     removeSymbol(sym) {
       const list = state.lists[state.active];
       if (list) {
         const idx = list.indexOf(sym);
-        if (idx > -1) { list.splice(idx, 1); save(); renderItems(); }
+        if (idx > -1) { list.splice(idx, 1); save(); renderItems(); changed(); }
       }
     },
 
@@ -108,6 +125,7 @@ export const WL = (() => {
       state.active = clean;
       renderSelect();
       renderItems();
+      changed();
     },
 
     deleteList(name) {
@@ -118,6 +136,7 @@ export const WL = (() => {
       save();
       renderSelect();
       renderItems();
+      changed();
     }
   };
 })();

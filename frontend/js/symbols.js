@@ -9,6 +9,12 @@ export function cleanSymbol(raw) {
   return parseOptionSymbol(joined) ? joined : sym;
 }
 
+/** Whether a watchlist (an array of names) already holds a symbol: "HDFC BANK" and "HDFCBANK", "BANK NIFTY" and "BANKNIFTY" are the same. */
+export const inWatchlist = (list, sym) => {
+  const key = s => String(s || '').replace(/\s+/g, '').replace(/\.NS$/i, '').toUpperCase();
+  return (list || []).some(x => key(x) === key(sym));
+};
+
 /** Split a real contract symbol like NIFTY27OCT2623100CE into its parts, or null if it isn't one. */
 export function parseOptionSymbol(raw) {
   const m = String(raw || '').trim().toUpperCase().match(/^([A-Z0-9][A-Z0-9&-]*?)(\d{2})([A-Z]{3})(\d{2})(\d+)(CE|PE)$/);
