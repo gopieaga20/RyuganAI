@@ -13,6 +13,7 @@ import { paperTrades } from './trade-feed.js';
 import { createLevelLines, levelsOfDay, signalMarks, emaLines, vwmaOnCandles } from './day-levels.js';
 import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 import { strategyQuery } from './chart-strategy.js';
+import { indicatorMarks } from './indicator-marks.js';
 
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
@@ -21,6 +22,7 @@ export const CHART_OVERLAYS = [
   { id: 'levels', label: 'R1/R2, S1/S2 + prev H/L', on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
   { id: 'ema',    label: 'EMA 9/21',          on: false },
+  { id: 'ind',    label: 'Indicator signals', on: true },
   { id: 'trades', label: 'Trades',           on: true },
   { id: 'vol',    label: 'Volume',            on: true },
 ];
@@ -254,7 +256,14 @@ export const ChartView = (() => {
     tradeLayer.draw(mine.segments);
     marks.push(...mine.markers);
     marks.sort((a, b) => a.time - b.time);
-    candleS.setMarkers(marks.slice(-160));
+    // the indicators' own crossings (EMA 9/21, VWAP, CPR) for any symbol: their own budget, so they never push the trade marks off the chart
+    let ind = [];
+    if (state.overlays.ind && cs.length > 1) {
+      const ema = emaLines(cs), map = state.cpr?.byDay;
+      ind = indicatorMarks(cs, { fast: ema.fast, slow: ema.slow, vwap: state.tf.intraday ? vwapIst(cs) : null,
+        cpr: state.tf.intraday && map ? c => map.get(dayOf(c))?.levels : null, day: dayOf }).slice(-80);
+    }
+    candleS.setMarkers([...marks.slice(-160), ...ind].sort((a, b) => a.time - b.time));
   }
 
   /** Read the paper trades again (every 15 s and on each load) and redraw their marks. */
