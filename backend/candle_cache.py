@@ -1,6 +1,7 @@
 """One broker fetch of recent candles for everything that asks: alerts, strategies, scanner and charts. Angel refuses callers who ask too often, and a refused
 fetch waits up to a minute, by which time a signal is too old to send."""
 import asyncio
+import contextlib
 import time
 
 TTL_S = 45                 # a fetch is reused this long, and never past the close of a candle
@@ -19,7 +20,8 @@ async def recent(fetch, price_sym: str, interval: str, days: int) -> list:
         hit = _cache.get(key)
         now = time.time()
         if not hit or now - hit[0] >= TTL_S or int(now // bar) != int(hit[0] // bar):
-            async with _gate:
+            gate = contextlib.nullcontext() if price_sym.startswith("^") else _gate      # an index never waits behind the stocks
+            async with gate:
                 candles = await asyncio.to_thread(fetch, price_sym, interval, DAYS) or []
                 await asyncio.sleep(_GAP_S)
             if not candles:

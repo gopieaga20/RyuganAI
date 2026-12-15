@@ -679,13 +679,18 @@ _next_call_at = 0.0
 _nap = time.sleep          # bound here so the tests' fake sleep only records the waits above
 
 
-def _pace():
-    """Hold a candle call until its turn: the scanner, charts and strategies ask at the same moment and Angel refuses a burst."""
+def _pace(first: bool = True):
+    """Hold a candle call until its turn: the scanner, charts and strategies ask at the same moment and Angel refuses a burst.
+    first (the indices): take the next free turn. The others take a turn only when it is near, so a queue of them never stands before an index call."""
     global _next_call_at
-    with _pace_lock:
-        now = time.monotonic()
-        turn = max(now, _next_call_at)
-        _next_call_at = turn + _MIN_GAP_S
+    while True:
+        with _pace_lock:
+            now = time.monotonic()
+            turn = max(now, _next_call_at)
+            if first or turn - now <= _MIN_GAP_S:
+                _next_call_at = turn + _MIN_GAP_S
+                break
+        _nap(_MIN_GAP_S / 2)
     if turn > now:
         _nap(turn - now)
 
@@ -713,8 +718,9 @@ def _fetch_window(client, info, angel_interval, start, end):
     params = {"exchange": info["exch"], "symboltoken": info["token"], "interval": angel_interval,
               "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
     last = None
+    index = info["token"] in {t for _, t in _INDEX_TOKENS.values()}
     for attempt in range(_THROTTLE_RETRIES + 1):
-        _pace()
+        _pace(first=index)
         try:
             res = call_angel("getCandleData", historicDataParams=params)
         except Exception as e:

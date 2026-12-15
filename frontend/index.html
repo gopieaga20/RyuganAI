@@ -681,6 +681,16 @@
       </section>
 
       <section class="tab-pane" id="tab-screener">
+        <div class="card" style="margin-bottom:12px" id="cf-card">
+          <div class="card-title">Intraday scan <span class="pill">scan list · 5-minute bars</span></div>
+          <div class="sc-s" style="line-height:1.5"><b>Not a validated signal:</b> the thresholds are untested starting values. It places no order. Every level is a price of the <b>underlying</b>, not the option premium. Runs after each 5-minute candle, 09:20 to 15:15.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">
+            <button class="btn btn-primary btn-sm" id="cf-run">Scan now</button>
+            <span class="sc-s" id="cf-status"></span>
+          </div>
+          <div id="cf-out"></div>
+        </div>
+        <h2 class="pt-h">End-of-day screener</h2>
         <div class="card" style="margin-bottom:12px">
           <div class="card-title">Techno-Funda Screener <span class="pill">F&amp;O stocks · end of day</span></div>
           <div class="sc-s" style="line-height:1.5">Fundamentals choose <b>what</b> to trade (quality and growth, from Yahoo Finance), technicals choose <b>when</b> (trend, relative strength, breakout volume and delivery). Runs nightly at 18:30 IST.
@@ -1185,6 +1195,7 @@
               <pre id="pm-text" class="sc-s" style="display:none;white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0 8px"></pre>
               <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 1-minute candles; paused while a strategy is approved)</label>
               <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of each symbol's strategies (chosen on the Chart page)</label>
+              <label class="nf-check"><input type="checkbox" id="nf-confluence"> New picks of the intraday scan (Screener page; not a validated signal)</label>
               <label class="nf-check"><input type="checkbox" id="nf-results"> Result of each signal: target hit or stop-loss hit, and a closing summary with the pending ones (15:25)</label>
               <label class="nf-check"><input type="checkbox" id="nf-trend"> Nifty heavyweights trend at 9:00 and 9:45 on trading days</label>
               <label class="nf-check"><input type="checkbox" id="nf-week52"> Evening 52-week high / low lists (after the 18:30 Screener run)</label>

@@ -3,6 +3,7 @@
 import { requireLogin } from './auth.js';          // first: installs the fetch wrapper that carries the session before any other module fetches
 import { initProfile } from './profile.js';
 import { initScreener, refreshScreener } from './screener.js';
+import { initConfluence, refreshConfluence } from './confluence.js';
 import { initBacktest } from './backtest.js';
 import { isLiveAllowed, prefsLoaded } from './strategy-prefs.js';
 import { DOM } from './dom-utils.js';
@@ -92,7 +93,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (t === 'dash') loadHome();
   if (t === 'chart') openChartPage();
   if (t === 'live') refreshLive();
-  if (t === 'screener') refreshScreener();
+  if (t === 'screener') { refreshScreener(); refreshConfluence(); }
   if (t === 'backtest') initBacktest();
   if (t === 'chain') openChainPage();
 }
@@ -110,6 +111,7 @@ window.addEventListener('load', async () => {
   initAutoTrade();
   initLive();
   initScreener();
+  initConfluence();
   initTiles(); initTilt(); initFolds();
   // open the page named in the address (a refresh or a pasted link); an unknown or empty address means the Dashboard
   const first = parseRoute(location.hash);

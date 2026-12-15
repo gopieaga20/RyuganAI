@@ -50,7 +50,9 @@ except ImportError:
 from nse_client import get_fo_underlyings, get_event_calendar, events_on
 from db import ResilientPool
 import candle_cache
+import candle_source
 import nifty50
+import confluence
 import autotrader
 import live_broker
 from brokers import registry as brokers
@@ -123,11 +125,13 @@ async def lifespan(app: FastAPI):
     strat_task = asyncio.create_task(strategy_live.strat_loop(pool))
     vwap_sr_task = asyncio.create_task(vwap_sr.loop(pool))
     approved_task = asyncio.create_task(strategy_live.alert_loop(pool))
+    confluence_task = asyncio.create_task(confluence.loop(pool))
+    source_task = asyncio.create_task(_source_watch(pool))
     followup_task = asyncio.create_task(signal_followup.loop(pool))
     summary_task = asyncio.create_task(signal_followup.summary_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, followup_task, summary_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, confluence_task, source_task, followup_task, summary_task):
         task.cancel()
         try:
             await task
@@ -179,8 +183,19 @@ async def _auto_signal(symbol: str) -> dict:
 
 
 async def _recent_candles(price_sym: str, interval: str, days: int) -> list:
-    """Shared by everything that reads live candles (candle_cache.py), so one symbol is not asked for again and again."""
-    return await candle_cache.recent(get_angel_historical, price_sym, interval, days)
+    """Shared by everything that reads live candles (candle_cache.py), so one symbol is not asked for again and again. Stocks come from Upstox when its
+    token is set (candle_source.py), the indices from Angel."""
+    return await candle_cache.recent(candle_source.fetcher(get_angel_historical), price_sym, interval, days)
+
+
+async def _source_watch(pool):
+    """Tell the user once a day when stock candles are not coming from Upstox although its token is set."""
+    while True:
+        await asyncio.sleep(60)
+        why = candle_source.problem()
+        if why:
+            day = autotrader.now_ist().date().isoformat()
+            await notify.notify(pool, "approved", f"{why}. Stock candles are using Angel One as a fallback (limited).", key=f"upstox:{day}")
 
 
 async def _cpr_candles():
@@ -211,6 +226,8 @@ async def _live_candles(symbol: str, tf: int = 1) -> list:
 vwap_sr.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
 signal_followup.hooks["candles"] = lambda symbol: _live_candles(symbol, 1)
 strategy_live.hooks["candles"] = _live_candles
+confluence.hooks.update(candles=_scan_candles, chain=lambda und: get_option_chain(und, strikes=confluence.STRIKES),
+                        has_options=lambda und: bool(get_option_contracts(und)))
 
 
 async def _cpr_signal(symbol: str) -> dict:
@@ -908,6 +925,7 @@ app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
 app.include_router(strategy_live.router)
 app.include_router(nifty50.router)
+app.include_router(confluence.router)
 app.include_router(risk.router)
 app.include_router(research.router)
 

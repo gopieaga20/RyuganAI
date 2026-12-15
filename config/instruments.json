@@ -1,0 +1,5 @@
+{
+  "_about": "Bands for the intraday confluence scan (backend/confluence.py), on 5-minute bars. 'default' applies to every stock; add a symbol under 'stocks' to override any of its values. These are untested starting values.",
+  "default": { "atr_pct_min": 0.1, "atr_pct_max": 2.0, "min_avg_volume": 10000 },
+  "stocks": {}
+}
