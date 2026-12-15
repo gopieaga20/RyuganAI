@@ -7,7 +7,8 @@ import { yahooFetch, getPrice, _toYahooSym } from './market-data.js';
 import { switchTab } from './app.js';
 import { subscribeLivePrices } from './ws-prices.js';
 import { loadLotSizes, lotSizeFor, tradedInLots } from './lot-sizes.js';
-import { hasNoTarget } from './paper-utils.js';
+import { hasNoTarget, byStock } from './paper-utils.js';
+import { cleanSymbol, parseOptionSymbol } from './symbols.js';
 
 /* ═══════════════════════════════════════════
    MODULE: PAPER TRADING
@@ -92,11 +93,11 @@ export function renderPTPositions() {
       <td>${p.qty}</td>
       <td style="font-family:var(--font-mono)">${p.entry_price.toFixed(2)}</td>
       <td style="font-family:var(--font-mono)" id="pt-ltp-${p.id}">--</td>
-      <td style="color:var(--down);font-family:var(--font-mono)">${p.sl.toFixed(2)}</td>
-      <td style="color:var(--green);font-family:var(--font-mono)"${hasNoTarget(p) ? ' title="No target: exits at the stop, the 15:15 square-off or when you exit"' : ''}>${hasNoTarget(p) ? 'No target' : p.tp.toFixed(2)}${p.source === 'delivery' && p.t1 != null ? `<div class="sc-s">T1 ${(+p.t1).toFixed(2)}</div>` : ''}</td>
+      <td style="color:var(--down);font-family:var(--font-mono)">${byStock(p) ? `${(+p.und_sl).toFixed(2)}<div class="sc-s">stock</div>` : p.sl.toFixed(2)}</td>
+      <td style="color:var(--green);font-family:var(--font-mono)"${hasNoTarget(p) && !byStock(p) ? ' title="No target: exits at the stop, the 15:15 square-off or when you exit"' : ''}>${byStock(p) ? `${(+p.und_tp).toFixed(2)}<div class="sc-s">stock</div>` : hasNoTarget(p) ? 'No target' : p.tp.toFixed(2)}${p.source === 'delivery' && p.t1 != null ? `<div class="sc-s">T1 ${(+p.t1).toFixed(2)}</div>` : ''}</td>
       <td style="font-weight:600;font-family:var(--font-mono)" id="pt-pnl-${p.id}">--</td>
       <td>
-        <button class="btn btn-sm btn-ghost" onclick="ptModifyPosition(${p.id}, ${p.sl.toFixed(2)}, ${p.tp.toFixed(2)})" style="margin-right:4px">Modify</button>
+        <button class="btn btn-sm btn-ghost" onclick="ptModifyPosition(${p.id}, ${(+(byStock(p) ? p.und_sl : p.sl)).toFixed(2)}, ${(+(byStock(p) ? p.und_tp : p.tp)).toFixed(2)}, ${byStock(p)})" style="margin-right:4px">Modify</button>
         <button class="btn btn-sm btn-danger" onclick="squareOffPosition(${p.id})">Exit</button>
       </td>
     </tr>`;
@@ -113,8 +114,8 @@ export function renderPTOrders(orders) {
     <td style="color:${o.type === 'LONG' ? 'var(--green)' : 'var(--down)'};font-weight:600">${DOM.esc(o.type)}</td>
     <td>${DOM.esc(o.order_type)}</td>
     <td>${o.qty}</td>
-    <td style="font-family:var(--font-mono)">${(+o.price).toFixed(2)}</td>
-    <td style="font-family:var(--font-mono)">${(+o.sl).toFixed(2)} / ${(+o.tp).toFixed(2)}</td>
+    <td style="font-family:var(--font-mono)">${byStock(o) ? `stock ${(+o.und_entry).toFixed(2)}` : (+o.price).toFixed(2)}</td>
+    <td style="font-family:var(--font-mono)">${byStock(o) ? `stock ${(+o.und_sl).toFixed(2)} / ${(+o.und_tp).toFixed(2)}` : `${(+o.sl).toFixed(2)} / ${(+o.tp).toFixed(2)}`}</td>
     <td><button class="btn btn-sm btn-ghost" onclick="cancelPTOrder(${o.id})">Cancel</button></td>
   </tr>`).join('');
 }
@@ -148,6 +149,7 @@ export function renderPTHistory(hist) {
 }
 
 export async function onPTSymSelect(sym) {
+  sym = cleanSymbol(sym);
   if (!sym) return;
   // Indices and real option contracts trade in lots: default the quantity to one lot,
   // using the current lot size from the exchange contract list (never a hardcoded number).
@@ -250,6 +252,7 @@ function _applyLtpToPosition(pos, ltp) {
     pnlEl.style.color = upnl > 0 ? 'var(--green)' : upnl < 0 ? 'var(--down)' : 'var(--text)';
   }
 
+  if (byStock(pos)) return upnl;          // exits on the stock's price: the server watches it
   if (pos.type === 'LONG') {
     if (ltp <= pos.sl) squareOffPosition(pos.id, ltp, 'SL Hit');
     else if (ltp >= pos.tp) squareOffPosition(pos.id, ltp, 'Target Hit');
@@ -341,8 +344,39 @@ export function ptOrderTypeChange() {
   }
 }
 
+const _onStock = () => document.getElementById('pt-levels')?.value === 'stock';
+
+/** "Levels on" changed: relabel the boxes and empty them, since option and stock prices are different numbers. */
+export function ptLevelsChange() {
+  const stock = _onStock();
+  const type = document.getElementById('pt-order-type');
+  if (type) {
+    for (const o of type.options) o.disabled = stock && (o.value === 'SL' || o.value === 'SL-M');
+    if (type.selectedOptions[0]?.disabled) type.value = 'MARKET';
+  }
+  DOM.setText('pt-price-name', stock ? 'Stock price to enter at (₹)' : 'Price (₹)');
+  DOM.setText('pt-sl-name', stock ? 'Stock stop loss (₹)' : 'Stop Loss (₹)');
+  DOM.setText('pt-target-name', stock ? 'Stock target (₹)' : 'Target (₹)');
+  DOM.setText('pt-ltp-label', '');
+  for (const id of ['pt-price', 'pt-sl-input', 'pt-target-input', 'pt-trigger']) {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  }
+  const price = document.getElementById('pt-price');
+  if (price) price.placeholder = stock ? 'Stock price' : 'Market price';
+  ptOrderTypeChange();
+}
+
+/** The order form's symbol, tidied in the box too. */
+function _formSymbol() {
+  const el = document.getElementById('pt-sym');
+  const sym = cleanSymbol(el?.value);
+  if (el && sym) el.value = sym;
+  return sym;
+}
+
 export async function ptFetchLTP() {
-  const sym = (document.getElementById('pt-sym')?.value || '').trim();
+  const sym = _formSymbol();
   if (!sym) { alert('Enter a symbol first.'); return; }
   const status = document.getElementById('pt-order-status');
   if (status) status.textContent = 'Fetching LTP...';
@@ -353,6 +387,14 @@ export async function ptFetchLTP() {
     return;
   }
   const ltp = d.c.toFixed(2);
+  if (_onStock()) {                                   // the price box is for the stock: show both prices, fill neither
+    const und = parseOptionSymbol(sym)?.underlying;
+    const spot = und ? await getPrice(_toYahooSym(und)) : null;
+    const text = `Option \u20b9${ltp}${spot ? ` \u00b7 ${und} \u20b9${spot.c.toFixed(2)}` : ''}`;
+    DOM.setText('pt-ltp-label', spot ? `${und}: \u20b9${spot.c.toFixed(2)}` : '');
+    if (status) { status.textContent = `\u2713 ${text}`; status.style.color = 'var(--clr-green)'; }
+    return;
+  }
   const priceInp = document.getElementById('pt-price');
   if (priceInp) priceInp.value = ltp;
   const label = document.getElementById('pt-ltp-label');
@@ -361,7 +403,7 @@ export async function ptFetchLTP() {
 }
 
 export async function ptPlaceOrder() {
-  const sym = (document.getElementById('pt-sym')?.value || '').trim().toUpperCase();
+  const sym = _formSymbol();
   const ot = document.getElementById('pt-order-type')?.value || 'MARKET';
   const product = document.getElementById('pt-product')?.value || 'MIS';
   const qty = parseInt(document.getElementById('pt-qty')?.value || '0');
@@ -378,13 +420,24 @@ export async function ptPlaceOrder() {
   if (!slVal || slVal <= 0) { setStatus('\u26a0 Enter stop loss', 'var(--clr-red)'); return; }
   if (!tpVal || tpVal <= 0) { setStatus('\u26a0 Enter target', 'var(--clr-red)'); return; }
 
+  const stock = _onStock();
+  let undEntry = null;
+  if (stock) {
+    const opt = parseOptionSymbol(sym);
+    if (!opt) { setStatus('\u26a0 Stock-price levels are for option contracts: for a share, choose Option / own price', 'var(--clr-red)'); return; }
+    if (ot === 'LIMIT') {
+      undEntry = parseFloat(document.getElementById('pt-price')?.value || '0');
+      if (!undEntry) { setStatus('\u26a0 Enter the stock price to enter at', 'var(--clr-red)'); return; }
+    }
+  }
+
   setStatus('Fetching price...', 'var(--clr-text-3)');
-  let entryPrice = parseFloat(document.getElementById('pt-price')?.value || '0');
+  let entryPrice = stock ? 0 : parseFloat(document.getElementById('pt-price')?.value || '0');
   if (ot === 'SL' || ot === 'SL-M') {
     // Stop orders are keyed on the trigger price; the server holds them until the market reaches it.
     entryPrice = parseFloat(document.getElementById('pt-trigger')?.value || '0');
     if (!entryPrice) { setStatus('⚠ Enter the trigger price', 'var(--clr-red)'); return; }
-  } else if (ot === 'LIMIT' && !entryPrice) {
+  } else if (ot === 'LIMIT' && !stock && !entryPrice) {
     setStatus('⚠ Enter the limit price', 'var(--clr-red)'); return;
   } else if (!entryPrice || ot === 'MARKET') {
     const d = await getPrice(_toYahooSym(sym));
@@ -394,8 +447,8 @@ export async function ptPlaceOrder() {
 
   const body = {
     symbol: sym, type: _ptDir, qty, entry_price: entryPrice,
-    sl: slVal, tp: tpVal, order_type: ot, product,
-    price_symbol: _toYahooSym(sym)
+    ...(stock ? { und_sl: slVal, und_tp: tpVal, und_entry: undEntry } : { sl: slVal, tp: tpVal }),
+    order_type: ot, product, price_symbol: _toYahooSym(sym)
   };
 
   setStatus('Placing order...', 'var(--clr-text-3)');
@@ -406,7 +459,7 @@ export async function ptPlaceOrder() {
     if (res.ok) {
       const data = await res.json();
       setStatus(data.status === 'pending'
-        ? `\u2713 Order #${data.id} is waiting: it enters when the price reaches \u20b9${entryPrice}`
+        ? `\u2713 Order #${data.id} is waiting: it enters when the ${stock ? 'stock' : 'price'} reaches \u20b9${stock ? undEntry : entryPrice}`
         : `\u2713 Order placed! ID #${data.id} | Margin: \u20b9${data.margin_used?.toLocaleString('en-IN')}`, 'var(--clr-green)');
       refreshPaperTrading();
       // Clear form
@@ -421,17 +474,17 @@ export async function ptPlaceOrder() {
   } catch { setStatus('\u26a0 Cannot reach backend — is it running?', 'var(--clr-red)'); }
 }
 
-export async function ptModifyPosition(id, currentSl, currentTp) {
-  const newSl = parseFloat(prompt('New Stop Loss:', currentSl));
-  const newTp = parseFloat(prompt('New Target:', currentTp));
+export async function ptModifyPosition(id, currentSl, currentTp, stock = false) {
+  const newSl = parseFloat(prompt(stock ? 'New stock stop loss:' : 'New Stop Loss:', currentSl));
+  const newTp = parseFloat(prompt(stock ? 'New stock target:' : 'New Target:', currentTp));
   if (isNaN(newSl) || isNaN(newTp)) return;
   try {
     const res = await fetch(`${CONFIG.PROXY_BASE}/api/paper/position/${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sl: newSl, tp: newTp })
+      body: JSON.stringify(stock ? { und_sl: newSl, und_tp: newTp } : { sl: newSl, tp: newTp })
     });
     if (res.ok) { refreshPaperTrading(); }
-    else { alert('Modify failed'); }
+    else { alert('Modify failed: ' + ((await res.json().catch(() => ({}))).detail || 'Unknown error')); }
   } catch { alert('Cannot reach backend'); }
 }
 

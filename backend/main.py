@@ -18,7 +18,7 @@ import json
 import re
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, Any
 from dotenv import load_dotenv
 
@@ -54,6 +54,7 @@ import candle_source
 import nifty50
 import confluence
 import sector_report
+import stock_levels
 import autotrader
 import live_broker
 from brokers import registry as brokers
@@ -463,6 +464,7 @@ async def _close_position(pool: asyncpg.Pool, position_id: int, exit_price: floa
             )
             if not pos:
                 return None
+            by_stock = pos.get("und_sl") is not None        # its premium stop / target are placeholders: not kept
 
             margin_release = float(pos["margin"]) if pos["margin"] is not None                 else compute_margin(int(pos["qty"]), float(pos["entry_price"]))
             pnl = compute_pnl(pos["type"], float(pos["entry_price"]), exit_price, int(pos["qty"]))
@@ -485,7 +487,8 @@ async def _close_position(pool: asyncpg.Pool, position_id: int, exit_price: floa
                    (symbol, type, qty, entry_price, exit_price, pnl, charges, reason, exit_time, source, entry_time, product, sl, tp)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)""",
                 pos["symbol"], pos["type"], pos["qty"],
-                pos["entry_price"], exit_price, pnl, charges, reason, now, pos["source"], pos["entry_time"], pos["product"], pos["sl"], pos["tp"]
+                pos["entry_price"], exit_price, pnl, charges, reason, now, pos["source"], pos["entry_time"], pos["product"],
+                None if by_stock else pos["sl"], None if by_stock else pos["tp"]
             )
     await outcomes.track_premium(pool, position_id, exit_price, closed_at=time.time())
     return pnl
@@ -606,6 +609,18 @@ async def _fetch_ltp(symbol: str) -> Optional[float]:
 _SL_TP_POLL_SECONDS = 5                   # stops and targets are checked on a price at most this old (a 20 s gap let a brief spike pass)
 
 
+async def _watch_stock_levels(pool, pos, ltp: float, spot: Optional[float]) -> None:
+    """Sell the option (at its premium `ltp`) once the underlying reaches the position's stop-loss or target."""
+    reason = None if spot is None else stock_levels.breached(pos["symbol"], pos["type"], spot, float(pos["und_sl"]), float(pos["und_tp"]))
+    if not reason:
+        await _position_alerts(pool, f"paper{pos['id']}", "PAPER", pos["symbol"], float(pos["entry_price"]), ltp, None, None, pos["type"] == "LONG")
+        return
+    reason = f"{reason} (stock {spot:,.2f})"
+    pnl = await _close_position(pool, pos["id"], ltp, reason)
+    if pnl is not None:
+        await notify.notify(pool, "paper", notify.paper_close(pos["symbol"], reason, ltp, pnl), key=f"paperclose:{pos['id']}")
+
+
 async def _sl_tp_watcher(pool: asyncpg.Pool):
     """Background loop: auto square-off any open position whose SL/TP has been breached,
     independent of whether a browser tab is open."""
@@ -620,10 +635,14 @@ async def _sl_tp_watcher(pool: asyncpg.Pool):
                 continue
             async with pool.acquire() as conn:
                 positions = await conn.fetch("SELECT * FROM positions")
-            prices = await _batch_ltp([p["price_symbol"] or p["symbol"] for p in positions])
+            unds = [stock_levels.und_of(p["symbol"]) for p in positions if p.get("und_sl") is not None]
+            prices = await _batch_ltp([p["price_symbol"] or p["symbol"] for p in positions] + unds)
             for pos in positions:
                 ltp = prices.get(pos["price_symbol"] or pos["symbol"])
                 if ltp is None:
+                    continue
+                if pos.get("und_sl") is not None:           # an option whose stop and target are prices of the stock
+                    await _watch_stock_levels(pool, pos, ltp, prices.get(stock_levels.und_of(pos["symbol"])))
                     continue
                 if pos["source"] == delivery.SOURCE:
                     act = delivery.next_action(pos["stage"], ltp, float(pos["entry_price"]), float(pos["sl"]),
@@ -701,10 +720,16 @@ async def _fill_pending_orders(pool: asyncpg.Pool):
     """Turn pending LIMIT/SL orders into positions once the market reaches their price."""
     async with pool.acquire() as conn:
         orders = await conn.fetch("SELECT * FROM orders ORDER BY id")
-    prices = await _batch_ltp([o["price_symbol"] or o["symbol"] for o in orders])
+    unds = [stock_levels.und_of(o["symbol"]) for o in orders if o.get("und_sl") is not None]
+    prices = await _batch_ltp([o["price_symbol"] or o["symbol"] for o in orders] + unds)
     for o in orders:
         ltp = prices.get(o["price_symbol"] or o["symbol"])
-        if ltp is None or not order_fills(o["order_type"], o["type"], float(o["price"]), ltp, o["cross_dir"]):
+        by_stock = o.get("und_sl") is not None
+        if by_stock:                                  # waits for the STOCK to reach und_entry; the option is bought at its price then
+            spot = prices.get(stock_levels.und_of(o["symbol"]))
+            if ltp is None or spot is None or not stock_levels.crossed(spot, float(o["und_entry"]), o["cross_dir"]):
+                continue
+        elif ltp is None or not order_fills(o["order_type"], o["type"], float(o["price"]), ltp, o["cross_dir"]):
             continue
         try:
             async with pool.acquire() as conn:
@@ -712,13 +737,20 @@ async def _fill_pending_orders(pool: asyncpg.Pool):
                     gone = await conn.fetchrow("DELETE FROM orders WHERE id = $1 RETURNING id", o["id"])
                     if not gone:
                         continue                      # cancelled or filled meanwhile
-                    problem = validate_sl_tp(o["type"], ltp, float(o["sl"]), float(o["tp"]))
+                    if by_stock:
+                        problem = stock_levels.problem(o["symbol"], o["type"], spot, float(o["und_sl"]), float(o["und_tp"]))
+                        sl, tp = stock_levels.placeholders(o["type"], ltp)
+                    else:
+                        sl, tp = float(o["sl"]), float(o["tp"])
+                        problem = validate_sl_tp(o["type"], ltp, sl, tp)
                     if problem:
                         print(f"[WARN] Pending order #{o['id']} cancelled at fill: {problem}")
                         continue
-                    await _open_position(conn, o["symbol"], o["type"], int(o["qty"]), ltp,
-                                         float(o["sl"]), float(o["tp"]), o["order_type"], o["product"], o["price_symbol"],
-                                         source=o["source"], t1=o["t1"], setup=o["setup"])
+                    pid, _ = await _open_position(conn, o["symbol"], o["type"], int(o["qty"]), ltp,
+                                                  sl, tp, o["order_type"], o["product"], o["price_symbol"],
+                                                  source=o["source"], t1=o["t1"], setup=o["setup"])
+                    if by_stock:
+                        await conn.execute("UPDATE positions SET und_sl = $1, und_tp = $2 WHERE id = $3", o["und_sl"], o["und_tp"], pid)
         except HTTPException as e:
             print(f"[WARN] Pending order #{o['id']} dropped: {e.detail}")   # the failed transaction rolled the delete back; drop the order for good
             async with pool.acquire() as conn:
@@ -878,6 +910,7 @@ async def _ensure_schema(pool: asyncpg.Pool):
             "ALTER TABLE orders    ADD COLUMN IF NOT EXISTS cross_dir TEXT",               # a LIMIT price on the far side of the market waits for it: 'up' / 'down'
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS sl NUMERIC(12,2)",             # the stop and target the trade had, for the charts
             "ALTER TABLE history   ADD COLUMN IF NOT EXISTS tp NUMERIC(12,2)",
+            *stock_levels.COLUMNS,
         ]:
             await conn.execute(stmt)
         # Seed default portfolio row
@@ -991,13 +1024,26 @@ class TradeRequest(BaseModel):
     type: str = Field(..., pattern="^(LONG|SHORT)$")
     qty: int = Field(..., gt=0)
     entry_price: float = Field(..., gt=0)
-    sl: float = Field(..., gt=0)
-    tp: float = Field(..., gt=0)
+    sl: Optional[float] = Field(default=None, gt=0)
+    tp: Optional[float] = Field(default=None, gt=0)
+    # Options only: stop-loss / target (and, for a LIMIT order, the entry) as prices of the stock or index instead of the premium.
+    und_sl: Optional[float] = Field(default=None, gt=0)
+    und_tp: Optional[float] = Field(default=None, gt=0)
+    und_entry: Optional[float] = Field(default=None, gt=0)
     order_type: str = Field(default="MARKET", max_length=10)
     product: str = Field(default="MIS", max_length=10)
     # Price-feed symbol resolved by the UI at order time (e.g. ^NSEI, HDFCBANK.NS, NIFTY27OCT2623100CE).
     # Stored with the position so the SL/TP watcher prices it exactly as the screen does.
     price_symbol: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9^=.&_-]{1,60}$")
+
+    @model_validator(mode="after")
+    def _one_kind_of_level(self):
+        if self.und_sl is None and self.und_tp is None:
+            if self.sl is None or self.tp is None:
+                raise ValueError("Give both the stop-loss and the target.")
+        elif self.und_sl is None or self.und_tp is None:
+            raise ValueError("Give both the stock stop-loss and the stock target.")
+        return self
 
 class ExitRequest(BaseModel):
     id: int = Field(..., gt=0)
@@ -1007,6 +1053,8 @@ class ExitRequest(BaseModel):
 class ModifyPositionRequest(BaseModel):
     sl: Optional[float] = Field(default=None, gt=0)
     tp: Optional[float] = Field(default=None, gt=0)
+    und_sl: Optional[float] = Field(default=None, gt=0)
+    und_tp: Optional[float] = Field(default=None, gt=0)
 
 class AiChatMessage(BaseModel):
     role: str = Field(..., pattern="^(user|assistant)$")
@@ -1063,7 +1111,7 @@ def paper_trade_rows(positions: list, history: list, now_ts: float, days: int = 
         m = _OPT_PARTS.match(sym)
         return {"symbol": sym, "und": m.group(1) if m else re.sub(r"\.NS$", "", sym).replace(" ", ""), "side": m.group(4) if m else None,
                 "strike": float(m.group(3)) if m else None, "type": r["type"], "qty": int(r["qty"]), "entry": num(r["entry_price"]), "entry_t": ts(r["entry_time"]),
-                "sl": num(r.get("sl")), "tp": num(r.get("tp")), "exit": None if open_ else num(r["exit_price"]), "exit_t": None if open_ else ts(r["exit_time"]),
+                "sl": None if r.get("und_sl") is not None else num(r.get("sl")), "tp": None if r.get("und_sl") is not None else num(r.get("tp")), "exit": None if open_ else num(r["exit_price"]), "exit_t": None if open_ else ts(r["exit_time"]),
                 "reason": None if open_ else r.get("reason"), "pnl": None if open_ else num(r["pnl"]), "source": r.get("source") or "manual", "open": open_}
     cutoff = now_ts - days * 86400
     out = [row(p, True) for p in positions if (ts(p["entry_time"]) or 0) >= cutoff]
@@ -1119,8 +1167,30 @@ async def execute_trade(req: TradeRequest, request: Request):
     symbol = req.symbol.upper()
     price = req.entry_price
     pending = False
+    cross = None
+    sl, tp = req.sl, req.tp
+    by_stock = req.und_sl is not None
 
-    if order_type in ("LIMIT", "SL", "SL-M"):
+    if by_stock:
+        und = stock_levels.und_of(symbol)
+        if not und:
+            raise HTTPException(status_code=400, detail="Stock-price levels are for option contracts. For a share, the price is already the stock price.")
+        if order_type not in ("MARKET", "LIMIT"):
+            raise HTTPException(status_code=400, detail="With stock-price levels, use a Market order or a Limit order (enters when the stock reaches your price).")
+        if order_type == "LIMIT" and req.und_entry is None:
+            raise HTTPException(status_code=400, detail="Give the stock price to enter at.")
+        spot = await _fetch_ltp(und)
+        if spot is None:
+            raise HTTPException(status_code=400, detail=f"No live price for {und}, so stock-price levels cannot be checked now.")
+        if order_type == "LIMIT":
+            pending = True
+            cross = "up" if req.und_entry > spot else "down"
+        problem = stock_levels.problem(symbol, pos_type, req.und_entry if pending else spot, req.und_sl, req.und_tp)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        sl, tp = stock_levels.placeholders(pos_type, price)
+
+    elif order_type in ("LIMIT", "SL", "SL-M"):
         # `entry_price` is the limit price (LIMIT) or the trigger price (SL / SL-M).
         ltp = await _fetch_ltp(req.price_symbol or symbol)
         if ltp is None:
@@ -1139,20 +1209,24 @@ async def execute_trade(req: TradeRequest, request: Request):
         else:
             pending = True
 
-    problem = validate_sl_tp(pos_type, price, req.sl, req.tp)
-    if problem:
-        raise HTTPException(status_code=400, detail=problem)
+    if not by_stock:
+        problem = validate_sl_tp(pos_type, price, sl, tp)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
 
     async with pool.acquire() as conn:
         async with conn.transaction():
             if pending:
                 row = await conn.fetchrow(
-                    """INSERT INTO orders (symbol, type, qty, price, sl, tp, order_type, product, price_symbol, cross_dir)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id""",
-                    symbol, pos_type, req.qty, price, req.sl, req.tp, order_type, req.product, req.price_symbol, cross)
+                    """INSERT INTO orders (symbol, type, qty, price, sl, tp, order_type, product, price_symbol, cross_dir, und_entry, und_sl, und_tp)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id""",
+                    symbol, pos_type, req.qty, price, sl, tp, order_type, req.product, req.price_symbol, cross,
+                    req.und_entry if by_stock else None, req.und_sl, req.und_tp)
                 return {"status": "pending", "order_id": row["id"], "id": row["id"], "margin_used": 0}
             pos_id, margin = await _open_position(
-                conn, symbol, pos_type, req.qty, price, req.sl, req.tp, order_type, req.product, req.price_symbol)
+                conn, symbol, pos_type, req.qty, price, sl, tp, order_type, req.product, req.price_symbol)
+            if by_stock:
+                await conn.execute("UPDATE positions SET und_sl = $1, und_tp = $2 WHERE id = $3", req.und_sl, req.und_tp, pos_id)
     return {"status": "success", "id": pos_id, "margin_used": margin, "fill_price": price}
 
 
@@ -1206,6 +1280,23 @@ async def modify_position(position_id: int, req: ModifyPositionRequest, request:
         pos = await conn.fetchrow("SELECT * FROM positions WHERE id = $1", position_id)
         if not pos:
             raise HTTPException(status_code=404, detail="Position not found")
+        if pos.get("und_sl") is not None:
+            if req.sl is not None or req.tp is not None:
+                raise HTTPException(status_code=400, detail="This position's stop-loss and target are stock prices: change those.")
+            new_sl = req.und_sl if req.und_sl is not None else float(pos["und_sl"])
+            new_tp = req.und_tp if req.und_tp is not None else float(pos["und_tp"])
+            und = stock_levels.und_of(pos["symbol"])
+            spot = await _fetch_ltp(und)
+            if spot is None:
+                raise HTTPException(status_code=400, detail=f"No live price for {und}, so the new levels cannot be checked now.")
+            # judged against the stock now, not the entry, so a stop can be trailed past where the trade began
+            problem = stock_levels.problem(pos["symbol"], pos["type"], spot, new_sl, new_tp)
+            if problem:
+                raise HTTPException(status_code=400, detail=problem)
+            await conn.execute("UPDATE positions SET und_sl = $1, und_tp = $2 WHERE id = $3", new_sl, new_tp, position_id)
+            return {"status": "success", "und_sl": new_sl, "und_tp": new_tp}
+        if req.und_sl is not None or req.und_tp is not None:
+            raise HTTPException(status_code=400, detail="This position's stop-loss and target are option prices.")
         new_sl = req.sl if req.sl is not None else float(pos["sl"])
         new_tp = req.tp if req.tp is not None else float(pos["tp"])
         problem = validate_sl_tp(pos["type"], float(pos["entry_price"]), new_sl, new_tp)

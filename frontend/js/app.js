@@ -20,7 +20,7 @@ import { initTilt } from './tilt.js';
 import { loadLotSizes } from './lot-sizes.js';
 import {
   refreshPaperTrading, resetPaperTrading, paperTradingLoop, _fetchDayStats,
-  onPTSymSelect, ptSetDir, ptOrderTypeChange, ptPlaceOrder, ptFetchLTP,
+  onPTSymSelect, ptSetDir, ptOrderTypeChange, ptLevelsChange, ptPlaceOrder, ptFetchLTP,
   executePaperTrade, squareOffPosition, ptModifyPosition, cancelPTOrder
 } from './paper-trading.js';
 import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
@@ -158,6 +158,7 @@ window.askA = askA;
 window.sendChat = sendChat;
 window.ptSetDir = ptSetDir;
 window.ptOrderTypeChange = ptOrderTypeChange;
+window.ptLevelsChange = ptLevelsChange;
 window.onPTSymSelect = onPTSymSelect;
 window.ptPlaceOrder = ptPlaceOrder;
 window.ptFetchLTP = ptFetchLTP;

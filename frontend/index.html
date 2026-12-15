@@ -1066,6 +1066,13 @@
               </div>
             </div>
             <div class="fg">
+              <label for="pt-levels" title="Stock price: for option contracts. The option is bought and sold at its own price, but entry, stop-loss and target are prices of the stock or index">Levels on</label>
+              <select id="pt-levels" onchange="ptLevelsChange()">
+                <option value="option">Option / own price</option>
+                <option value="stock">Stock price</option>
+              </select>
+            </div>
+            <div class="fg">
               <label>Order Type</label>
               <select id="pt-order-type" onchange="ptOrderTypeChange()">
                 <option value="MARKET">Market</option>
@@ -1087,7 +1094,7 @@
               <input type="number" id="pt-qty" value="1" min="1" />
             </div>
             <div class="fg" id="pt-price-row">
-              <label>Price (₹) <span id="pt-ltp-label" style="font-size:10px;color:var(--clr-text-3)"></span></label>
+              <label><span id="pt-price-name">Price (₹)</span> <span id="pt-ltp-label" style="font-size:10px;color:var(--clr-text-3)"></span></label>
               <input type="number" id="pt-price" step="0.05" placeholder="Market price" />
             </div>
             <div class="fg" id="pt-trigger-row" style="display:none">
@@ -1095,11 +1102,11 @@
               <input type="number" id="pt-trigger" step="0.05" placeholder="0.00" />
             </div>
             <div class="fg">
-              <label>Stop Loss (₹)</label>
+              <label id="pt-sl-name">Stop Loss (₹)</label>
               <input type="number" id="pt-sl-input" step="0.05" placeholder="0.00" />
             </div>
             <div class="fg">
-              <label>Target (₹)</label>
+              <label id="pt-target-name">Target (₹)</label>
               <input type="number" id="pt-target-input" step="0.05" placeholder="0.00" />
             </div>
           </div>
