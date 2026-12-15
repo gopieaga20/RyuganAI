@@ -441,11 +441,7 @@ async def cpr_loop(pool) -> None:
     while True:
         try:
             await asyncio.sleep(autotrader.seconds_to_next_run(time.time()))      # a few seconds after each 5-minute candle closes
-            now = autotrader.now_ist()
-            minute = now.hour * 60 + now.minute
-            if now.weekday() < 5 and FIRST_MIN + 5 <= minute <= LAST_MIN + 6:
-                await check(pool, now)
-            await reconcile(pool)
+            await reconcile(pool)              # only closes what is still open: new CPR sweep trades come from applying it on the Chart page
         except asyncio.CancelledError:
             raise
         except Exception as e:

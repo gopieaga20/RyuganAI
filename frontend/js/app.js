@@ -12,11 +12,7 @@ import { fetchLiveTickers, fetchGlobalCues, debounceSearch } from './market-data
 import { generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
 import { askA, sendChat } from './chat.js';
 import { PAGES, parseRoute, hashFor, titleFor } from './route.js';
-import { initTrend, loadTrend } from './trend.js';
-import { loadCpr } from './cpr.js';
-import { loadStrategyLive } from './strategy-live.js';
 import { loadRisk } from './risk.js';
-import { NewsFilter } from './news.js';
 import { initTiles } from './tiles.js';
 import { initFolds } from './fold.js';
 import { initTilt } from './tilt.js';
@@ -29,7 +25,8 @@ import {
 import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
 import { loadOptionChain, runFoAnalysis } from './option-chain.js';
 import { openChainPage, closeChainFull } from './chain-page.js';
-import { initDash, onThemeChange } from './dash.js';
+import { initChartPage, openChartPage, onThemeChange } from './chart-page.js';
+import { loadHome } from './home.js';
 import { initAutoTrade, refreshAutoTrade } from './autotrade.js';
 import { initLive, refreshAll as refreshLive } from './live.js';
 
@@ -73,10 +70,10 @@ const ALL_TABS = PAGES;
 export function switchTab(t, { fromRoute = false } = {}) {
   if (!ALL_TABS.includes(t)) return;
   if (t === 'live' && prefsLoaded() && !isLiveAllowed()) { t = 'dash'; if (fromRoute) try { history.replaceState(null, '', hashFor('dash')); } catch { } }           // Profile > Live trading is off: the page is not reachable, not even by address
-  if (t !== 'dash' && document.getElementById('dash-chart')?.classList.contains('full')) document.getElementById('ch-full')?.click();   // leave chart full view
+  if (t !== 'chart' && document.getElementById('dash-chart')?.classList.contains('full')) document.getElementById('ch-full')?.click();   // leave chart full view
   if (t !== 'chain') closeChainFull();
   try {
-    if (!fromRoute && location.hash !== hashFor(t)) history.pushState(null, '', hashFor(t));
+    if (!fromRoute && location.hash.split('?')[0] !== hashFor(t)) history.pushState(null, '', hashFor(t));
     document.title = titleFor(t);
   } catch { /* an unusual environment (file://, sandbox): navigation still works, only the address stays as it is */ }
   // Update sidebar nav active state
@@ -91,8 +88,9 @@ export function switchTab(t, { fromRoute = false } = {}) {
   const nav = document.querySelector('.sb-nav'), btn = nav?.querySelector('.nav-btn.active');
   if (nav && btn && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2, behavior: 'auto' });
   // Refresh paper trading data when switching to that tab
-  if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); loadStrategyLive(); loadRisk(); }
-  if (t === 'nifty') { loadCpr(); initTrend(); loadTrend(); fetchGlobalCues(); NewsFilter.fetch('NIFTY').then(n => NewsFilter.renderFeed(n.headlines, n.sentiment, 'nifty-news-feed')); }
+  if (t === 'paper') { refreshPaperTrading(); refreshAutoTrade(); loadRisk(); }
+  if (t === 'dash') loadHome();
+  if (t === 'chart') openChartPage();
   if (t === 'live') refreshLive();
   if (t === 'screener') refreshScreener();
   if (t === 'backtest') initBacktest();
@@ -108,14 +106,14 @@ window.addEventListener('load', async () => {
   await initProfile(user);                         // profile menu + settings (also loads the strategy toggles and the live permission)
   // Initialize watchlist
   WL.init();
-  initDash();
+  initChartPage();
   initAutoTrade();
   initLive();
   initScreener();
   initTiles(); initTilt(); initFolds();
   // open the page named in the address (a refresh or a pasted link); an unknown or empty address means the Dashboard
   const first = parseRoute(location.hash);
-  try { history.replaceState(null, '', hashFor(first)); } catch { }
+  try { history.replaceState(null, '', hashFor(first) + (first === 'chart' && location.hash.includes('?') ? location.hash.slice(location.hash.indexOf('?')) : '')); } catch { }
   switchTab(first, { fromRoute: true });
   window.addEventListener('hashchange', () => switchTab(parseRoute(location.hash), { fromRoute: true }));   // Back / Forward / edited address
 

@@ -22,6 +22,20 @@ export function istParts(ts) {
   return { day: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes(), dow: d.getUTCDay() };
 }
 
+/** Candles of `minutes` minutes built from finer ones, counted from 09:15 IST each day (each takes its first candle's time). */
+export function resample(candles, minutes) {
+  const out = [];
+  let key = '';
+  for (const c of candles) {
+    const p = istParts(c.ts), k = `${p.day}:${Math.floor((p.min - (9 * 60 + 15)) / minutes)}`;
+    if (k === key) {
+      const b = out[out.length - 1];
+      b.h = Math.max(b.h, c.h); b.l = Math.min(b.l, c.l); b.c = c.c; b.v += c.v;
+    } else { key = k; out.push({ ...c }); }
+  }
+  return out;
+}
+
 /** Is the NSE cash/F&O session open at `ts`? (Mon-Fri 09:15-15:30 IST; exchange holidays are not modelled.) */
 export function isMarketOpen(ts = Date.now()) {
   const p = istParts(ts);

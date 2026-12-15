@@ -1391,6 +1391,12 @@ def upsert_preset(presets: list, name: str, settings: dict, now: str) -> list:
     return [{"name": name, "settings": settings, "saved": now}] + rest
 
 
+@router.get("/defaults")
+async def settings_defaults():
+    """Every setting's default value, for the Chart page's settings form."""
+    return {k: f.default for k, f in BacktestReq.model_fields.items() if isinstance(f.default, (bool, int, float, str))}
+
+
 @router.get("/presets")
 async def list_presets(request: Request):
     pool, user = await _preset_user(request)
@@ -1405,7 +1411,8 @@ async def save_preset(body: PresetBody, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     await auth.set_setting(pool, _preset_key(user), json.dumps(out))
-    return {"presets": out}
+    live = await hooks["saved"](pool, body.name.strip(), body.settings) if hooks.get("saved") else True
+    return {"presets": out, "live_updated": bool(live)}
 
 
 @router.delete("/presets/{name}")

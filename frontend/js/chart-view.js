@@ -4,9 +4,9 @@
    strategy runs live (backend/strategy_live.py), the trades are that strategy's). */
 import { yahooFetch, _toYahooSym } from './market-data.js';
 import { subscribeLivePrices } from './ws-prices.js';
-import { toCandles, vwapIst, istParts } from './candles.js';
+import { toCandles, vwapIst, istParts, resample } from './candles.js';
 import { CONFIG } from './config.js';
-import { CHART_TF } from './timeframes.js';
+import { CHART_TF, DEFAULT_TF } from './timeframes.js';
 import { attachDrawing } from './draw-tools.js';
 import { tradeMarks, createTradeLayer } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
@@ -32,7 +32,7 @@ export const ChartView = (() => {
   let zoneLayer = null;                    // the order block strategy's boxes
   let candleS = null, volS = null, drawing = null, dayLines = null;     // dayLines: today's S2, S1, P, R1, R2
   let lv = {};                   // CPR level line series (step lines, one value per session)
-  let state = { sym: null, tf: CHART_TF[2], candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
+  let state = { sym: null, tf: CHART_TF.find(x => x.key === DEFAULT_TF), candles: [], overlays: Object.fromEntries(CHART_OVERLAYS.map(o => [o.id, o.on])), cpr: null };
   let unsub = null, loadSeq = 0, onData = null;
   let legendEl = null, idxByTime = new Map();
   let autoMarks = [];            // [{ts, call}] where the auto-trader placed an order for this symbol
@@ -273,7 +273,7 @@ export const ChartView = (() => {
     const j = await yahooFetch(_toYahooSym(sym), state.tf.interval, state.tf.range);
     if (seq !== loadSeq) return;                       // a newer request replaced this one
     state.loading = false;
-    state.candles = toCandles(j);
+    state.candles = state.tf.every ? resample(toCandles(j), state.tf.every) : toCandles(j);
     render();
     fit();
     loadCpr(sym, seq);

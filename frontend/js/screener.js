@@ -136,11 +136,11 @@ function wire() {
       catch (err) { note(err.message, true); }
     }
     if (b.dataset.act === 'open') { view.open = view.open === sym ? null : sym; renderTable(); }
-    if (b.dataset.act === 'chart') { const { selectSymbol } = await import('./dash.js'); window.switchTab('dash'); selectSymbol(sym + '.NS'); }
+    if (b.dataset.act === 'chart') { const { selectSymbol } = await import('./chart-page.js'); window.switchTab('chart'); selectSymbol(sym + '.NS'); }
   };
   $('scr-settings').addEventListener('input', () => { $('scr-settings').dataset.dirty = '1'; });
   for (const b of document.querySelectorAll('#w52-tabs [data-w52]')) b.onclick = () => { w52.tab = b.dataset.w52; for (const x of document.querySelectorAll('#w52-tabs [data-w52]')) x.classList.toggle('active', x === b); renderWeek52(); };
-  $('w52-body').onclick = async e => { const b = e.target.closest('button[data-w52chart]'); if (!b) return; const { selectSymbol } = await import('./dash.js'); window.switchTab('dash'); selectSymbol(b.dataset.w52chart + '.NS'); };
+  $('w52-body').onclick = async e => { const b = e.target.closest('button[data-w52chart]'); if (!b) return; const { selectSymbol } = await import('./chart-page.js'); window.switchTab('chart'); selectSymbol(b.dataset.w52chart + '.NS'); };
   $('scr-save').onclick = saveSettings;
   $('scr-restore').onclick = async () => { try { const r = await send('POST', '/api/screener/restore-universe'); note(`Scan list restored (${r.universe.length} symbols). The scanner picks it up within 5 minutes.`); } catch (e) { note(e.message, true); } };
 }

@@ -9,7 +9,8 @@ const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWM
 const listeners = [];
 let presets = [];
 
-const read = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
+const FIRST = 'builtin:cpr';                       // the CPR sweep until another strategy is picked
+const read = () => { try { const v = localStorage.getItem(KEY); return v === null || v === '' ? FIRST : v; } catch { return FIRST; } };
 export const chosen = read;
 export const onStrategyChange = fn => listeners.push(fn);
 
@@ -28,7 +29,7 @@ export function chosenSettings(value = read(), saved = presets, label = v => v) 
   return p ? { ...p.settings, name: p.name } : null;
 }
 
-const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline').map(o => [o.value, o.textContent.trim()]);
+const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
 
 /** The extra part of the history request. A saved setting's symbols and dates are not sent. */
 export function strategyQuery() {
@@ -46,18 +47,25 @@ function options(select) {
     g.append(...items.map(([v, text]) => opt(v, text)));
     return g;
   };
-  select.replaceChildren(opt('', 'All approved + my strategies'),
-    ...(presets.length ? [group('Saved settings', presets.map(p => [`saved:${p.name}`, p.name]))] : []),
-    group('Built-in', builtins().map(([v, text]) => [`builtin:${v}`, text])));
-  select.value = value;
-  if (select.selectedIndex < 0) select.value = '';
+  const names = new Set(presets.map(p => p.name));
+  select.replaceChildren(opt('all', 'All applied strategies'),
+    ...(presets.length ? [group('Saved by you', presets.map(p => [`saved:${p.name}`, p.name]))] : []),
+    group('Built-in', builtins().filter(([, text]) => !names.has(text)).map(([v, text]) => [`builtin:${v}`, text])));
+  const [kind, ...rest] = value.split(':');                                   // a built-in saved under its own name now shows as saved
+  const label = kind === 'builtin' ? builtins().find(([v]) => v === rest.join(':'))?.[1] : null;
+  select.value = label && names.has(label) ? `saved:${label}` : value;
+  if (select.selectedIndex < 0) select.value = 'all';
 }
 
 const selects = [];
 async function loadPresets() {
   try {
     const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/presets`, { cache: 'no-store' });
-    if (r.ok) presets = (await r.json()).presets || [];
+    if (r.ok) {
+      presets = (await r.json()).presets || [];
+      // the picked saved setting was deleted: back to the default rather than "All applied"
+      if (read().startsWith('saved:') && !presets.some(p => `saved:${p.name}` === read())) localStorage.setItem(KEY, FIRST);
+    }
   } catch { /* the built-in ones are still offered */ }
   for (const s of selects) options(s);
 }
@@ -67,11 +75,45 @@ export function mountStrategyPicker(select) {
   if (!select || selects.includes(select)) return;
   selects.push(select);
   options(select);
-  loadPresets().then(() => { if (read().startsWith('saved:')) for (const fn of listeners) fn(); });
+  loadPresets().then(() => { for (const fn of listeners) fn(); });
   select.addEventListener('focus', loadPresets);
-  select.addEventListener('change', () => {
-    try { localStorage.setItem(KEY, select.value); } catch { /* not remembered */ }
-    for (const s of selects) if (s !== select) s.value = select.value;
-    for (const fn of listeners) fn();
-  });
+  select.addEventListener('change', () => choose(select.value, select));
+}
+
+export function choose(value, from = null) {
+  try { localStorage.setItem(KEY, value); } catch { /* not remembered */ }
+  for (const s of selects) if (s !== from) s.value = value;
+  for (const fn of listeners) fn();
+}
+
+/** The one strategy picked: {name, settings, start} (start: the settings it began with), or null for "All applied". */
+export function chosenStrategy() {
+  const [kind, ...rest] = read().split(':');
+  const id = rest.join(':');
+  const label = v => builtins().find(([x]) => x === v)?.[1] || v;
+  const saved = kind === 'saved' ? presets.find(p => p.name === id) : kind === 'builtin' ? presets.find(p => p.name === label(id)) : null;
+  if (saved) return { name: saved.name, settings: saved.settings, start: builtinSettings(saved.settings.strategy || 'cpr') };
+  return kind === 'builtin' && id ? { name: label(id), settings: builtinSettings(id), start: builtinSettings(id) } : null;
+}
+
+let defaultValues = null;
+/** The backend's default of every setting, read once. */
+export async function defaults() {
+  if (defaultValues) return defaultValues;
+  try {
+    const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/defaults`);
+    if (r.ok) defaultValues = await r.json();
+  } catch { /* the form shows only what the strategy sets */ }
+  return defaultValues || {};
+}
+
+/** Save a strategy's settings under its name. True when a running copy took them over (or none runs). */
+export async function savePreset(name, settings) {
+  const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/presets`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, settings }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not save.');
+  presets = j.presets || presets;
+  for (const s of selects) options(s);
+  choose(`saved:${name}`);
+  return j.live_updated !== false;
 }

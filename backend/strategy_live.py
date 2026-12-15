@@ -617,6 +617,89 @@ async def set_symbol(body: SymbolBody, request: Request):
     return {"symbol": und, **saved[und]}
 
 
+class ApplyBody(BaseModel):
+    symbol: str
+    name: str = ""                            # the strategy; with it empty only the Alert switch changes
+    settings: Optional[dict] = None           # what a built-in strategy starts from, when nothing is saved under this name yet
+    apply: Optional[bool] = None
+    alert: Optional[bool] = None
+
+
+@router.get("/symbol")
+async def symbol_state(symbol: str, request: Request):
+    """For the Chart page: which strategies are applied to this symbol, and whether it alerts."""
+    pool = request.app.state.pool
+    s = await load(pool)
+    sc = symbol_cfg(symbol, s["strategies"], s["symbols"])
+    und = und_of(symbol)
+    auto = await autotrader.load_settings(pool)
+    listed = und == UNDERLYING or und in {und_of(x) for x in auto.get("universe") or []}      # alerts are looked for on the scan list only
+    return {"symbol": und, "applied": sc["strategies"] if sc["paper"] else [], "alert": sc["alert"] and listed, "auto_on": bool(auto["enabled"]),
+            "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und))}
+
+
+@router.post("/apply")
+async def apply_strategy(body: ApplyBody, request: Request):
+    """The Chart page's switches. Applying a strategy to a symbol saves it (if it is not saved yet), runs it, turns the symbol's Paper switch on, puts the
+    symbol on the scan list and turns automatic paper trading on. Taking the last one off turns the symbol's Paper switch off."""
+    pool = request.app.state.pool
+    user = await auth.user_for_request(pool, request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    und = und_of(body.symbol)
+    name = body.name.strip()
+    if name and body.apply:
+        presets = await cb._presets(pool, user)
+        found = next((p for p in presets if p.get("name") == name), None)
+        if not found:
+            if body.settings is None:
+                raise HTTPException(status_code=404, detail=f"No saved setting named {name}.")
+            try:
+                to_settings(body.settings)
+                presets = cb.upsert_preset(presets, name, body.settings, autotrader.now_ist().strftime("%Y-%m-%d %H:%M"))
+            except Exception as e:
+                raise HTTPException(status_code=422, detail=f"{name}: {str(e)[:200]}")
+            await auth.set_setting(pool, cb._preset_key(user), json.dumps(presets))
+        else:
+            await refresh(pool, name, found["settings"])
+    s = await load(pool)
+    sc = symbol_cfg(body.symbol, s["strategies"], s["symbols"])
+    names = list(sc["strategies"]) if sc["paper"] else []              # what was only alerting is not "applied": it does not start trading now
+    paper = sc["paper"]
+    if name and body.apply is not None:
+        names = [n for n in names if n != name] + ([name] if body.apply else [])
+        paper = bool(names)
+    alert = sc["alert"] if body.alert is None else body.alert
+    keep = names if paper or names else sc["strategies"]                # with nothing applied, what alerts stays as it was
+    if name and body.apply is False:
+        keep = [n for n in sc["strategies"] if n != name] if not names else names
+    await set_symbol(SymbolBody(symbol=body.symbol, strategies=keep, paper=paper, alert=alert, lots=sc["lots"], max_trades=sc["max_trades"],
+                                fund_check=sc["fund_check"]), request)
+    if body.apply or body.alert:
+        auto = await autotrader.load_settings(pool)
+        universe = list(auto.get("universe") or [])
+        changes = {"enabled": True} if body.apply and not auto["enabled"] else {}
+        if und != UNDERLYING and und not in {und_of(x) for x in universe}:
+            changes["universe"] = universe + [body.symbol.strip().upper()]
+        if changes:
+            await autotrader.save_settings(pool, changes)
+    return await symbol_state(body.symbol, request)
+
+
+async def refresh(pool, name: str, cfg: dict) -> bool:
+    """A saved setting was changed: the running copy of that name follows it (it stays approved or not). False when the new settings cannot run live."""
+    s = await load(pool)
+    if name not in {e["name"] for e in s["strategies"]}:
+        return True
+    try:
+        to_settings(cfg)
+    except Exception:
+        return False
+    await _store(pool, [{**e, "cfg": cfg} if e["name"] == name else e for e in s["strategies"]], s["max_open"])
+    await load(pool)
+    return True
+
+
 @router.get("")
 async def status(request: Request):
     pool = request.app.state.pool

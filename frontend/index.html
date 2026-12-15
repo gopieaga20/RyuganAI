@@ -14,6 +14,7 @@
     rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="ui.css" />
+  <link rel="stylesheet" href="redesign.css" />
   <script>try{var t=localStorage.getItem("ryugan_theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="js/app.js"></script>
@@ -77,12 +78,12 @@
       <button type="button" class="tb-btn" title="Browse all NSE stocks" onclick="openStockBrowser('stocks', v => { document.getElementById('top-search').value = v; document.getElementById('top-search').dispatchEvent(new Event('change')); })">Browse</button>
     </div>
     <div class="tb-indices">
-      <div class="sbt" onclick="switchTab('dash')">
+      <div class="sbt" onclick="switchTab('chart')">
         <div class="sbt-name">NIFTY 50</div>
         <div class="sbt-val" id="h-nifty">--,---</div>
         <div class="sbt-chg" id="h-nifty-c">--</div>
       </div>
-      <div class="sbt" onclick="switchTab('dash')">
+      <div class="sbt" onclick="switchTab('chart')">
         <div class="sbt-name">BANK NIFTY</div>
         <div class="sbt-val" id="h-bnifty">--,---</div>
         <div class="sbt-chg" id="h-bnifty-c">--</div>
@@ -103,7 +104,6 @@
       <label class="tb-auto" title="Auto paper-trading (virtual money, runs on the server)">
         <span>AUTO</span><span class="at-switch-wrap sm"><input type="checkbox" class="at-toggle" /><span class="at-slider"></span></span>
       </label>
-      <div class="tb-scan" title="Auto-scan every 5 minutes"><span class="tb-scan-dot"></span><span id="top-scan">Scanner starting…</span></div>
       <div class="tb-market">
         <div class="market-status-dot" id="mpulse"></div>
         <div><div id="mstatus-txt">Checking...</div><div class="sb-clock" id="clock">--:--:-- IST</div></div>
@@ -130,8 +130,8 @@
         <button class="nav-btn active" onclick="switchTab('dash')" data-tab="dash">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span><span class="nav-label">Dashboard</span>
         </button>
-        <button class="nav-btn" onclick="switchTab('nifty')" data-tab="nifty">
-          <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span><span class="nav-label">Nifty Live</span>
+        <button class="nav-btn" onclick="switchTab('chart')" data-tab="chart">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg></span><span class="nav-label">Chart</span>
         </button>
         <button class="nav-btn" onclick="switchTab('fo')" data-tab="fo">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span><span class="nav-label">F&amp;O</span>
@@ -175,26 +175,72 @@
       <!-- ══════ TAB: NIFTY LIVE ══════ -->
       <!-- ══════ TAB: DASHBOARD ══════ -->
       <section class="tab-pane active" id="tab-dash">
-        <div class="dash">
+        <div class="hm-head">
+          <div>
+            <h1 class="hm-title">Nifty 50</h1>
+            <div class="hm-sub" id="hm-status">Loading prices…</div>
+          </div>
+          <div class="hm-tools">
+            <input type="search" id="hm-search" class="hm-input" placeholder="Search a stock" aria-label="Search a stock" autocomplete="off">
+            <select id="hm-sort" class="hm-input" aria-label="Sort the cards">
+              <option value="name">A to Z</option><option value="up">Top gainers</option><option value="down">Top losers</option>
+            </select>
+          </div>
+        </div>
+        <div class="hm-index" id="hm-index"></div>
+        <div class="hm-grid" id="hm-grid" aria-live="polite"></div>
+        <div class="hm-modal" id="hm-modal" hidden>
+          <div class="hm-dialog" role="dialog" aria-modal="true" aria-labelledby="hm-dlg-title">
+            <button type="button" class="hm-close" id="hm-close" aria-label="Close">✕</button>
+            <div id="hm-detail"></div>
+          </div>
+        </div>
+      </section>
 
-          <!-- row 1: chart (with full view) + auto-scanner, side by side -->
-          <div class="dash-top">
-            <div class="panel dash-chart" id="dash-chart">
+      <section class="tab-pane" id="tab-chart">
+        <div class="panel dash-chart" id="dash-chart">
               <div class="chart-head">
                 <div class="ch-id">
-                  <div class="ch-title" id="ch-title">NIFTY 50</div>
+                  <div class="ch-pick">
+                    <button type="button" class="ch-pick-btn" id="ch-pick-btn" aria-haspopup="listbox" aria-expanded="false"><span class="ch-title" id="ch-title">NIFTY 50</span><span aria-hidden="true">▾</span></button>
+                    <div class="ch-pop" id="ch-pop" hidden>
+                      <input type="search" id="ch-pop-search" class="hm-input" placeholder="Search all stocks" aria-label="Search all stocks" autocomplete="off">
+                      <div class="ch-pop-list" id="ch-pop-list" role="listbox"></div>
+                    </div>
+                  </div>
                   <div class="ch-price" id="ch-price">--</div>
                   <div class="ch-chg" id="ch-chg"></div>
                   <div class="ch-sub" id="ch-sub"></div>
                 </div>
                 <div class="ch-tools">
-                  <button class="btn btn-ghost btn-sm" id="rp-toggle" title="Replay the chart bar by bar">⏵ Replay</button>
-                  <select id="ch-strategy" class="mini-select" style="max-width:210px" title="Strategy whose entries and exits the chart shows" aria-label="Strategy shown on the chart"></select>
                   <div class="seg" id="ch-tf"></div>
+                  <label class="ch-field">Strategy <select id="ch-strategy" class="mini-select" aria-label="Strategy shown on the chart"></select></label>
+                  <button type="button" class="btn btn-ghost btn-sm" id="ch-settings-btn" aria-haspopup="dialog">⚙ Settings</button>
+                  <button class="btn btn-ghost btn-sm" id="rp-toggle" title="Replay the chart bar by bar">⏵ Replay</button>
                   <button class="btn btn-ghost btn-sm" id="ch-fit" title="Fit the latest bars and auto-scale the price axis">⤢ Fit</button>
                   <button class="btn btn-ghost btn-sm" id="ch-full" title="Chart full view (Esc to exit)">⛶ Full view</button>
                 </div>
               </div>
+              <div class="ch-apply" id="ch-apply">
+                <label class="sw"><input type="checkbox" id="ch-paper"><span class="sw-track"></span><span id="ch-paper-label">Paper trade this strategy</span></label>
+                <label class="sw"><input type="checkbox" id="ch-alert"><span class="sw-track"></span><span>Telegram alerts</span></label>
+                <div class="ch-applied" id="ch-applied"></div>
+                <span class="ch-apply-msg" id="ch-apply-msg" role="status"></span>
+              </div>
+              <dialog class="ch-dlg" id="ch-settings" aria-labelledby="ch-set-title">
+                <form id="ch-set-form">
+                  <div class="ch-set-head">
+                    <div><b id="ch-set-title">Strategy settings</b><div class="muted small">Saved settings are used by the chart, paper trading and alerts.</div></div>
+                    <button type="button" class="ch-set-close" id="ch-set-close" aria-label="Close settings">✕</button>
+                  </div>
+                  <div class="ch-set-grid" id="ch-set-grid"></div>
+                  <div class="ch-set-actions">
+                    <span class="small" id="ch-set-msg" role="status"></span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="ch-set-reset">Back to defaults</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Save settings</button>
+                  </div>
+                </form>
+              </dialog>
               <div class="chart-ovl" id="ch-ovl"></div>
               <div class="rp-bar" id="rp-bar" style="display:none">
                 <button class="rp-btn" id="rp-back" title="Back one bar">⏴</button>
@@ -209,98 +255,10 @@
               </div>
               <div class="ch-main" id="ch-main"></div>
             </div>
-
-            <div class="panel dash-scan">
-              <div class="panel-head">
-                <div>
-                  <div class="panel-title">Auto-Scanner <span class="pill">every 5 min</span></div>
-                  <div class="panel-sub" id="scan-status">Starting…</div>
-                </div>
-                <button class="btn btn-primary btn-sm" id="scan-now">Scan now</button>
-              </div>
-              <div class="scan-progress"><div id="scan-bar"></div></div>
-              <div class="scan-table-wrap">
-                <table class="scan-table">
-                  <thead><tr><th>Symbol</th><th>Price</th><th>Chg</th><th>Call</th><th>CPR sweep today</th></tr></thead>
-                  <tbody id="scan-body"></tbody>
-                </table>
-              </div>
-              <form id="scan-add" class="scan-add">
-                <input id="scan-add-input" list="sym-list" placeholder="Add symbol…" autocomplete="off" oninput="debounceSearch(event, 'sym-list')" />
-                <button class="btn btn-ghost btn-sm" type="submit">Add</button>
-              </form>
-              <label class="scan-opt"><input type="checkbox" id="scan-sound" /> Beep on a new BUY CE / BUY PE</label>
-              <div class="scan-auto-row">
-                <label class="at-switch-wrap" title="Server-side auto paper-trading on/off"><input type="checkbox" class="at-toggle" /><span class="at-slider"></span></label>
-                <div><b>Auto paper-trade</b> <span class="at-state">…</span><div class="muted small">Buys the ATM option on new CPR sweep calls (the Nifty has its own switch on the Nifty page). <a href="#" onclick="switchTab('paper'); return false;">Rules &amp; log</a></div></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- row 2: news and option chain side by side -->
-          <div class="dash-bottom">
-            <div class="panel dash-card">
-              <div class="panel-head"><div class="panel-title">News</div></div>
-              <div class="side-pane" id="side-news"></div>
-            </div>
-            <div class="panel dash-card">
-              <div class="panel-head"><div class="panel-title">Option chain</div></div>
-              <div class="side-pane" id="side-oc"></div>
-            </div>
-          </div>
-        </div>
-        <div class="toast" id="toast"></div>
       </section>
 
       <!-- ══════ TAB: NIFTY LIVE ══════ -->
-      <section class="tab-pane" id="tab-nifty">
-        <div class="card mb12" id="cpr-card">
-          <div class="card-title">CPR sweep strategy <span class="pill">Nifty · paper only</span></div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">CE when a 5-minute candle sweeps a low (previous day or swing), closes back above it, above the CPR and VWAP. PE is the mirror. One trade a day, 9:35 to 14:35.
-            <span id="cpr-rules">Stop 40 points (30 beyond the sweep, never closer than 40; wider setups skipped), target 50 points, skipped when the next level is under 10 points away; else exit at 15:15.</span>
-            <span id="cpr-trial"><b>On trial:</b> these exits made +₹576 a trade in the last 3 months (9 trades) but about break-even (+₹15 a trade) over the 4 years before. Do not change the rules while testing.</span></div>
-          <label class="as-check" style="margin-bottom:8px"><span>Place the paper trades automatically (virtual money)</span><input id="cpr-paper" type="checkbox"></label>
-          <div id="cpr-levels" style="margin:8px 0"></div>
-          <div id="cpr-stats" style="margin-bottom:8px;font-weight:600"></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Time</th><th>Side</th><th>Nifty in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th><th title="Points to the next resistance (CE) / support (PE); under 10 the trade is skipped">Room</th></tr></thead><tbody id="cpr-body"></tbody></table></div>
-        </div>
-        <div class="card mb12" id="trend-card">
-          <div class="card-title">Nifty heavyweights trend <span class="pill">Telegram 9:00 &amp; 9:45</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="trend-modes">
-            <button type="button" class="btn btn-ghost btn-sm" data-mode="daily">Before the open</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-mode="intraday">Today so far</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="trend-refresh">↺ Refresh</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="trend-send">Send to Telegram</button>
-          </div>
-          <div id="trend-summary" style="margin-bottom:8px"></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead id="trend-head"></thead><tbody id="trend-body"></tbody></table></div>
-          <div class="muted small" id="trend-note" style="margin-top:6px"></div>
-        </div>
-        <div class="g2 mt12">
-          <div class="card">
-            <div class="card-title">Nifty news</div>
-            <div id="nifty-news-feed" class="news-feed-block"></div>
-          </div>
-          <div class="card">
-            <div class="card-title">Global Cues <span id="gc-ts" style="font-size:9px;color:var(--text3);font-weight:normal;margin-left:8px;"></span></div>
-            <div class="srow" style="margin-bottom:10px;">
-              <span class="sl">Global Bias</span>
-              <span class="sv" id="gc-bias" style="font-weight:800;letter-spacing:.05em;">—</span>
-            </div>
-            <div class="srow"><span class="sl">GIFT Nifty / SGX</span><span class="sv" id="gc-sgx">--</span>
-            </div>
-            <div class="srow"><span class="sl">Dow Jones Futures</span><span class="sv" id="gc-dow">--</span>
-            </div>
-            <div class="srow"><span class="sl">Crude Oil WTI</span><span class="sv" id="gc-crude">--</span>
-            </div>
-            <div class="srow"><span class="sl">USD / INR</span><span class="sv" id="gc-usd">--</span></div>
-            <div class="srow"><span class="sl">Gold (COMEX)</span><span class="sv" id="gc-gold">--</span></div>
-            <div class="srow"><span class="sl">DXY Dollar Index</span><span class="sv" id="gc-dxy">--</span>
-            </div>
-            <button class="btn btn-ghost btn-sm mt8" style="width:100%" onclick="fetchGlobalCues()">↺ REFRESH CUES</button>
-          </div>
-        </div>
-      </section>
+      
 
       <!-- ══════ TAB: MORNING BRIEF ══════ -->
       <section class="tab-pane" id="tab-morning">
@@ -1005,15 +963,62 @@
 
       <!-- ══════ TAB: PAPER TRADING ══════ -->
       <section class="tab-pane" id="tab-paper">
-
-        <div class="card mb12" id="strat-card" data-fold="strategy">
-          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Strategy for auto paper-trading">▾</button>Strategy for auto paper-trading <span class="pill">paper only</span></div>
-          <div class="sc-s" style="line-height:1.5;margin-bottom:8px">For the Nifty and each stock of your scan list: select one or more of your saved Backtest settings (1, 3 or 5-minute candles, sector check off), then Paper (buys the at-the-money CE or PE with virtual money, when the auto paper-trading switch below is on) and Alert (Telegram).
-            Lots left empty: the strategy's own on the Nifty, 1 on a stock. A saved setting is copied when first selected. While any is selected it replaces the CPR sweep in the auto-trader. How many may be open at once, over all symbols, is set on the Backtest page.</div>
-          <div style="margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button type="button" class="btn btn-ghost btn-sm" id="strat-fund-refresh" title="P/E, P/B, EV/EBITDA and the quality check of your scan-list stocks, from Yahoo. They say which stocks are sound, not when to enter an intraday trade">Refresh fundamentals</button><span id="strat-msg" class="muted small"></span></div>
-          <div id="strat-state" style="margin-bottom:8px;font-weight:600">Loading…</div>
-          <div class="tbl-wrap" style="max-height:320px;overflow:auto;margin-bottom:10px"><table class="dtbl"><thead><tr><th>Symbol</th><th>Strategies</th><th>Fundamentals</th><th>Paper</th><th>Alert</th><th>Lots</th><th>Max trades / day</th></tr></thead><tbody id="strat-symbols"></tbody></table></div>
-          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Day</th><th>Entry</th><th>Symbol · side</th><th>Price in</th><th>Stop</th><th>Target</th><th>Option</th><th>Status</th><th>P&amp;L</th></tr></thead><tbody id="strat-body"></tbody></table></div>
+        <h2 class="pt-h">Capital</h2>
+        <div class="g4 mb12">
+          <div class="stat-card">
+            <div class="sc-l">Capital</div>
+            <div class="sc-v" id="pt-capital">--</div>
+            <div class="sc-s">Virtual ₹</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Used Margin</div>
+            <div class="sc-v" id="pt-margin">--</div>
+            <div class="sc-s">Deployed</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Unrealized P&L</div>
+            <div class="sc-v" id="pt-unrealized">₹0</div>
+            <div class="sc-s">Open positions</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Realized P&L</div>
+            <div class="sc-v" id="pt-realized">₹0</div>
+            <div class="sc-s">Closed trades</div>
+          </div>
+        </div>
+        <div class="g4 mb12">
+          <div class="stat-card">
+            <div class="sc-l">Day P&L (Gross)</div>
+            <div class="sc-v" id="pt-day-pnl">₹0</div>
+            <div class="sc-s">Today only</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Net Day P&L</div>
+            <div class="sc-v" id="pt-net-day-pnl">₹0</div>
+            <div class="sc-s">After charges</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Trades Today</div>
+            <div class="sc-v" id="pt-day-trades">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="sc-l">Win Rate</div>
+            <div class="sc-v" id="pt-win-rate">--%</div>
+          </div>
+        </div>
+        <div class="card mb12">
+          <div class="pt-section-header">
+            <span class="card-title" style="margin:0">Automatic paper trading</span>
+            <label class="sw"><input type="checkbox" id="at-switch" class="at-toggle"><span class="sw-track"></span><span class="at-state">…</span></label>
+          </div>
+          <div class="sc-s" id="at-status">Loading…</div>
+          <div class="sc-s" style="margin:6px 0 10px">Trades the strategies you applied on the <a href="#/chart">Chart page</a>, with virtual money. No real order is ever placed.</div>
+          <div class="pt-order-grid">
+            <div class="fg"><label for="as-exits">How a trade is closed</label>
+              <select id="as-exits"><option value="strategy">The strategy's own stop and target</option><option value="option_day">Option's day low (stop) and high (target)</option></select></div>
+            <div class="fg"><label for="pt-max-open">Positions open at once</label><input type="number" id="pt-max-open" min="1" max="10" step="1"></div>
+          </div>
+          <span class="small" id="at-msg" role="status"></span>
         </div>
         <div class="card mb12" id="risk-card" data-fold="risk">
           <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Risk rules">▾</button>Risk rules <span class="pill">strategy trades</span></div>
@@ -1033,17 +1038,6 @@
           </div>
           <div id="risk-today" class="muted small" style="margin-top:6px"></div>
         </div>
-        <div class="card mb12" id="res-card" data-fold="research">
-          <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Research log">▾</button>Research log <span class="pill">every strategy signal</span></div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
-            <div class="fg"><label>From</label><input type="date" id="res-from"></div>
-            <div class="fg"><label>To</label><input type="date" id="res-to"></div>
-            <a class="btn btn-ghost btn-sm" id="res-csv" href="/api/research/export" download>Download CSV</a>
-            <span id="res-msg" class="muted small">The last 30 days unless dates are picked.</span>
-          </div>
-          <div class="tbl-wrap" style="max-height:420px;overflow:auto"><table class="dtbl"><thead><tr><th>When</th><th>Signal</th><th>Levels</th><th>Why and risks</th><th>Used</th><th>Result</th></tr></thead><tbody id="res-body"></tbody></table></div>
-        </div>
-        <!-- ORDER ENTRY PANEL -->
         <div class="card mb12">
           <div class="card-title">Place Order</div>
           <div class="pt-order-grid">
@@ -1103,52 +1097,6 @@
             <button class="btn btn-green" onclick="ptPlaceOrder()" id="pt-place-btn">⚡ Place Order</button>
             <button class="btn btn-ghost" onclick="ptFetchLTP()">↺ Get LTP</button>
             <span class="pt-order-status" id="pt-order-status"></span>
-          </div>
-        </div>
-
-        <!-- PORTFOLIO SUMMARY -->
-        <div class="g4 mb12">
-          <div class="stat-card">
-            <div class="sc-l">Capital</div>
-            <div class="sc-v" id="pt-capital">--</div>
-            <div class="sc-s">Virtual ₹</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Used Margin</div>
-            <div class="sc-v" id="pt-margin">--</div>
-            <div class="sc-s">Deployed</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Unrealized P&L</div>
-            <div class="sc-v" id="pt-unrealized">₹0</div>
-            <div class="sc-s">Open positions</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Realized P&L</div>
-            <div class="sc-v" id="pt-realized">₹0</div>
-            <div class="sc-s">Closed trades</div>
-          </div>
-        </div>
-
-        <!-- DAY STATS -->
-        <div class="g4 mb12">
-          <div class="stat-card">
-            <div class="sc-l">Day P&L (Gross)</div>
-            <div class="sc-v" id="pt-day-pnl">₹0</div>
-            <div class="sc-s">Today only</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Net Day P&L</div>
-            <div class="sc-v" id="pt-net-day-pnl">₹0</div>
-            <div class="sc-s">After charges</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Trades Today</div>
-            <div class="sc-v" id="pt-day-trades">0</div>
-          </div>
-          <div class="stat-card">
-            <div class="sc-l">Win Rate</div>
-            <div class="sc-v" id="pt-win-rate">--%</div>
           </div>
         </div>
         <div class="card mb12">
@@ -1219,48 +1167,10 @@
           </div>
           <div class="pager" id="pt-pager"></div>
         </div>
-        <div class="card mb12 at-card" data-fold="auto">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Auto paper-trading">▾</button>Auto paper-trading <span class="pill">server-side</span></span>
-            <label class="at-switch-wrap" title="Turn automatic virtual trading on or off">
-              <input type="checkbox" id="at-switch" class="at-toggle" /><span class="at-slider"></span>
-            </label>
-          </div>
-          <div class="at-status" id="at-status">Loading…</div>
-          <div class="at-rules" id="at-rules"></div>
-          <div class="at-stats">
-            <div><span>Auto trades today</span><b id="at-today">0 / 5</b></div>
-            <div><span>Open auto positions</span><b id="at-open">0</b></div>
-            <div><span>Closed auto trades</span><b id="at-closed">0</b></div>
-            <div><span>Auto net P&amp;L (after charges)</span><b id="at-pnl">₹0</b></div>
-          </div>
-          <div class="at-warn">The auto-trader trades the Nifty CPR sweep call only (no other symbol gets a call). To trade one of your saved Backtest settings instead, pick it in "Strategy for auto paper-trading" above: the switch here then runs that strategy; the confidence, position and stop settings below apply to the CPR sweep only.</div>
-          <div class="at-actions"><button class="btn btn-ghost btn-sm" id="at-settings-btn">⚙ Settings</button> <button class="btn btn-ghost btn-sm" id="at-preview">Preview what it would do now</button></div>
-          <div id="at-preview-out" class="at-preview"></div>
-          <div class="at-settings" id="at-settings" style="display:none">
-            <div class="at-set-title">Auto-trade settings</div>
-            <div class="at-set-grid">
-              <label>Min confidence %<input id="as-conf" type="number" min="50" max="100" step="1"></label>
-              <label>Max open positions<input id="as-maxpos" type="number" min="1" max="20" step="1"></label>
-              <label>Max new trades a day<input id="as-maxday" type="number" min="1" max="50" step="1"></label>
-              <label>Default stop-loss %<input id="as-sl" type="number" min="5" max="90" step="1"></label>
-              <label>Default target %<input id="as-tp" type="number" min="5" max="300" step="1"></label>
-              <label>Default lots<input id="as-lots" type="number" min="1" max="100" step="1"></label>
-              <label title="Nifty 50 can be traded several times a day, but only one position at a time: the next order waits until the previous one hits its target or stop">Nifty 50 orders a day<input id="as-nifty-day" type="number" min="1" max="50" step="1"></label>
-              <label title="Every other stock: how many orders each may get per day">Other stocks: orders a day each<input id="as-stock-day" type="number" min="1" max="20" step="1"></label>
-              <label title="At most this many open auto positions may bet the same way (all calls or all puts). Stocks move together, so five calls are really one bet. 0 = no limit">Max open the same way<input id="as-samedir" type="number" min="0" max="5" step="1"></label>
-              <label title="After this many stop-losses today, no new auto trade is opened until tomorrow. 0 = no limit">Stop-losses a day, then pause<input id="as-stopsday" type="number" min="0" max="10" step="1"></label>
-              <label title="Rupees of option premium per auto trade, rounded down to whole lots (at least one lot). Keeps every trade about the same size, so one stop-loss cannot wipe out several targets. 0 = use the lots instead">Premium per trade (Rs)<input id="as-budget" type="number" min="0" max="500000" step="1000"></label>
-              <label title="After a stop-loss, no new auto trade on the same stock or index for this many minutes. 0 = no wait">Wait after a stop-loss (min)<input id="as-cooldown" type="number" min="0" max="375" step="5"></label>
-              <label class="as-check" title="Off (default): only Nifty 50, Bank Nifty, HDFC Bank, ICICI Bank, ITC and Bharti Airtel are traded automatically; other stocks give calls and alerts only. Stock options have wider spreads than the index options. A tick in the per-stock table below still wins"><span>Auto-trade stocks</span><input id="as-auto-stocks" type="checkbox"></label>
-              <label class="as-check" title="A stock call is taken only when the Nifty's own signal points the same way"><span>Stock must agree with Nifty</span><input id="as-niftyagree" type="checkbox"></label>
-              <label title="How an automatic trade is closed. Option's day high / low: stop at the option's lowest price today before the entry, target at its highest (no target when it is already at the high). Strategy: the Nifty levels of the CPR sweep or your saved setting. Either way 15:15 at the latest. The percent stop and target below do not apply to these trades">Exit levels
-                <select id="as-exits"><option value="option_day">Option's day high / low</option><option value="strategy">Strategy's Nifty levels</option></select></label>
-              <label title="Intraday positions are squared off at 15:15 IST. Carry-forward positions stay open until the stop or target is hit">Product
-                <select id="as-product"><option value="CARRYFORWARD">Carry-forward (NRML)</option><option value="INTRADAY">Intraday (MIS)</option></select></label>
-            </div>
-            <div class="at-set-sub">Telegram alerts <span class="muted small">(a message to your phone for orders, stop-loss and target hits, and strong calls)</span></div>
-            <div class="nf-box" id="nf-box">
+        <div class="card mb12" id="alert-card">
+          <div class="card-title">Alert settings</div>
+          <div class="sc-s" style="margin-bottom:8px">Telegram messages to your phone for signals, orders, and stop-loss and target hits.</div>
+          <div class="nf-box" id="nf-box">
               <div class="nf-warn" id="nf-warn" style="display:none">Not set up on the server yet: add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to its .env file and restart.</div>
               <label class="nf-check"><input type="checkbox" id="nf-enabled"> Send alerts</label>
               <label class="nf-check"><input type="checkbox" id="nf-live_orders"> Live orders placed</label>
@@ -1274,7 +1184,7 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="pm-send">Send now</button></label>
               <pre id="pm-text" class="sc-s" style="display:none;white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0 8px"></pre>
               <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 1-minute candles; paused while a strategy is approved)</label>
-              <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of each symbol's strategies (chosen on the Paper Trading page)</label>
+              <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of each symbol's strategies (chosen on the Chart page)</label>
               <label class="nf-check"><input type="checkbox" id="nf-results"> Result of each signal: target hit or stop-loss hit, and a closing summary with the pending ones (15:25)</label>
               <label class="nf-check"><input type="checkbox" id="nf-trend"> Nifty heavyweights trend at 9:00 and 9:45 on trading days</label>
               <label class="nf-check"><input type="checkbox" id="nf-week52"> Evening 52-week high / low lists (after the 18:30 Screener run)</label>
@@ -1287,49 +1197,6 @@
                 <div id="nf-reports" class="small" style="width:100%;margin-top:8px;white-space:pre-line"></div>
               </div>
             </div>
-            <div class="at-set-sub">Per stock <span class="muted small">(stop-loss and target are % of the option premium paid; a stock left at the defaults follows them)</span></div>
-            <div class="tbl-wrap">
-              <table class="dtbl as-table keep-table">
-                <thead><tr><th>Trade</th><th>Stock</th><th>Stop-loss %</th><th>Target %</th><th>Lots</th><th>Orders a day</th><th>Product</th><th>Quantity</th><th></th></tr></thead>
-                <tbody id="as-rows"></tbody>
-              </table>
-            </div>
-            <div class="at-set-add">
-              <input id="as-add" list="sym-list" placeholder="Add a stock to the auto-trade list…" autocomplete="off" oninput="debounceSearch(event, 'sym-list')">
-              <button type="button" class="btn btn-ghost btn-sm" id="as-add-btn">Add</button>
-            </div>
-            <div class="at-set-actions">
-              <button type="button" class="btn btn-primary btn-sm" id="as-save">Save settings</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="as-reset">Reset to defaults</button>
-              <span id="as-msg" class="small"></span>
-            </div>
-          </div>
-        </div>
-        <div class="card mb12 at-card" data-fold="scan">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Auto-trade latest scan">▾</button>Auto-trade: latest scan</span>
-            <span class="muted small" id="at-scan-time">No scan yet</span>
-          </div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead><tr><th>Symbol</th><th>Call</th><th>Votes</th><th>Result</th><th>Detail</th></tr></thead>
-              <tbody id="at-log-body"><tr><td colspan="5" class="empty-cell">Loading…</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card mb12" id="oc-card">
-          <div class="pt-section-header">
-            <span class="card-title" style="margin:0">Outcome log: how the calls actually did</span>
-            <div class="pt-actions"><button class="btn btn-ghost btn-sm" id="oc-refresh">↺ Refresh</button></div>
-          </div>
-          <p class="muted small" id="oc-note" style="margin:0 0 8px">Every BUY CE / BUY PE call is recorded, traded or not, and scored after the day closes: did the market move 1 ATR the right way before 1 ATR against it? Nothing here changes any setting.</p>
-          <div id="oc-tips" class="small" style="margin-bottom:8px"></div>
-          <div class="tbl-wrap">
-            <table class="dtbl">
-              <thead><tr><th>Symbol</th><th>Calls</th><th>Scored</th><th>Worked</th><th>Reversed</th><th>Worked %</th><th>Avg 1h (ATR)</th><th>Avg to close (ATR)</th><th>Traded</th></tr></thead>
-              <tbody id="oc-body"><tr><td colspan="9" class="empty-cell">Loading…</td></tr></tbody>
-            </table>
-          </div>
         </div>
       </section>
 

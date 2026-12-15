@@ -50,6 +50,7 @@ except ImportError:
 from nse_client import get_fo_underlyings, get_event_calendar, events_on
 from db import ResilientPool
 import candle_cache
+import nifty50
 import autotrader
 import live_broker
 from brokers import registry as brokers
@@ -170,12 +171,10 @@ async def _autotrade_deps(pool=None) -> "autotrader.Deps":
 # ───── CPR + sweep + VWAP strategy: paper orders only ─────
 async def _auto_signal(symbol: str) -> dict:
     """The auto-trader's call: the CPR sweep, unless a saved Backtest setting is picked (strategy_live trades that instead)."""
-    if strategy_live.selected():                  # the picked strategies decide the call; the scanner shows what they confirm
-        try:
-            return await strategy_live.scan_call(symbol)
-        except Exception as e:
-            return {"sym": symbol, "ok": False, "rule": "strategy", "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}
-    return await _cpr_signal(symbol)
+    try:                                          # paper trades come from the strategies applied on the Chart page, and from nothing else
+        return await strategy_live.scan_call(symbol)
+    except Exception as e:
+        return {"sym": symbol, "ok": False, "rule": "strategy", "call": "WAIT", "confidence": 0, "note": f"scan error: {e}"}
 
 
 
@@ -908,6 +907,7 @@ app.include_router(trend.router)
 app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
 app.include_router(strategy_live.router)
+app.include_router(nifty50.router)
 app.include_router(risk.router)
 app.include_router(research.router)
 
@@ -919,7 +919,7 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
-cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs,
+cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs, saved=strategy_live.refresh,
                           contracts=lambda u: get_option_contracts(u), future=current_future)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
