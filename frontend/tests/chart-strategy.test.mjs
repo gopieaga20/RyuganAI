@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window = { location: { protocol: 'http:' } };
-const { builtinSettings, chosenSettings } = await import('../js/chart-strategy.js');
+const { builtinSettings, chosenSettings, cleanChoice } = await import('../js/chart-strategy.js');
 const { emaLines } = await import('../js/day-levels.js');
 
 test('a built-in strategy is set up as the Backtest page sets it up', () => {
@@ -19,6 +19,14 @@ test('the picked value gives that strategy, a saved one by its name, else your o
   assert.equal(chosenSettings('builtin:ema', saved, () => 'EMA 9/21').name, 'EMA 9/21');
   assert.equal(chosenSettings('', saved), null);
   assert.equal(chosenSettings('saved:gone', saved), null);
+});
+
+test('the CPR sweep is not offered: a browser that remembered it starts on All applied', () => {
+  assert.equal(cleanChoice('builtin:cpr'), 'all');
+  assert.equal(cleanChoice(null), 'all');
+  assert.equal(cleanChoice(''), 'all');
+  assert.equal(cleanChoice('builtin:ema'), 'builtin:ema');
+  assert.equal(cleanChoice('saved:My setting'), 'saved:My setting');
 });
 
 test('the EMA lines start at the first close and follow it', () => {

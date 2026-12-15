@@ -79,10 +79,11 @@ function drawApply() {
   $('ch-paper').checked = on;
   $('ch-paper').disabled = !strategy || applied.options === false;
   $('ch-alert').checked = !!applied.alert;
-  DOM.setText('ch-paper-label', strategy ? `Paper trade “${strategy.name}” on ${sel.sym}` : 'Pick one strategy to apply it');
+  $('ch-paper').title = strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a strategy in the Strategy list first';
+  DOM.setText('ch-paper-label', 'Paper trade');
   DOM.setHtml('ch-applied', applied.applied.length
     ? `<span class="muted small">Applied on ${DOM.esc(sel.sym)}:</span> ` + applied.applied.map(n => `<span class="ch-chip">${DOM.esc(n)}<button type="button" data-remove="${DOM.esc(n)}" aria-label="Stop paper trading ${DOM.esc(n)}">✕</button></span>`).join('')
-    : `<span class="muted small">${applied.options === false ? 'No options on this symbol: alerts only.' : 'Nothing is applied: no paper trades on this symbol.'}</span>`);
+    : `<span class="muted small">${applied.options === false ? 'No options on this symbol: alerts only.' : strategy ? 'Paper trading is off on this symbol.' : 'Pick a strategy above to turn paper trading on.'}</span>`);
 }
 
 async function loadApplied() {

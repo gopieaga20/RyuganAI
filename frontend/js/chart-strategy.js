@@ -9,8 +9,10 @@ const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWM
 const listeners = [];
 let presets = [];
 
-const FIRST = 'builtin:cpr';                       // the CPR sweep until another strategy is picked
-const read = () => { try { const v = localStorage.getItem(KEY); return v === null || v === '' ? FIRST : v; } catch { return FIRST; } };
+const FIRST = 'all';                               // no strategy is picked for you: "All applied strategies" until you choose one
+/** A remembered choice, or the first one when there is none. The CPR sweep is no longer offered, so a browser that remembered it starts on "All applied". */
+export const cleanChoice = v => (v === null || v === undefined || v === '' || v === 'builtin:cpr' ? FIRST : v);
+const read = () => { try { return cleanChoice(localStorage.getItem(KEY)); } catch { return FIRST; } };
 export const chosen = read;
 export const onStrategyChange = fn => listeners.push(fn);
 
@@ -29,7 +31,7 @@ export function chosenSettings(value = read(), saved = presets, label = v => v) 
   return p ? { ...p.settings, name: p.name } : null;
 }
 
-const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
+const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline' && o.value !== 'cpr').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
 
 /** The extra part of the history request. A saved setting's symbols and dates are not sent. */
 export function strategyQuery() {
