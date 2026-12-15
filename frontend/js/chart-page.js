@@ -75,11 +75,11 @@ function openPicker(open) {
 /* ───────────── apply ───────────── */
 function drawApply() {
   const strategy = chosenStrategy();
-  const on = !!strategy && applied.applied.includes(strategy.name);
+  const on = strategy ? applied.applied.includes(strategy.name) : applied.applied.length > 0;     // with none picked it shows whether anything is applied
   $('ch-paper').checked = on;
-  $('ch-paper').disabled = !strategy || applied.options === false;
+  $('ch-paper').disabled = applied.options === false;                                            // only a symbol without options cannot be paper traded
   $('ch-alert').checked = !!applied.alert;
-  $('ch-paper').title = strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a strategy in the Strategy list first';
+  $('ch-paper').title = applied.options === false ? 'No options on this symbol' : strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a strategy in the Strategy list first to turn it on';
   DOM.setText('ch-paper-label', 'Paper trade');
   DOM.setHtml('ch-applied', applied.applied.length
     ? `<span class="muted small">Applied on ${DOM.esc(sel.sym)}:</span> ` + applied.applied.map(n => `<span class="ch-chip">${DOM.esc(n)}<button type="button" data-remove="${DOM.esc(n)}" aria-label="Stop paper trading ${DOM.esc(n)}">✕</button></span>`).join('')
@@ -176,7 +176,11 @@ function wire() {
   onStrategyChange(() => { ChartView.reloadStrategy(); drawApply(); drawSettings(); DOM.setText('ch-set-msg', ''); });
   $('ch-paper').addEventListener('change', e => {
     const strategy = chosenStrategy();
-    if (!strategy) return;
+    if (!strategy) {                                    // none picked: off removes every applied strategy; on needs one picked first
+      if (e.target.checked) { e.target.checked = false; DOM.setText('ch-apply-msg', 'Pick a strategy in the Strategy list first, then turn this on.'); return; }
+      (async () => { for (const n of [...applied.applied]) await change({ name: n, apply: false }, 'Paper trading is off on this symbol.'); })();
+      return;
+    }
     change({ name: strategy.name, settings: strategy.settings, apply: e.target.checked },
       e.target.checked ? 'Applied: its signals are paper traded from now on.' : 'Removed from paper trading.');
   });
