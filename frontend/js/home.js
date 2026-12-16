@@ -6,7 +6,7 @@ import { sparkPoints, arrange, tone, sides, candleSvg, withPrice } from './home-
 
 const $ = id => document.getElementById(id);
 const REFRESH_MS = 60000, TICK_MS = 3000;
-let drawnAt = 0, signalsAt = 0;
+let drawnAt = 0, signalsAt = 0, chartsLoading = false;
 let data = null, signals = {}, wired = false, loading = false, opener = null, retry = null;
 
 const num = v => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--');
@@ -83,7 +83,7 @@ function draw() {
 function status() {
   const up = data.stocks.filter(s => s.change >= 0).length;
   const at = new Date(data.at * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-  DOM.setText('hm-status', `${up} up · ${data.stocks.length - up} down · updated ${at} IST · ${data.live ? `prices from ${data.live}` : 'prices from Yahoo, may lag'}`);
+  DOM.setText('hm-status', `${up} up · ${data.stocks.length - up} down · updated ${at} IST · ${data.live ? `prices from ${data.live}` : 'prices from Yahoo, may lag'}${chartsLoading ? ` · loading charts, ${Object.keys(signals).length} ready` : ''}`);
 }
 
 /** New prices written into the cards that are there, so nothing jumps between the minute's redraws. */
@@ -133,8 +133,9 @@ async function loadSignals() {
     const j = r.ok ? await r.json() : null;
     if (!j) return;
     signals = j.stocks;
+    chartsLoading = j.loading;
     draw();
-    if (j.loading) retry = setTimeout(() => { if ($('tab-dash').classList.contains('active')) loadSignals(); }, 8000);
+    if (j.loading) retry = setTimeout(() => { if ($('tab-dash').classList.contains('active')) loadSignals(); }, 3000);
   } catch { /* the price cards stay */ }
 }
 

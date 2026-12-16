@@ -87,3 +87,28 @@ def test_a_long_closing_summary_is_cut_between_lines():
     parts = signal_followup.split("\n".join(lines))
     assert len(parts) > 1 and all(len(p) <= 3800 for p in parts) and "\n".join(parts).split("\n") == lines
     assert signal_followup.split("short") == ["short"]
+
+
+def test_each_card_shows_as_soon_as_it_is_built(monkeypatch):
+    async def run():
+        gate = asyncio.Event()
+
+        async def one(symbol, price_sym):
+            if symbol == "TCS":
+                await gate.wait()
+            return None if symbol == "INFY" else {"bias": "BULLISH"}
+
+        monkeypatch.setattr(stock_cards, "_one", one)
+        monkeypatch.setattr(candle_source, "token", lambda: "x")
+        monkeypatch.setattr(stock_cards, "_cache", {"at": 0.0, "data": {"INFY": {"bias": "old"}}})
+        task = asyncio.create_task(stock_cards.build())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        early = dict(stock_cards._cache["data"])
+        gate.set()
+        await task
+        return early, stock_cards._cache["data"]
+
+    early, done = asyncio.run(run())
+    assert "RELIANCE" in early and "TCS" not in early and "TCS" in done
+    assert done["INFY"] == {"bias": "old"}                          # one that failed keeps what it had
