@@ -126,6 +126,12 @@ def test_a_scan_ranks_the_passing_stocks_and_sends_each_once(monkeypatch):
     monkeypatch.setattr(auth, "set_setting", set_setting)
     monkeypatch.setattr(notify, "wanted", wanted)
     monkeypatch.setattr(notify, "notify", send)
+    followed = []
+
+    async def register(_pool, key, source, symbol, d, entry, stop, target, entry_t):
+        followed.append((symbol, d, entry, stop, target, entry_t))
+
+    monkeypatch.setattr(cf.signal_followup, "register", register)
     now_ts = climbing()[-1]["t"] + 320
     result = asyncio.run(cf.scan(cf.stock_symbols(["NIFTY 50", "TCS", "INFY.NS", "NOFO"]), now_ts))
     assert [r["symbol"] for r in result["ce"]] == ["TCS"] and [r["symbol"] for r in result["pe"]] == ["INFY"]
@@ -133,4 +139,7 @@ def test_a_scan_ranks_the_passing_stocks_and_sends_each_once(monkeypatch):
     now = dt.datetime.fromtimestamp(now_ts, IST)
     assert len(asyncio.run(cf.send_new(None, result, now))) == 2 and "UNDERLYING" in sent[0] and "NOT A VALIDATED SIGNAL" in sent[0]
     assert asyncio.run(cf.send_new(None, result, now)) == []
+    assert [f[0] for f in followed] == ["TCS", "INFY"]                  # each sent pick is followed, once
+    symbol, d, entry, stop, target, entry_t = followed[0]
+    assert d == 1 and stop < entry < target and entry_t == result["ce"][0]["bar_t"] + cf.BAR
     assert asyncio.run(cf.send_new(None, result, now + dt.timedelta(days=1))) == []       # an old bar is never sent

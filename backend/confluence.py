@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 import auth
 import autotrader
 import notify
+import signal_followup
 
 router = APIRouter(prefix="/api/confluence")
 
@@ -350,6 +351,9 @@ async def send_new(pool, result: dict, now: dt.datetime) -> list:
         batch = new[i:i + 5]
         if await notify.notify(pool, "confluence", message(batch)):
             out += batch
+            for r in batch:                       # followed to the target or the invalid level (signal_followup says which was reached)
+                await signal_followup.register(pool, f"confluence:{today}:{r['symbol']}:{r['side']}", "intraday scan", r["symbol"], r["dir"], r["close"],
+                                               r["invalidation"], r["target_1"], r["bar_t"] + BAR)
     if out:
         keys |= {f"{r['symbol']}:{r['side']}" for r in out}
         await auth.set_setting(pool, SENT_KEY, json.dumps({"day": today, "keys": sorted(keys)}))

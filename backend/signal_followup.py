@@ -101,6 +101,17 @@ def summary_text(rows: list, day: dt.date) -> str:
     return "\n".join(lines)
 
 
+def split(text: str, limit: int = 3800) -> list:
+    """`text` as parts of at most `limit` characters, cut between lines."""
+    parts = [""]
+    for line in text.split("\n"):
+        if parts[-1] and len(parts[-1]) + len(line) + 1 > limit:
+            parts.append(line)
+        else:
+            parts[-1] = f"{parts[-1]}\n{line}" if parts[-1] else line
+    return parts
+
+
 async def ensure_schema(pool) -> None:
     async with pool.acquire() as conn:
         await conn.execute(SCHEMA)
@@ -178,7 +189,12 @@ async def daily(pool, day: Optional[dt.date] = None) -> str:
         rows = [dict(r) for r in await conn.fetch("SELECT * FROM signal_watch WHERE day = $1 ORDER BY entry_t, id", day)]
     if not rows:
         return "no signals were sent today, so no summary"
-    return await notify.report(pool, KIND, summary_text(rows, day))
+    result = daily_jobs.SENT
+    for part in split(summary_text(rows, day)):                 # a busy day is longer than one Telegram message
+        result = await notify.report(pool, KIND, part)
+        if result != daily_jobs.SENT:
+            break
+    return result
 
 
 async def summary_loop(pool) -> None:

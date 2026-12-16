@@ -79,3 +79,11 @@ def test_the_index_has_a_card_without_the_upstox_token(monkeypatch):
     monkeypatch.setattr(stock_cards, "_cache", {"at": 0.0, "data": {}})
     asyncio.run(stock_cards.build())
     assert asked == ["^NSEI"] and list(stock_cards._cache["data"]) == ["NIFTY 50"]
+
+
+def test_a_long_closing_summary_is_cut_between_lines():
+    import signal_followup
+    lines = [f"line {i} " + "x" * 90 for i in range(100)]
+    parts = signal_followup.split("\n".join(lines))
+    assert len(parts) > 1 and all(len(p) <= 3800 for p in parts) and "\n".join(parts).split("\n") == lines
+    assert signal_followup.split("short") == ["short"]
