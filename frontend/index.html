@@ -74,7 +74,7 @@
     </div>
     <div class="tb-search">
       <span class="tb-search-ic">⌕</span>
-      <input id="top-search" type="text" list="sym-list" placeholder="Search a stock, index or contract…" autocomplete="off" oninput="debounceSearch(event, 'sym-list')" />
+      <input id="top-search" type="text" list="sym-list" placeholder="Search" aria-label="Search a stock, index or contract" autocomplete="off" oninput="debounceSearch(event, 'sym-list')" />
       <button type="button" class="tb-btn" title="Browse all NSE stocks" onclick="openStockBrowser('stocks', v => { document.getElementById('top-search').value = v; document.getElementById('top-search').dispatchEvent(new Event('change')); })">Browse</button>
     </div>
     <div class="tb-indices">

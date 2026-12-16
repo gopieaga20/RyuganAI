@@ -231,3 +231,7 @@ html:root .nticker-live { background: var(--accent); color: var(--on-accent); }
 @media (max-width: 720px) { .sk-cards { grid-template-columns: minmax(0, 1fr); } .tb-wl { padding: 4px 8px; } }
 @media (max-width: 600px) { #hm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 @media (prefers-reduced-motion: reduce) { .sk { transition: none; } .sk:hover { transform: none; } }
+
+/* Top search: the bar shows the focus, not the text field inside it too */
+html:root .tb-search input:focus, html:root .tb-search input:focus-visible { outline: 0; border: 0; box-shadow: none; }
+html:root .tb-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
