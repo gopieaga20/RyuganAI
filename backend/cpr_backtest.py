@@ -84,7 +84,7 @@ import liquidity
 import smc
 
 router = APIRouter(prefix="/api/cpr")
-hooks: dict = {"history": None, "lot": None, "active": None, "contracts": None, "future": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
+hooks: dict = {"history": None, "lot": None, "active": None, "contracts": None, "future": None, "allowed": None}        # set by main.py: async (price_symbol, days, interval "5m" | "1m" | "3m") -> candles {t (s), o, h, l, c, v}; und -> lot size
 INDEX_PREM, STOCK_PREM, INDEX_THETA, STOCK_THETA, DELTA = 0.0055, 0.02, 0.07, 0.03, 0.5
 ANGEL = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -1061,6 +1061,8 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     contract = autotrader.underlying_from_contract(symbol.replace(" ", "")) is not None          # an option's own chart: levels only
     pool = getattr(request.app.state, "pool", None)
     runs = [] if contract else [(picked[0], picked[1].settings(), picked[1].tf)] if picked else await hooks["active"](pool, und) if hooks["active"] and pool else []
+    if runs and pool and hooks["allowed"] and not await hooks["allowed"](pool, und):        # "Strategies on stocks" is off: levels only
+        runs = []
     r = simulate(candles, und, lot)
     if runs:
         trades, zones, by_tf, vwma = [], [], {5: candles}, None

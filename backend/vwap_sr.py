@@ -319,7 +319,11 @@ async def loop(pool) -> None:
             cfg = await notify.load_settings(pool)
             if not (cfg["enabled"] and cfg.get(KIND) and notify.configured()):
                 continue
-            await scan(pool, (await autotrader.load_settings(pool))["universe"])
+            auto = await autotrader.load_settings(pool)
+            universe = auto["universe"]
+            if not auto.get("stock_strategies", True):                               # "Strategies on stocks" is off: the indices only
+                universe = [s for s in universe if autotrader.underlying_of(s) in ("NIFTY", "BANKNIFTY") or s.strip().upper() == "SENSEX"]
+            await scan(pool, universe)
         except asyncio.CancelledError:
             raise
         except Exception as e:

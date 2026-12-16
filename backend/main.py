@@ -974,7 +974,7 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
 
 
-cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs, saved=strategy_live.refresh,
+cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs, saved=strategy_live.refresh, allowed=strategy_live.strategies_on,
                           contracts=lambda u: get_option_contracts(u), future=current_future)
 premarket.hooks["news"] = lambda q, limit: get_news(q=q, limit=limit)
 account.hooks["live_off"] = lambda: _live_state.update(enabled=False, enabled_at=None)
@@ -1327,6 +1327,7 @@ class SymbolSetting(BaseModel):
 class AutoTradeSettings(BaseModel):
     # these four used to sit on SymbolSetting by mistake, so the Settings form could never save them (the server kept its defaults)
     auto_stocks: Optional[bool] = None
+    stock_strategies: Optional[bool] = None
     premium_per_trade: Optional[int] = Field(default=None, ge=0, le=500000)
     sl_cooldown_min: Optional[int] = Field(default=None, ge=0, le=375)
     min_confidence: Optional[int] = Field(default=None, ge=50, le=100)
@@ -1367,7 +1368,7 @@ def _settings_view(cfg: dict) -> dict:
     return {"settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "universe",
                                                               "nifty_max_per_day", "stock_max_per_day", "product",
                                                               "max_same_direction", "max_stops_per_day", "nifty_agree",
-                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min", "exit_levels")},
+                                                              "premium_per_trade", "sl_cooldown_min", "auto_stocks", "entry_from_min", "entry_to_min", "exit_levels", "stock_strategies")},
             "symbols": rows}
 
 
@@ -1385,7 +1386,7 @@ async def autotrade_status(request: Request):
     now = autotrader.now_ist()
     return {
         "enabled": cfg["enabled"], "market_open": autotrader.market_open(now),
-        "settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "nifty_qty", "universe", "symbols", "exit_levels")},
+        "settings": {k: cfg[k] for k in ("min_confidence", "max_positions", "max_trades_per_day", "sl_pct", "tp_pct", "lots", "nifty_qty", "universe", "symbols", "exit_levels", "stock_strategies")},
         "orders_today": orders_today,
         "state": _autotrade_state, "open_auto_positions": open_auto,
         "closed_auto_trades": trades, "closed_auto_net_pnl": float(pnl),
@@ -1407,6 +1408,10 @@ class NotifySettings(BaseModel):
     trend: bool = True
     vwap_sr: bool = True
     approved: bool = True
+    results: bool = True
+    confluence: bool = True
+    sector: bool = True
+    indicators: bool = False
     loss_alert_pct: float = Field(default=5, ge=1, le=90)
     near_pct: float = Field(default=80, ge=50, le=99)
     call_min_confidence: float = Field(default=80, ge=1, le=100)
@@ -1454,6 +1459,8 @@ async def autotrade_settings(req: AutoTradeSettings, request: Request):
     if "symbols" in patch:
         patch["symbols"] = autotrader.clean_symbols({k: {f: x for f, x in v.items() if x is not None} for k, v in patch["symbols"].items()})
     cfg = await autotrader.save_settings(_get_pool(request), patch)
+    if "stock_strategies" in patch:
+        await strategy_live.load(_get_pool(request))          # the scanner reads the running copy
     return _settings_view(cfg)
 
 
