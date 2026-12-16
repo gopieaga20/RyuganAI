@@ -38,7 +38,7 @@ export const WL = (() => {
 
   async function renderItems() {
     const container = document.getElementById('wl-items');
-    if (!container) return;
+    if (!container || document.getElementById('wl-drawer')?.hidden) return;       // prices are asked for only while the panel is open
     const syms = state.lists[state.active] || [];
     if (syms.length === 0) {
       container.innerHTML = '<div class="empty-state">No symbols. Add one above.</div>';
@@ -46,7 +46,7 @@ export const WL = (() => {
     }
     // Show placeholder rows immediately then fill with prices
     container.innerHTML = syms.map((s, i) =>
-      `<div class="witem" id="wl-row-${i}" onclick="window.switchTab('chart');import('./js/chart-page.js').then(m => m.selectSymbol('${DOM.esc(s)}'))">
+      `<div class="witem" id="wl-row-${i}" onclick="document.getElementById('wl-drawer').hidden=true;window.switchTab('chart');import('./js/chart-page.js').then(m => m.selectSymbol('${DOM.esc(s)}'))">
         <div><div class="wi-sym">${DOM.esc(s)}</div></div>
         <div class="wi-price" id="wl-price-${i}">...</div>
         <div class="wi-chg" id="wl-chg-${i}" style="font-size:10px;min-width:52px;text-align:right">--</div>
@@ -94,6 +94,13 @@ export const WL = (() => {
     },
 
     refresh() { renderItems(); },
+
+    /** Replace a list the server fills (today's movers). The first time of a day it also becomes the list that is showing. */
+    setList(name, symbols, day) {
+      state.lists[name] = [...symbols];
+      if (state.filled !== day) { state.filled = day; state.active = name; }
+      save(); renderSelect(); renderItems(); changed();
+    },
 
     addSymbol() {
       const inp = document.getElementById('wl-add-sym');

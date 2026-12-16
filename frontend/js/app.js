@@ -9,6 +9,7 @@ import { isLiveAllowed, prefsLoaded } from './strategy-prefs.js';
 import { DOM } from './dom-utils.js';
 import { State } from './state.js';
 import { WL } from './watchlist.js';
+import { CONFIG } from './config.js';
 import { fetchLiveTickers, fetchGlobalCues, debounceSearch } from './market-data.js';
 import { generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
 import { askA, sendChat } from './chat.js';
@@ -107,6 +108,7 @@ window.addEventListener('load', async () => {
   await initProfile(user);                         // profile menu + settings (also loads the strategy toggles and the live permission)
   // Initialize watchlist
   WL.init();
+  initWatchlistPanel();
   initChartPage();
   initAutoTrade();
   initLive();
@@ -139,6 +141,30 @@ window.addEventListener('load', async () => {
    (both static markup and runtime-generated HTML strings).
 ═══════════════════════════════════════════ */
 window.switchTab = switchTab;
+
+/* The watchlist panel on the right. The list of the 9:20 movers is filled from the server each time it opens. */
+function initWatchlistPanel() {
+  const drawer = document.getElementById('wl-drawer'), button = document.getElementById('wl-open');
+  const show = open => {
+    drawer.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) { WL.refresh(); loadMovers(); }
+  };
+  button.addEventListener('click', () => show(drawer.hidden));
+  document.getElementById('wl-close').addEventListener('click', () => show(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !drawer.hidden) show(false); });
+  loadMovers();
+}
+
+async function loadMovers() {
+  try {
+    const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/movers`, { cache: 'no-store' });
+    const m = r.ok ? await r.json() : null;
+    if (!m?.date) return;
+    WL.setList('Movers 9:20', [...m.gainers, ...m.losers].map(x => x.symbol), m.date);
+    document.getElementById('wl-note').textContent = `“Movers 9:20” was last filled on ${m.date} at ${m.time} IST.`;
+  } catch { /* the panel works without it */ }
+}
 
 /* Theme: dark by default, light on request; the choice is remembered. */
 export function toggleTheme() {

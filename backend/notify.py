@@ -16,8 +16,8 @@ from typing import Optional
 import httpx
 
 SETTINGS_KEY = "notify_settings"
-KINDS = ("live_orders", "live_exits", "paper", "calls", "positions", "screener", "premarket", "week52", "trend", "vwap_sr", "approved", "results", "confluence", "sector", "indicators")
-DEFAULTS = {"enabled": False, "live_orders": True, "live_exits": True, "paper": True, "calls": True, "positions": True, "screener": True, "premarket": True, "week52": True, "trend": True, "vwap_sr": True, "approved": True, "results": True, "confluence": True, "sector": True, "indicators": False,
+KINDS = ("live_orders", "live_exits", "paper", "calls", "positions", "screener", "premarket", "week52", "trend", "vwap_sr", "approved", "results", "confluence", "sector", "indicators", "movers")
+DEFAULTS = {"enabled": False, "live_orders": True, "live_exits": True, "paper": True, "calls": True, "positions": True, "screener": True, "premarket": True, "week52": True, "trend": True, "vwap_sr": True, "approved": True, "results": True, "confluence": True, "sector": True, "indicators": False, "movers": True,
             "call_min_confidence": 80, "loss_alert_pct": 5, "near_pct": 80}
 SEND_TIMEOUT = 8.0
 MAX_PER_MINUTE = 20

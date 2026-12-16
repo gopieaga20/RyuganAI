@@ -32,6 +32,7 @@ BAD_TOKEN_S = 600                      # after a refused token, Upstox is not tr
 _http = httpx.Client(timeout=TIMEOUT)
 _keys: dict = {}                       # "RELIANCE" -> "NSE_EQ|INE002A01018"
 _keys_at = 0.0
+_fo: set = set()                       # names that have a future on NSE (shares and indices)
 _keys_lock = threading.Lock()
 _past: dict = {}                       # (instrument key, unit, step, from, to) -> candles of the days before today (they do not change)
 _pace_lock = threading.Lock()
@@ -65,7 +66,8 @@ def _pace() -> None:
 
 def set_instruments(rows: list) -> None:
     """NSE shares from Upstox's instrument list."""
-    global _keys, _keys_at
+    global _keys, _keys_at, _fo
+    _fo = {str(r.get("underlying_symbol") or "").upper() for r in rows if r.get("segment") == "NSE_FO" and r.get("instrument_type") == "FUT"}
     _keys = {str(r.get("trading_symbol") or "").upper(): r["instrument_key"] for r in rows
              if r.get("segment") == "NSE_EQ" and r.get("instrument_type") in ("EQ", "BE") and r.get("instrument_key")}
     _keys_at = time.time()
@@ -78,6 +80,12 @@ def instrument_key(price_sym: str) -> Optional[str]:
             r.raise_for_status()
             set_instruments(json.loads(gzip.decompress(r.content)))
     return _keys.get(price_sym.upper()[:-3])
+
+
+def fo_stocks() -> list:
+    """Every share that has futures and options on NSE."""
+    instrument_key("RELIANCE.NS")                      # loads the list when it is not loaded or is old
+    return sorted(s for s in _fo if s in _keys)
 
 
 class TokenRefused(RuntimeError):

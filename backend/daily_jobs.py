@@ -23,6 +23,7 @@ CHECK_S = 60
 JOBS = {
     "premarket": ("Pre-market report", (8, 45), (11, 0)),
     "sector": ("Sector report 9:15", (9, 15), (10, 30)),
+    "movers": ("Top 5 gainers and losers 9:20", (9, 20), (10, 0)),
     "trend_pre": ("Heavyweights trend 9:00", (9, 0), (9, 44)),
     "trend_open": ("Heavyweights trend 9:45", (9, 45), (12, 0)),
     "signal_summary": ("Signals of the day: target / stop-loss / pending", (15, 25), (18, 0)),

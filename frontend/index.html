@@ -108,6 +108,7 @@
         <div class="market-status-dot" id="mpulse"></div>
         <div><div id="mstatus-txt">Checking...</div><div class="sb-clock" id="clock">--:--:-- IST</div></div>
       </div>
+      <button type="button" class="tb-wl" id="wl-open" aria-controls="wl-drawer" aria-expanded="false">☰ Watchlist</button>
       <button class="tb-icon" id="theme-toggle" title="Switch dark / light theme" onclick="toggleTheme()">◐</button>
       <div class="pf-wrap">
         <button class="tb-icon pf-avatar" id="profile-btn" title="Profile and settings" aria-haspopup="menu" aria-expanded="false">?</button>
@@ -121,6 +122,21 @@
       </div>
     </div>
   </header>
+
+  <aside class="wl-drawer" id="wl-drawer" hidden aria-label="Watchlist">
+    <div class="wl-header">
+      <select class="wl-list-select" id="wl-list-select" aria-label="Which list" onchange="WL.switchList(this.value)"></select>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="WL.promptNewList()" title="New list">＋ List</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="WL.deleteList(document.getElementById('wl-list-select').value)" title="Delete this list">Delete</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="wl-close" aria-label="Close the watchlist">✕</button>
+    </div>
+    <form class="wl-add-row" onsubmit="event.preventDefault(); WL.addSymbol()">
+      <input class="hm-input wl-add-input" id="wl-add-sym" placeholder="Add a symbol, e.g. TCS" aria-label="Symbol to add" autocomplete="off">
+      <button type="submit" class="btn btn-primary btn-sm">Add</button>
+    </form>
+    <div class="sc-s" id="wl-note"></div>
+    <div id="wl-items"></div>
+  </aside>
 
   <div class="layout">
 
@@ -183,11 +199,12 @@
           <div class="hm-tools">
             <input type="search" id="hm-search" class="hm-input" placeholder="Search a stock" aria-label="Search a stock" autocomplete="off">
             <select id="hm-sort" class="hm-input" aria-label="Sort the cards">
-              <option value="name">A to Z</option><option value="up">Top gainers</option><option value="down">Top losers</option>
+              <option value="score">Most checks agreeing</option><option value="name">A to Z</option><option value="up">Top gainers</option><option value="down">Top losers</option>
             </select>
           </div>
         </div>
         <div class="hm-index" id="hm-index"></div>
+        <p class="sc-s" id="hm-legend" hidden>Bullish / bearish counts five checks: price against yesterday's close, VWAP, the pivot and the middle of today's range, and EMA 9 against EMA 21. Zone is between VWAP and EMA 21. Risk and R:R are the distances from the price to the nearest level behind it and the second level ahead. Numbers from levels, not advice.</p>
         <div class="hm-grid" id="hm-grid" aria-live="polite"></div>
         <div class="hm-modal" id="hm-modal" hidden>
           <div class="hm-dialog" role="dialog" aria-modal="true" aria-labelledby="hm-dlg-title">
@@ -211,7 +228,7 @@
                   <div class="ch-price" id="ch-price">--</div>
                   <div class="ch-chg" id="ch-chg"></div>
                   <div class="ch-sub" id="ch-sub"></div>
-                  <button type="button" class="btn btn-ghost btn-sm" id="ch-wl" hidden title="Put this symbol in the watchlist in the sidebar">＋ Add to watchlist</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="ch-wl" hidden title="Put this symbol in the list showing in the Watchlist panel">＋ Add to watchlist</button>
                 </div>
                 <div class="ch-tools">
                   <div class="seg" id="ch-tf"></div>
@@ -1205,6 +1222,7 @@
               <pre id="pm-text" class="sc-s" style="display:none;white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0 8px"></pre>
               <label class="nf-check"><input type="checkbox" id="nf-vwap_sr"> VWAP + support / resistance signals (Rule 1 and Rule 2, your scan list, 1-minute candles; paused while a strategy is approved)</label>
               <label class="nf-check"><input type="checkbox" id="nf-approved"> Signals of each symbol's strategies (chosen on the Chart page)</label>
+              <label class="nf-check"><input type="checkbox" id="nf-movers"> Top 5 gainers and losers of the F&amp;O stocks at 9:20 (needs the Upstox token)</label>
               <label class="nf-check"><input type="checkbox" id="nf-sector"> Sector report at 9:15 (needs the Upstox token)</label>
               <label class="nf-check"><input type="checkbox" id="nf-indicators"> Indicator crossings on 5-minute candles: EMA 9/21, VWAP, CPR (every symbol with Alerts on; off until ticked, can be many messages; not trade signals)</label>
               <label class="nf-check"><input type="checkbox" id="nf-confluence"> New picks of the intraday scan (Screener page; not a validated signal)</label>

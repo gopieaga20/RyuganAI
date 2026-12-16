@@ -2,11 +2,11 @@
 /* Dashboard: the Nifty 50 and its stocks as cards with the day's line (backend/nifty50.py). */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { sparkPoints, arrange, tone } from './home-utils.js';
+import { sparkPoints, arrange, tone, sides, candleSvg } from './home-utils.js';
 
 const $ = id => document.getElementById(id);
 const REFRESH_MS = 60000;
-let data = null, wired = false, loading = false, opener = null;
+let data = null, signals = {}, wired = false, loading = false, opener = null, retry = null;
 
 const num = v => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--');
 const signed = v => `${v >= 0 ? '+' : ''}${num(v)}`;
@@ -31,11 +31,46 @@ function cardHtml(c, big = false) {
   </article>`;
 }
 
+/** A stock's card: bias, how many of the five checks agree, the candles and the levels. Without candles yet it shows the day's line. */
+function stockHtml(c) {
+  const s = c.signal;
+  if (!s) return cardHtml(c);
+  const bull = s.bias === 'BULLISH';
+  const levels = bull ? [['Support 1', s.S1, 's'], ['Resistance 1', s.R1, 'r'], ['Resistance 2', s.R2, 'r']]
+    : [['Resistance 1', s.R1, 'r'], ['Support 1', s.S1, 's'], ['Support 2', s.S2, 's']];
+  const lines = levels.map(([label, value, cls]) => ({ name: label[0] + label.slice(-1), value, cls }));
+  const at = s.stop != null && s.target != null ? Math.min(100, Math.max(0, ((c.price - s.stop) / (s.target - s.stop)) * 100)) : null;
+  const item = (label, value, cls = '') => `<div class="${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
+  return `<article class="sk ${bull ? 'bull' : 'bear'}" data-sym="${DOM.esc(c.symbol)}">
+    <header class="sk-top">
+      <button type="button" class="hm-open sk-id" aria-label="Details of ${DOM.esc(c.name)}"><span class="sk-sym">${DOM.esc(c.symbol)}</span><span class="hm-name">${DOM.esc(c.name)}</span></button>
+      <span class="sk-badge">${s.bias}</span>
+      <span class="sk-score" style="--p:${s.agree * 20}" title="${s.agree} of 5 checks agree">${s.agree}/5</span>
+    </header>
+    <div class="sk-move">
+      <span class="sk-pct">${signed(c.change_pct)}%</span>
+      <span class="sk-price">₹${num(c.price)} <b>${signed(c.change)}</b></span>
+    </div>
+    <div class="sk-plot">${candleSvg(s, lines) || spark(c, 60)}</div>
+    <dl class="sk-levels">
+      ${levels.map(([label, value, cls]) => item(label, `<span class="${cls}">${num(value)}</span>`)).join('')}
+      ${item('Zone', s.zone ? `${num(s.zone[0])} – ${num(s.zone[1])}` : '--', 'wide')}
+      ${item(s.risk_pct == null ? 'R:R' : `Risk ${s.risk_pct.toFixed(2)}%`, s.rr == null ? '--' : `1:${s.rr.toFixed(1)}`)}
+    </dl>
+    <div class="sk-bar">${at == null ? '' : `<i style="left:${at.toFixed(1)}%"></i>`}</div>
+  </article>`;
+}
+
 function draw() {
   if (!data) return;
-  const list = arrange(data.stocks, $('hm-search').value, $('hm-sort').value);
+  const list = arrange(data.stocks.map(c => ({ ...c, signal: signals[c.symbol] })), $('hm-search').value, $('hm-sort').value);
   DOM.setHtml('hm-index', data.index ? cardHtml(data.index, true) : '');
-  DOM.setHtml('hm-grid', list.map(c => cardHtml(c)).join('') || '<p class="hm-empty">No stock matches that search.</p>');
+  const section = (cls, title, cards) => (cards.length ? `<section class="sk-group ${cls}"><h2 class="sk-head">${title} <span>${cards.length}</span></h2><div class="sk-cards">${cards.map(stockHtml).join('')}</div></section>` : '');
+  const [bull, bear] = sides(list);
+  $('hm-grid').classList.toggle('sk-split', Object.keys(signals).length > 0);
+  DOM.setHtml('hm-grid', !list.length ? '<p class="hm-empty">No stock matches that search.</p>'
+    : Object.keys(signals).length ? section('bull', 'Bullish', bull) + section('bear', 'Bearish', bear) : list.map(c => cardHtml(c)).join(''));
+  $('hm-legend').hidden = !Object.keys(signals).length;
   const up = data.stocks.filter(s => s.change >= 0).length;
   const at = new Date(data.at * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
   DOM.setText('hm-status', `${up} up · ${data.stocks.length - up} down · updated ${at} IST`);
@@ -54,6 +89,20 @@ export async function loadHome() {
   } catch (e) {
     DOM.setText('hm-status', data ? 'Could not refresh the prices: showing the last ones.' : e.message);
   } finally { loading = false; }
+  loadSignals();
+}
+
+/** The candles and levels behind the cards. The server works them out in the background, so ask again shortly while it is at it. */
+async function loadSignals() {
+  clearTimeout(retry);
+  try {
+    const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/market/signals`, { cache: 'no-store' });
+    const j = r.ok ? await r.json() : null;
+    if (!j) return;
+    signals = j.stocks;
+    draw();
+    if (j.loading) retry = setTimeout(() => { if ($('tab-dash').classList.contains('active')) loadSignals(); }, 8000);
+  } catch { /* the price cards stay */ }
 }
 
 function find(symbol) {
@@ -96,7 +145,7 @@ function wire() {
     const view = e.target.closest('[data-view]');
     if (view) { viewChart(view.dataset.view); return; }
     if (e.target === $('hm-modal') || e.target.closest('#hm-close')) { closeDetail(); return; }
-    const card = e.target.closest('.hm-card');
+    const card = e.target.closest('.hm-card, .sk');
     if (card) showDetail(card.dataset.sym);
   });
   $('hm-search').addEventListener('input', draw);

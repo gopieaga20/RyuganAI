@@ -55,6 +55,8 @@ import nifty50
 import confluence
 import sector_report
 import indicator_alerts
+import movers
+import stock_cards
 import stock_levels
 import autotrader
 import live_broker
@@ -132,11 +134,12 @@ async def lifespan(app: FastAPI):
     source_task = asyncio.create_task(_source_watch(pool))
     sector_task = asyncio.create_task(sector_report.loop(pool))
     indicator_task = asyncio.create_task(indicator_alerts.loop(pool))
+    movers_task = asyncio.create_task(movers.loop(pool))
     followup_task = asyncio.create_task(signal_followup.loop(pool))
     summary_task = asyncio.create_task(signal_followup.summary_loop(pool))
     yield
     master_task.cancel()
-    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, confluence_task, source_task, sector_task, indicator_task, followup_task, summary_task):
+    for task in (watcher_task, auto_task, exit_task, screener_task, premarket_task, trend_task, cpr_task, strat_task, vwap_sr_task, approved_task, confluence_task, source_task, sector_task, indicator_task, movers_task, followup_task, summary_task):
         task.cancel()
         try:
             await task
@@ -962,6 +965,8 @@ app.include_router(cpr_backtest.router)
 app.include_router(cpr_sweep.router)
 app.include_router(strategy_live.router)
 app.include_router(nifty50.router)
+app.include_router(movers.router)
+app.include_router(stock_cards.router)
 app.include_router(confluence.router)
 app.include_router(risk.router)
 app.include_router(research.router)
@@ -972,6 +977,9 @@ async def _cpr_history_candles(price_sym: str, days: int, interval: str = "5m") 
     if days <= candle_cache.DAYS:                                             # charts and the future's volume; a backtest's long history is its own fetch
         return await _recent_candles(price_sym, interval, days)
     return await asyncio.to_thread(get_angel_historical, price_sym, interval, days) or []
+
+
+stock_cards.hooks.update(candles=_recent_candles, history=_cpr_history_candles)
 
 
 cpr_backtest.hooks.update(history=_cpr_history_candles, lot=lambda u: get_lot_sizes().get(u), active=strategy_live.chart_runs, saved=strategy_live.refresh, allowed=strategy_live.strategies_on,
@@ -1412,6 +1420,7 @@ class NotifySettings(BaseModel):
     confluence: bool = True
     sector: bool = True
     indicators: bool = False
+    movers: bool = True
     loss_alert_pct: float = Field(default=5, ge=1, le=90)
     near_pct: float = Field(default=80, ge=50, le=99)
     call_min_confidence: float = Field(default=80, ge=1, le=100)

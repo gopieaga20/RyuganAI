@@ -36,6 +36,7 @@ def pivots(h: float, l: float, c: float) -> dict:
     return {"P": p, "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + (h - l), "S2": p - (h - l)}
 
 
+INDICES = (("Nifty 50", "^NSEI"), ("Bank Nifty", "^NSEBANK"), ("Sensex", "^BSESN"))       # the levels of the main report
 _levels_cache: dict = {}                         # (symbol, day) -> levels: they do not change during the day
 
 
@@ -59,7 +60,7 @@ async def day_levels(price_sym: str, today: dt.date, history: Callable) -> Optio
 
 
 async def watchlist_levels(pool, today: dt.date) -> list:
-    """[(symbol, levels or None)] for every stock of the watchlist (the Nifty and Bank Nifty are in the main report)."""
+    """[(symbol, levels or None)] for every stock of the watchlist (the indices are in the main report)."""
     import cpr_backtest as cb
     try:
         universe = (await autotrader.load_settings(pool)).get("universe") or []
@@ -69,7 +70,7 @@ async def watchlist_levels(pool, today: dt.date) -> list:
     out = []
     for name in universe:
         und = autotrader.underlying_of(name)
-        if und in (None, "NIFTY", "BANKNIFTY") or und in [s for s, _ in out]:
+        if und in (None, "NIFTY", "BANKNIFTY", "SENSEX") or und in [s for s, _ in out]:
             continue
         got = await day_levels(cb.price_symbol(und), today, cb.hooks["history"]) if cb.hooks["history"] else None
         out.append((und, got))
@@ -150,7 +151,7 @@ def build_report(d: dict) -> str:
         L.append(" · ".join(f"{k} {_pct(v)}" for k, v in used.items()))
 
     L += ["", "LEVELS (previous session)"]
-    for name in ("Nifty 50", "Bank Nifty"):
+    for name, _ in INDICES:
         x = (d.get("levels") or {}).get(name)
         if not x:
             L.append(f"{name}: n/a")
@@ -252,19 +253,20 @@ async def _levels(pool) -> dict:
     out = {}
     try:
         async with pool.acquire() as conn:
-            for name, sym in (("Nifty 50", "^NSEI"), ("Bank Nifty", "^NSEBANK")):
+            for name, sym in INDICES:
                 r = await conn.fetchrow("SELECT d, h, l, c FROM daily_candles WHERE symbol = $1 ORDER BY d DESC LIMIT 1", sym)
                 if r:
                     out[name] = {"date": r["d"].strftime("%d %b"), "h": float(r["h"]), "l": float(r["l"]), "c": float(r["c"])}
     except Exception as e:
         print(f"[WARN] premarket levels: {e}")
-    missing = [n for n in ("Nifty 50", "Bank Nifty") if n not in out]
+    missing = [n for n, _ in INDICES if n not in out]
     if missing:                                   # nothing stored yet: ask Angel for the last few daily candles
         try:
             import angel_broker
             import screener_data
             for name in missing:
-                rows = screener_data.angel_to_rows(await asyncio.to_thread(angel_broker.get_historical, "^NSEI" if name == "Nifty 50" else "^NSEBANK", "1d", 10) or [])
+                rows = screener_data.angel_to_rows(await asyncio.to_thread(angel_broker.get_historical, dict(INDICES)[name], "1d", 10) or [])
+                rows = [r for r in rows if r[0] < autotrader.now_ist().date().isoformat()]          # today's half-made candle is not a previous session
                 if rows:
                     d, o, h, l, c, v = rows[-1]
                     out[name] = {"date": dt.date.fromisoformat(d).strftime("%d %b"), "h": h, "l": l, "c": c}
