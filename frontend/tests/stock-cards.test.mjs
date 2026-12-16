@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, sides, candleSvg } from '../js/home-utils.js';
+import { arrange, sides, candleSvg, withPrice } from '../js/home-utils.js';
 
 const card = (symbol, change, signal) => ({ symbol, name: symbol, change, change_pct: change, signal });
 
@@ -22,4 +22,11 @@ test('the chart draws the candles and only the levels near them', () => {
   assert.equal((svg.match(/<g class/g) || []).length, 2);
   assert.doesNotMatch(svg, /NaN|undefined/);
   assert.equal(candleSvg({ candles: [] }, []), '');
+});
+
+test('the live price moves the last candle only', () => {
+  const sig = { candles: [[10, 11, 9, 10.5], [10.5, 12, 10, 11.5]] };
+  assert.deepEqual(withPrice(sig, 13).candles, [[10, 11, 9, 10.5], [10.5, 13, 10, 13]]);
+  assert.deepEqual(sig.candles[1], [10.5, 12, 10, 11.5]);
+  assert.equal(withPrice({ candles: [] }, 5).candles.length, 0);
 });

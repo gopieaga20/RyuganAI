@@ -19,3 +19,10 @@ def test_a_card_has_the_days_change_and_line():
 
 def test_there_are_fifty_stocks():
     assert len(nifty50.STOCKS) == 50
+
+
+def test_a_live_price_replaces_the_cards_price_and_change():
+    base = nifty50.card("ITC", "ITC", result(11.0, 10.0, [10.5, 11.0]))
+    got = nifty50.apply_live(base, {"price": 12.0, "prev_close": None})
+    assert (got["price"], got["change"], got["change_pct"], got["line"], got["high"]) == (12.0, 2.0, 20.0, [10.5, 11.0], 12)
+    assert nifty50.apply_live(base, {"price": 9.0, "prev_close": 12.0, "high": 13})["change_pct"] == -25.0 and base["price"] == 11.0

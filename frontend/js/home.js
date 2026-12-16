@@ -2,10 +2,11 @@
 /* Dashboard: the Nifty 50 and its stocks as cards with the day's line (backend/nifty50.py). */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { sparkPoints, arrange, tone, sides, candleSvg } from './home-utils.js';
+import { sparkPoints, arrange, tone, sides, candleSvg, withPrice } from './home-utils.js';
 
 const $ = id => document.getElementById(id);
-const REFRESH_MS = 60000;
+const REFRESH_MS = 60000, TICK_MS = 3000;
+let drawnAt = 0, signalsAt = 0;
 let data = null, signals = {}, wired = false, loading = false, opener = null, retry = null;
 
 const num = v => (Number.isFinite(v) ? v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--');
@@ -31,14 +32,17 @@ function cardHtml(c, big = false) {
   </article>`;
 }
 
+const levelsOf = s => (s.bias === 'BULLISH' ? [['Support 1', s.S1, 's'], ['Resistance 1', s.R1, 'r'], ['Resistance 2', s.R2, 'r']]
+  : [['Resistance 1', s.R1, 'r'], ['Support 1', s.S1, 's'], ['Support 2', s.S2, 's']]);
+const linesOf = s => levelsOf(s).map(([label, value, cls]) => ({ name: label[0] + label.slice(-1), value, cls }));
+
 /** A stock's card: bias, how many of the five checks agree, the candles and the levels. Without candles yet it shows the day's line. */
 function stockHtml(c, index = false) {
   const s = c.signal;
   if (!s) return cardHtml(c, index);
   const bull = s.bias === 'BULLISH';
-  const levels = bull ? [['Support 1', s.S1, 's'], ['Resistance 1', s.R1, 'r'], ['Resistance 2', s.R2, 'r']]
-    : [['Resistance 1', s.R1, 'r'], ['Support 1', s.S1, 's'], ['Support 2', s.S2, 's']];
-  const lines = levels.map(([label, value, cls]) => ({ name: label[0] + label.slice(-1), value, cls }));
+  const levels = levelsOf(s);
+  const lines = linesOf(s);
   const at = s.stop != null && s.target != null ? Math.min(100, Math.max(0, ((c.price - s.stop) / (s.target - s.stop)) * 100)) : null;
   const item = (label, value, cls = '') => `<div class="${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
   return `<article class="sk ${bull ? 'bull' : 'bear'}${index ? ' index' : ''}" data-sym="${DOM.esc(c.symbol)}">
@@ -72,9 +76,36 @@ function draw() {
   DOM.setHtml('hm-grid', !list.length ? '<p class="hm-empty">No stock matches that search.</p>'
     : split ? section('bull', 'Bullish', bull) + section('bear', 'Bearish', bear) : list.map(c => cardHtml(c)).join(''));
   $('hm-legend').hidden = !Object.keys(signals).length;
+  drawnAt = Date.now();
+  status();
+}
+
+function status() {
   const up = data.stocks.filter(s => s.change >= 0).length;
-  const at = new Date(data.at * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-  DOM.setText('hm-status', `${up} up · ${data.stocks.length - up} down · updated ${at} IST`);
+  const at = new Date(data.at * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  DOM.setText('hm-status', `${up} up · ${data.stocks.length - up} down · updated ${at} IST · ${data.live ? `prices from ${data.live}` : 'prices from Yahoo, may lag'}`);
+}
+
+/** New prices written into the cards that are there, so nothing jumps between the minute's redraws. */
+function tick() {
+  for (const c of [data.index, ...data.stocks]) {
+    const el = c && $('tab-dash').querySelector(`[data-sym="${CSS.escape(c.symbol)}"]`);
+    if (!el) continue;
+    const put = (sel, html) => { const t = el.querySelector(sel); if (t && t.innerHTML !== html) t.innerHTML = html; };
+    const s = signals[c.symbol];
+    if (!s) {
+      put('.hm-price', num(c.price));
+      put('.hm-chg', `${c.change >= 0 ? '▲' : '▼'} ${signed(c.change)} (${signed(c.change_pct)}%)`);
+      continue;
+    }
+    const index = c === data.index;
+    put('.sk-pct', `${signed(c.change_pct)}%`);
+    put('.sk-price', `${index ? '' : '₹'}${num(c.price)} <b>${signed(c.change)}</b>`);
+    const dot = el.querySelector('.sk-bar i');
+    if (dot && s.stop != null && s.target != null) dot.style.left = `${Math.min(100, Math.max(0, ((c.price - s.stop) / (s.target - s.stop)) * 100)).toFixed(1)}%`;
+    if (data.open) put('.sk-plot', (index ? candleSvg(withPrice(s, c.price), linesOf(s), 900, 230) : candleSvg(withPrice(s, c.price), linesOf(s))) || spark(c, 60));
+  }
+  status();
 }
 
 export async function loadHome() {
@@ -86,16 +117,17 @@ export async function loadHome() {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || `Prices unavailable (${r.status}).`);
     data = j;
-    draw();
+    if (Date.now() - drawnAt >= REFRESH_MS) draw(); else tick();
   } catch (e) {
     DOM.setText('hm-status', data ? 'Could not refresh the prices: showing the last ones.' : e.message);
   } finally { loading = false; }
-  loadSignals();
+  if (Date.now() - signalsAt >= REFRESH_MS) loadSignals();
 }
 
 /** The candles and levels behind the cards. The server works them out in the background, so ask again shortly while it is at it. */
 async function loadSignals() {
   clearTimeout(retry);
+  signalsAt = Date.now();
   try {
     const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/market/signals`, { cache: 'no-store' });
     const j = r.ok ? await r.json() : null;
@@ -152,5 +184,8 @@ function wire() {
   $('hm-search').addEventListener('input', draw);
   $('hm-sort').addEventListener('change', draw);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
-  setInterval(() => { if (!document.hidden && $('tab-dash').classList.contains('active')) loadHome(); }, REFRESH_MS);
+  setInterval(() => {                                   // every few seconds while the market is open, else once a minute
+    if (document.hidden || !$('tab-dash').classList.contains('active')) return;
+    if (data?.open || Date.now() - drawnAt >= REFRESH_MS) loadHome();
+  }, TICK_MS);
 }

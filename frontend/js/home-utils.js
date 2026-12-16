@@ -45,4 +45,12 @@ export function candleSvg(sig, lines, w = 300, h = 90, pad = 9) {
   return `<svg class="sk-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${zone}${levels}${candles}<polyline class="sk-vwap" points="${vwap}"/></svg>`;
 }
 
+/** The signal with the live price as the last candle's close (its high and low stretched to it). */
+export function withPrice(sig, price) {
+  const bars = sig?.candles || [];
+  if (!bars.length || !Number.isFinite(price)) return sig;
+  const [o, h, l] = bars[bars.length - 1];
+  return { ...sig, candles: [...bars.slice(0, -1), [o, Math.max(h, price), Math.min(l, price), price]] };
+}
+
 export const tone = change => (change >= 0 ? 'up' : 'down');
