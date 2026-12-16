@@ -1,8 +1,8 @@
 """What the Dashboard's stock cards show on top of the price: today's 5-minute candles, the pivot levels, a zone and whether five simple checks lean
 bullish or bearish. Arithmetic on the candles, not a prediction.
 
-Built for the 50 Nifty stocks from Upstox candles (without the Upstox token there are none: 50 stocks would use up Angel's allowance). One background
-build serves everyone for CACHE_S seconds."""
+Built for the Nifty 50 index (Angel candles) and its 50 stocks (Upstox candles; without the Upstox token only the index has a card of this kind, as 50
+stocks would use up Angel's allowance). One background build serves everyone for CACHE_S seconds."""
 import asyncio
 import datetime as dt
 import time
@@ -65,8 +65,7 @@ def analyse(candles: list, levels: dict) -> Optional[dict]:
             "candles": [[c["o"], c["h"], c["l"], c["c"]] for c in today], "vwap": [round(v, 2) for v in vwap]}
 
 
-async def _one(symbol: str) -> Optional[dict]:
-    price_sym = f"{symbol}.NS"
+async def _one(symbol: str, price_sym: str) -> Optional[dict]:
     try:
         candles = await hooks["candles"](price_sym, "5m", 7)
         if not candles:
@@ -78,9 +77,11 @@ async def _one(symbol: str) -> Optional[dict]:
 
 
 async def build() -> None:
-    names = list(nifty50.STOCKS)
-    found = await asyncio.gather(*(_one(s) for s in names))
-    data = {s: x for s, x in zip(names, found) if x}
+    wanted = list(nifty50.INDEX.items())
+    if candle_source.token():
+        wanted += [(s, f"{s}.NS") for s in nifty50.STOCKS]
+    found = await asyncio.gather(*(_one(s, price_sym) for s, price_sym in wanted))
+    data = {s: x for (s, _), x in zip(wanted, found) if x}
     _cache.update(at=time.time(), data=data or _cache["data"])
 
 
@@ -88,7 +89,7 @@ async def build() -> None:
 async def signals():
     """What is ready now; an old or missing set is rebuilt in the background ("loading")."""
     global _task
-    if not (candle_source.token() and hooks["candles"]):
+    if not hooks["candles"]:
         return {"stocks": {}, "loading": False}
     if time.time() - _cache["at"] >= CACHE_S and (_task is None or _task.done()):
         _task = asyncio.create_task(build())

@@ -1,4 +1,5 @@
 """The 9:20 movers, the Dashboard's stock cards and Sensex in the pre-market levels."""
+import asyncio
 import datetime as dt
 import gzip  # noqa: F401  (candle_source reads a gzip list; set_instruments takes the rows)
 
@@ -64,3 +65,17 @@ def test_a_falling_day_is_bearish_with_the_stop_above():
 def test_sensex_has_levels_in_the_premarket_report():
     text = premarket.build_report({"date": dt.date(2026, 12, 16), "levels": {"Sensex": {"date": "15 Dec", "h": 85200.0, "l": 84800.0, "c": 85000.0}}})
     assert "Sensex close 85,000.00" in text and "S2 84,600 · S1 84,800 · P 85,000 · R1 85,200 · R2 85,400" in text
+
+
+def test_the_index_has_a_card_without_the_upstox_token(monkeypatch):
+    asked = []
+
+    async def one(symbol, price_sym):
+        asked.append(price_sym)
+        return {"bias": "BULLISH"}
+
+    monkeypatch.setattr(stock_cards, "_one", one)
+    monkeypatch.setattr(candle_source, "token", lambda: "")
+    monkeypatch.setattr(stock_cards, "_cache", {"at": 0.0, "data": {}})
+    asyncio.run(stock_cards.build())
+    assert asked == ["^NSEI"] and list(stock_cards._cache["data"]) == ["NIFTY 50"]

@@ -32,16 +32,16 @@ function cardHtml(c, big = false) {
 }
 
 /** A stock's card: bias, how many of the five checks agree, the candles and the levels. Without candles yet it shows the day's line. */
-function stockHtml(c) {
+function stockHtml(c, index = false) {
   const s = c.signal;
-  if (!s) return cardHtml(c);
+  if (!s) return cardHtml(c, index);
   const bull = s.bias === 'BULLISH';
   const levels = bull ? [['Support 1', s.S1, 's'], ['Resistance 1', s.R1, 'r'], ['Resistance 2', s.R2, 'r']]
     : [['Resistance 1', s.R1, 'r'], ['Support 1', s.S1, 's'], ['Support 2', s.S2, 's']];
   const lines = levels.map(([label, value, cls]) => ({ name: label[0] + label.slice(-1), value, cls }));
   const at = s.stop != null && s.target != null ? Math.min(100, Math.max(0, ((c.price - s.stop) / (s.target - s.stop)) * 100)) : null;
   const item = (label, value, cls = '') => `<div class="${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
-  return `<article class="sk ${bull ? 'bull' : 'bear'}" data-sym="${DOM.esc(c.symbol)}">
+  return `<article class="sk ${bull ? 'bull' : 'bear'}${index ? ' index' : ''}" data-sym="${DOM.esc(c.symbol)}">
     <header class="sk-top">
       <button type="button" class="hm-open sk-id" aria-label="Details of ${DOM.esc(c.name)}"><span class="sk-sym">${DOM.esc(c.symbol)}</span><span class="hm-name">${DOM.esc(c.name)}</span></button>
       <span class="sk-badge">${s.bias}</span>
@@ -49,9 +49,9 @@ function stockHtml(c) {
     </header>
     <div class="sk-move">
       <span class="sk-pct">${signed(c.change_pct)}%</span>
-      <span class="sk-price">₹${num(c.price)} <b>${signed(c.change)}</b></span>
+      <span class="sk-price">${index ? '' : '₹'}${num(c.price)} <b>${signed(c.change)}</b></span>
     </div>
-    <div class="sk-plot">${candleSvg(s, lines) || spark(c, 60)}</div>
+    <div class="sk-plot">${(index ? candleSvg(s, lines, 900, 230) : candleSvg(s, lines)) || spark(c, 60)}</div>
     <dl class="sk-levels">
       ${levels.map(([label, value, cls]) => item(label, `<span class="${cls}">${num(value)}</span>`)).join('')}
       ${item('Zone', s.zone ? `${num(s.zone[0])} – ${num(s.zone[1])}` : '--', 'wide')}
@@ -64,12 +64,13 @@ function stockHtml(c) {
 function draw() {
   if (!data) return;
   const list = arrange(data.stocks.map(c => ({ ...c, signal: signals[c.symbol] })), $('hm-search').value, $('hm-sort').value);
-  DOM.setHtml('hm-index', data.index ? cardHtml(data.index, true) : '');
-  const section = (cls, title, cards) => (cards.length ? `<section class="sk-group ${cls}"><h2 class="sk-head">${title} <span>${cards.length}</span></h2><div class="sk-cards">${cards.map(stockHtml).join('')}</div></section>` : '');
+  DOM.setHtml('hm-index', data.index ? stockHtml({ ...data.index, signal: signals[data.index.symbol] }, true) : '');
+  const section = (cls, title, cards) => (cards.length ? `<section class="sk-group ${cls}"><h2 class="sk-head">${title} <span>${cards.length}</span></h2><div class="sk-cards">${cards.map(c => stockHtml(c)).join('')}</div></section>` : '');
   const [bull, bear] = sides(list);
-  $('hm-grid').classList.toggle('sk-split', Object.keys(signals).length > 0);
+  const split = data.stocks.some(s => signals[s.symbol]);
+  $('hm-grid').classList.toggle('sk-split', split);
   DOM.setHtml('hm-grid', !list.length ? '<p class="hm-empty">No stock matches that search.</p>'
-    : Object.keys(signals).length ? section('bull', 'Bullish', bull) + section('bear', 'Bearish', bear) : list.map(c => cardHtml(c)).join(''));
+    : split ? section('bull', 'Bullish', bull) + section('bear', 'Bearish', bear) : list.map(c => cardHtml(c)).join(''));
   $('hm-legend').hidden = !Object.keys(signals).length;
   const up = data.stocks.filter(s => s.change >= 0).length;
   const at = new Date(data.at * 1000).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
