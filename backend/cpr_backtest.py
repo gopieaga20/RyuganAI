@@ -1061,7 +1061,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     contract = autotrader.underlying_from_contract(symbol.replace(" ", "")) is not None          # an option's own chart: levels only
     pool = getattr(request.app.state, "pool", None)
     runs = [] if contract else [(picked[0], picked[1].settings(), picked[1].tf)] if picked else await hooks["active"](pool, und) if hooks["active"] and pool else []
-    if runs and pool and hooks["allowed"] and not await hooks["allowed"](pool, und):        # "Strategies on stocks" is off: levels only
+    if runs and hooks["allowed"] and not hooks["allowed"](und):                              # a stock: levels only
         runs = []
     r = simulate(candles, und, lot)
     if runs:

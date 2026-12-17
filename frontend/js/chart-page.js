@@ -84,7 +84,7 @@ function drawWatch() {
 /* ───────────── apply ───────────── */
 function drawApply() {
   const strategy = chosenStrategy();
-  const off = !!applied.stock_off;                     // "Strategies on stocks" is off: a stock has no strategy controls
+  const off = !!applied.stock_off;                     // a stock has no strategy controls
   for (const el of [$('ch-paper').closest('label'), $('ch-strategy').closest('label'), $('ch-settings-btn')]) el.style.display = off ? 'none' : '';
   const on = strategy ? applied.applied.includes(strategy.name) : applied.applied.length > 0;     // with none picked it shows whether anything is applied
   $('ch-paper').checked = on;
@@ -92,7 +92,7 @@ function drawApply() {
   $('ch-alert').checked = !!applied.alert;
   $('ch-paper').title = applied.options === false ? 'No options on this symbol' : strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a strategy in the Strategy list first to turn it on';
   DOM.setText('ch-paper-label', 'Paper trade');
-  DOM.setHtml('ch-applied', off ? '<span class="muted small">Strategies are off for stocks (Paper Trade page).</span>' : applied.applied.length
+  DOM.setHtml('ch-applied', off ? '<span class="muted small">Strategies run on Nifty 50, Bank Nifty and Sensex only.</span>' : applied.applied.length
     ? `<span class="muted small">Applied on ${DOM.esc(sel.sym)}:</span> ` + applied.applied.map(n => `<span class="ch-chip">${DOM.esc(n)}<button type="button" data-remove="${DOM.esc(n)}" aria-label="Stop paper trading ${DOM.esc(n)}">✕</button></span>`).join('')
     : `<span class="muted small">${applied.options === false ? 'No options on this symbol: alerts only.' : strategy ? 'Paper trading is off on this symbol.' : 'Pick a strategy above to turn paper trading on.'}</span>`);
 }

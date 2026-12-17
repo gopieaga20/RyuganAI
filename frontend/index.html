@@ -1047,8 +1047,7 @@
             <div class="fg"><label for="pt-max-open">Positions open at once</label><input type="number" id="pt-max-open" min="1" max="10" step="1"></div>
             <div class="fg"><label for="risk-trades" title="All strategies and symbols together. 0: no limit">Max trades a day (0 = no limit)</label><input type="number" id="risk-trades" min="0" max="100" step="1"></div>
           </div>
-          <label class="nf-check" style="margin:8px 0 2px"><input type="checkbox" id="as-stocks"> Strategies on stocks</label>
-          <div class="sc-s" style="margin-bottom:6px">Off: strategies give signals, alerts and paper trades only on Nifty 50, Bank Nifty and Sensex. Indicator alerts and manual orders are not affected; open positions keep their stop and target.</div>
+          <div class="sc-s" style="margin:8px 0 6px">Strategies give signals, alerts and automatic paper trades on Nifty 50, Bank Nifty and Sensex only, not on individual stocks. Indicator alerts and manual orders are not affected.</div>
           <span class="small" id="at-msg" role="status"></span>
         </div>
         <div class="card mb12" id="risk-card" data-fold="risk">

@@ -17,6 +17,12 @@ import notify
 import strategy_live as sl
 from test_cpr_backtest import bar, session, vwap_day
 
+
+@pytest.fixture(autouse=True)
+def stocks_allowed(monkeypatch):
+    """The stock code still exists, switched off by sl.STOCKS_ALLOWED (test_stock_strategies.py checks that); these tests exercise it."""
+    monkeypatch.setattr(sl, "STOCKS_ALLOWED", True)
+
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 SAVED = {"strategy": "cpr_vwap_rules", "vwap_entry": "hl", "stop_mode": "vwap", "vwap_stop": 25, "unit": "pts", "room_min": 0, "cpr_side": "close", "target_mode": "none",
          "rules_move": 0, "rules_early": 0, "rules_break": 0, "rules_hammer": 0, "tf": 5, "lots": 2}

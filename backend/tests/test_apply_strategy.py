@@ -16,6 +16,12 @@ import cpr_sweep as cs
 import strategy_live as sl
 
 
+@pytest.fixture(autouse=True)
+def stocks_allowed(monkeypatch):
+    """The stock code still exists, switched off by sl.STOCKS_ALLOWED (test_stock_strategies.py checks that); these tests exercise it."""
+    monkeypatch.setattr(sl, "STOCKS_ALLOWED", True)
+
+
 class Pool:
     def acquire(self):
         class Ctx:

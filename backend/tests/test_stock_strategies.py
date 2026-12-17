@@ -1,4 +1,4 @@
-"""The "Strategies on stocks" setting, and the alert settings keeping every kind."""
+"""Strategies run on the indices only, and the alert settings keep every kind."""
 import asyncio
 
 import autotrader
@@ -10,25 +10,17 @@ RUNNING = [{"name": "A", "approved": True, "settings": type("S", (), {"strategy"
 SAVED = {"RELIANCE": {"strategies": ["A"], "paper": True, "alert": True}}
 
 
-def test_off_is_the_default():
-    assert autotrader.merge_settings("{}")["stock_strategies"] is False
-    assert "stock_strategies" in autotrader.USER_KEYS
+def test_there_is_no_setting_for_it():
+    assert "stock_strategies" not in autotrader.USER_KEYS and "stock_strategies" not in autotrader.merge_settings("{}")
 
 
-def test_off_stops_strategies_on_stocks_only_and_keeps_what_was_saved():
-    off = sl.active_cfg("RELIANCE", RUNNING, SAVED, False)
+def test_a_stock_runs_no_strategy_but_what_was_saved_is_kept():
+    off = sl.active_cfg("RELIANCE", RUNNING, SAVED)
     assert off["strategies"] == [] and off["paper"] is False and off["alert"] is True          # its indicator alerts stay
-    assert sl.active_cfg("RELIANCE", RUNNING, SAVED, True)["strategies"] == ["A"]
     assert SAVED["RELIANCE"]["strategies"] == ["A"]
     for index in ("NIFTY 50", "BANKNIFTY", "SENSEX"):
-        assert sl.active_cfg(index, RUNNING, {}, False) == sl.symbol_cfg(index, RUNNING, {})
-
-
-def test_the_history_hook_follows_the_setting(monkeypatch):
-    async def off(pool):
-        return {"stock_strategies": False}
-    monkeypatch.setattr(autotrader, "load_settings", off)
-    assert not asyncio.run(sl.strategies_on(None, "RELIANCE")) and asyncio.run(sl.strategies_on(None, "NIFTY"))
+        assert sl.active_cfg(index, RUNNING, {}) == sl.symbol_cfg(index, RUNNING, {})
+    assert not sl.allowed("RELIANCE") and sl.allowed("NIFTY") and sl.allowed("SENSEX")
 
 
 def test_saving_the_alert_settings_keeps_every_kind():

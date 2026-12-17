@@ -99,19 +99,18 @@ def symbol_cfg(symbol: str, running: list, saved: dict) -> dict:
     return {"strategies": [e["name"] for e in usable if nifty or e["approved"]], "paper": nifty, "alert": True, "lots": None, "max_trades": None, "fund_check": "show", "custom": False}
 
 
-def allowed(und: str, stocks_on: bool) -> bool:
-    """May strategies run on this symbol? Always on the indices; on a stock only while "Strategies on stocks" is on."""
-    return stocks_on or und in INDEX_NAMES
+STOCKS_ALLOWED = False                 # strategies give signals, alerts and paper trades on Nifty 50, Bank Nifty and Sensex only
 
 
-def active_cfg(symbol: str, running: list, saved: dict, stocks_on: bool) -> dict:
-    """symbol_cfg as it applies now: with "Strategies on stocks" off a stock runs none. What was saved for it is left as it is, for when it is on again."""
+def allowed(und: str) -> bool:
+    """May strategies run on this symbol? Only the indices."""
+    return STOCKS_ALLOWED or und in INDEX_NAMES
+
+
+def active_cfg(symbol: str, running: list, saved: dict) -> dict:
+    """symbol_cfg as it applies: a stock runs no strategy. What was saved for it is left as it is."""
     sc = symbol_cfg(symbol, running, saved)
-    return sc if allowed(und_of(symbol), stocks_on) else {**sc, "strategies": [], "paper": False}
-
-
-async def strategies_on(pool, und: str) -> bool:
-    return allowed(und, (await autotrader.load_settings(pool)).get("stock_strategies", True))       # load_settings always has the key (False unless set)
+    return sc if allowed(und_of(symbol)) else {**sc, "strategies": [], "paper": False}
 
 
 async def _symbols(pool) -> dict:
@@ -144,10 +143,6 @@ async def load(pool) -> dict:
         max_open = max(1, min(10, int(saved.get("max_open", MAX_OPEN))))
     except (TypeError, ValueError):
         max_open = MAX_OPEN
-    try:
-        _active["stocks"] = bool((await autotrader.load_settings(pool)).get("stock_strategies", True))
-    except Exception as e:
-        print(f"[WARN] Strategies-on-stocks setting not read: {e}")
     _active.update(loaded=True, list=running, max_open=max_open, symbols=await _symbols(pool))
     first = running[0] if running else None
     return {"enabled": bool(running), "name": first and first["name"], "cfg": first and first["cfg"], "approved": any(r["approved"] for r in running),
@@ -250,7 +245,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     symbols += [u for u in sorted({r.get("symbol") or UNDERLYING for r in allrows if r["status"] == "OPEN"}) if u not in {und_of(x) for x in symbols}]
     for symbol in symbols:
         und = und_of(symbol)
-        sc = active_cfg(symbol, s["strategies"], s["symbols"], auto.get("stock_strategies", True))     # open positions are still managed below
+        sc = active_cfg(symbol, s["strategies"], s["symbols"])     # open positions are still managed below
         for e in s["strategies"]:
             if not pickable(e, und):
                 continue
@@ -482,7 +477,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
     sent, no_data, failed = [], [], []
     for symbol in universe:
         und = und_of(symbol)
-        sc = active_cfg(symbol, running, s["symbols"], auto.get("stock_strategies", True))
+        sc = active_cfg(symbol, running, s["symbols"])
         found: dict = {}                                                          # strategy -> today's trades on this symbol
         for e in running:
             if not sc["alert"] or e["name"] not in sc["strategies"]:
@@ -535,7 +530,7 @@ async def scan_call(symbol: str, now: Optional[dt.datetime] = None) -> dict:
     Otherwise WAIT with the reason."""
     now = now or autotrader.now_ist()
     und = und_of(symbol)
-    chosen = active_cfg(symbol, _active["list"], _active["symbols"], _active.get("stocks", True))["strategies"]
+    chosen = active_cfg(symbol, _active["list"], _active["symbols"])["strategies"]
     base = {"sym": symbol, "ok": True, "rule": "strategy", "call": "WAIT", "confidence": 0, "score": None, "maxScore": None, "candle_ts": None}
     found = []                                                                    # (entry_t, name, trade)
     for e in _active["list"]:
@@ -655,7 +650,7 @@ async def symbol_state(symbol: str, request: Request):
     und = und_of(symbol)
     auto = await autotrader.load_settings(pool)
     listed = und == UNDERLYING or und in {und_of(x) for x in auto.get("universe") or []}      # alerts are looked for on the scan list only
-    off = not allowed(und, auto.get("stock_strategies", True))
+    off = not allowed(und)
     return {"symbol": und, "applied": sc["strategies"] if sc["paper"] and not off else [], "stock_off": off, "alert": sc["alert"] and listed, "auto_on": bool(auto["enabled"]),
             "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und))}
 
@@ -670,8 +665,8 @@ async def apply_strategy(body: ApplyBody, request: Request):
         raise HTTPException(status_code=401, detail="Sign in first.")
     und = und_of(body.symbol)
     name = body.name.strip()
-    if name and body.apply and not await strategies_on(pool, und):
-        raise HTTPException(status_code=400, detail="Strategies on stocks is off. Switch it on under Automatic paper trading on the Paper Trade page.")
+    if name and body.apply and not allowed(und):
+        raise HTTPException(status_code=400, detail="Strategies run on Nifty 50, Bank Nifty and Sensex only.")
     if name and body.apply:
         presets = await cb._presets(pool, user)
         found = next((p for p in presets if p.get("name") == name), None)
@@ -740,7 +735,7 @@ async def status(request: Request):
     auto = await autotrader.load_settings(pool)
     funds, events = await risk.fundamentals(pool), await risk.events_today(autotrader.now_ist().date())
     symbols = [{"symbol": x, "fundamentals": funds.get(und_of(x)), "event": events.get(und_of(x)), "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "index": und_of(x) in INDEX_NAMES,
-                **active_cfg(x, s["strategies"], s["symbols"], auto.get("stock_strategies", True))} for x in symbol_list(auto.get("universe") or [])]
+                **active_cfg(x, s["strategies"], s["symbols"])} for x in symbol_list(auto.get("universe") or [])]
     return {"symbols": symbols, "enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
             "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},

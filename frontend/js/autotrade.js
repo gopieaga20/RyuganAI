@@ -25,8 +25,6 @@ export async function refreshAutoTrade() {
   document.querySelectorAll('.at-toggle').forEach(el => { el.checked = on; });
   document.querySelectorAll('.at-state').forEach(el => { el.textContent = on ? 'ON' : 'OFF'; el.classList.toggle('on', on); });
   DOM.setText('at-status', `${on ? 'ON' : 'OFF'} · ${s.market_open ? 'market open' : 'market closed'} · ${s.open_auto_positions} open auto positions`);
-  const stocks = $('as-stocks');
-  if (stocks && document.activeElement !== stocks) stocks.checked = !!s.settings.stock_strategies;
   const exits = $('as-exits');
   if (exits && document.activeElement !== exits) exits.value = s.settings.exit_levels || 'option_day';
   try {
@@ -93,10 +91,6 @@ export function initAutoTrade() {
   if (wired) return;
   wired = true;
   document.querySelectorAll('.at-toggle').forEach(el => el.addEventListener('change', e => toggle(e.target.checked)));
-  $('as-stocks')?.addEventListener('change', async e => {
-    try { await post('/api/autotrade/settings', { stock_strategies: e.target.checked }); say(e.target.checked ? 'Saved. Strategies run on stocks again.' : 'Saved. Strategies run on the indices only.'); }
-    catch (err) { say('Not saved: ' + err.message, true); }
-  });
   $('as-exits')?.addEventListener('change', async e => {
     try { await post('/api/autotrade/settings', { exit_levels: e.target.value }); say('Saved. Open positions keep the levels they were opened with.'); }
     catch (err) { say('Not saved: ' + err.message, true); }

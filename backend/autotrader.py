@@ -60,7 +60,6 @@ DEFAULTS = {
     "min_days_to_expiry": 1,         # skip contracts that expire today
     "universe": DEFAULT_UNIVERSE,
     "exit_levels": "option_day",     # a rule call's exits: option_day = the option's own day low (stop) and day high (target); strategy = the underlying's levels
-    "stock_strategies": False,       # False: saved / built-in strategies run only on the indices; stocks get no strategy signal, alert or auto paper trade
     "symbols": {},                   # per-underlying overrides, e.g. {"RELIANCE": {"sl_pct": .2, "tp_pct": .4, "lots": 2, "enabled": true}}
 }
 
@@ -80,7 +79,7 @@ def default_enabled(cfg: dict, und) -> bool:
 # What the user can change (Paper Trading page -> Settings). Everything else always comes from the code defaults above.
 USER_KEYS = {"enabled", "min_confidence", "max_positions", "max_trades_per_day", "universe", "sl_pct", "tp_pct", "lots", "symbols",
              "nifty_max_per_day", "stock_max_per_day", "product", "max_same_direction", "max_stops_per_day", "nifty_agree",
-             "premium_per_trade", "sl_cooldown_min", "auto_stocks", "exit_levels", "stock_strategies"}
+             "premium_per_trade", "sl_cooldown_min", "auto_stocks", "exit_levels"}
 PRODUCTS = ("INTRADAY", "CARRYFORWARD")
 SQUAREOFF_MIN = 15 * 60 + 15      # INTRADAY auto positions are closed from 15:15 IST
 # The first version of the settings row saved the WHOLE config (including old stop/target values), so when it is migrated
