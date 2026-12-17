@@ -29,6 +29,11 @@ export async function loadRisk() {
   if (!$('risk-card')) return;
   if (!wired) {
     wired = true;
+    $('risk-trades').addEventListener('change', async () => {          // sits under Automatic paper trading: saved on its own, the other rules as stored
+      const value = Math.max(0, Math.min(100, Math.round(Number($('risk-trades').value) || 0)));
+      try { await post('/risk', { ...(await call('/risk')).rules, max_trades: value }); say('at-msg', value ? `Saved. At most ${value} trades a day.` : 'Saved. No limit on trades a day.'); await loadRules(); }
+      catch (e) { say('at-msg', 'Not saved: ' + e.message, true); }
+    });
     $('risk-save').addEventListener('click', async () => {
       const body = { skip_events: $('risk-events').checked };
       for (const [k, id] of Object.entries(FIELDS)) body[k] = Number($(id).value) || 0;

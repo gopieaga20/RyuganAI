@@ -112,3 +112,18 @@ def test_each_card_shows_as_soon_as_it_is_built(monkeypatch):
     early, done = asyncio.run(run())
     assert "RELIANCE" in early and "TCS" not in early and "TCS" in done
     assert done["INFY"] == {"bias": "old"}                          # one that failed keeps what it had
+
+
+def test_a_strategys_trades_a_day_does_not_limit_live_trading(monkeypatch):
+    import cpr_backtest
+    import strategy_live
+    seen = {}
+
+    def simulate(candles, und, lot, spread, start, end, cfg):
+        seen["max_trades"] = cfg.max_trades
+        return {"trades": []}
+
+    monkeypatch.setattr(cpr_backtest, "simulate", simulate)
+    cfg = cpr_backtest.Settings(max_trades=1)
+    strategy_live.todays_trades([{"t": 0, "o": 1, "h": 1, "l": 1, "c": 1}], 1, cfg, dt.datetime(2026, 12, 17, 11, 0, tzinfo=autotrader.IST))
+    assert seen["max_trades"] == strategy_live.NO_LIMIT and cfg.max_trades == 1            # the saved strategy keeps its number

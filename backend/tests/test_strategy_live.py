@@ -352,13 +352,12 @@ def test_a_stock_trades_its_own_strategies_with_its_lots_and_the_nifty_switched_
     assert asyncio.run(sl.tick(pool, at(9, 47))) == []
 
 
-def test_the_symbols_daily_limit_skips_the_second_strategy(live, monkeypatch):
+def test_a_symbols_saved_trades_a_day_no_longer_limits_paper_trades(live, monkeypatch):
     pool, state = live
     state["saved"], state["symbols"] = two(approved=False), per_symbol(strategies=["A", "B"])
     state["candles"] = session(2) + session(3) + session(4) + vwap_day() + [bar(5, 9, 45, 100.9, 101.0, 100.85, 100.9)]
     stock_hooks(monkeypatch, state)
-    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened", "skipped"]
-    assert "limit is 1" in next(r for r in pool.rows if r["status"] == "SKIPPED")["note"]
+    assert asyncio.run(sl.tick(pool, at(9, 46))) == ["opened", "opened"]      # saved with max_trades 1; only "Max trades a day" limits
 
 
 def test_alerts_and_the_scanner_follow_each_symbols_choice(live, monkeypatch):

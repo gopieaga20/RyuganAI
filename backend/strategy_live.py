@@ -16,6 +16,7 @@ for every symbol of the scan list (alerts(); the standing VWAP + S/R alerts paus
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import json
 import time
@@ -196,11 +197,16 @@ def _plain(r) -> dict:
 
 
 # ───────────── the engine's view of today ─────────────
+NO_LIMIT = 1000
+
+
 def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, bar: int = 300, und: str = UNDERLYING) -> list:
     """Today's trades from the engine, each with `final` (its exit is certain: a stop / target touched, or 15:15) and `open` (it has not exited yet).
-    A trade whose signal candle is still forming is left out."""
+    A trade whose signal candle is still forming is left out.
+    The strategy's own "trades a day" is a backtest setting: live, every signal counts, and the day is limited by "Max trades a day" (risk rules) only."""
     if not candles:
         return []
+    cfg = dataclasses.replace(cfg, max_trades=NO_LIMIT)
     forming = candles[-1]["t"] if candles[-1]["t"] + bar > now.timestamp() else None
     today = now.date()
     out = []
@@ -219,7 +225,7 @@ async def _fetch(now: dt.datetime) -> list:
 
 async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     """One look at today for every symbol and its strategies: enter the trades the engine has opened, close the ones it has closed. Returns what happened.
-    A symbol's trades are entered only with its Paper switch on, up to its max trades a day; at most max_open strategy positions are open at once over all
+    A symbol's trades are entered only with its Paper switch on, up to "Max trades a day" for all of them (risk rules); at most max_open strategy positions are open at once over all
     symbols. An open position is still managed after its switch or strategy is turned off."""
     now = now or autotrader.now_ist()
     s = await load(pool)
@@ -278,11 +284,6 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                             continue
                         if cfg.strategy not in vwap_sr.STRATEGIES and any(r["status"] == "OPEN" and r.get("opt_exit") for r in rows.values()):      # one option position at a time (vwap_sr: one CE and one PE)
                             await _record(pool, today, t, job, "SKIPPED", "The previous option position was still open")
-                            did.append("skipped")
-                            continue
-                        taken = sum(1 for r in allrows if (r.get("symbol") or UNDERLYING) == und and r["status"] in ("OPEN", "CLOSED"))
-                        if sc["max_trades"] and taken >= sc["max_trades"]:
-                            await _record(pool, today, t, job, "SKIPPED", f"{und} already had {taken} trades today (its limit is {sc['max_trades']})")
                             did.append("skipped")
                             continue
                         open_now = sum(1 for r in allrows if r["status"] == "OPEN")
