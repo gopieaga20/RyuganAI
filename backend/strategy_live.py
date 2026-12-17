@@ -228,7 +228,9 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     if now.weekday() >= 5 or not FIRST_MIN <= minute <= LAST_MIN:
         return []
     auto = await autotrader.load_settings(pool)
+    look: dict = {}                                                               # why nothing was entered, where nothing was: kept for the status page
     if not auto["enabled"]:                                                       # the auto paper-trading switch
+        await _look(pool, now, False, look)
         return []
     by_option = auto.get("exit_levels") == "option_day"
     today, did, fetched = now.date(), [], {}
@@ -258,6 +260,8 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 bar = tf * 60
                 lot = cs.hooks["lot"](und)
                 if not lot:                                                        # no options on this symbol: signals only
+                    if entering:
+                        look[f"{und} · {e['name']}"] = "no option lot size for this symbol (contract list not loaded?)"
                     continue
                 if (und, tf) not in fetched:
                     fetched[(und, tf)] = await _fetch(now) if und == UNDERLYING and tf == 5 else (await hooks["candles"](symbol, tf) or [])
@@ -265,10 +269,15 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                 if cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap"):
                     candles = await cb.index_volume(candles, und, 9, f"{tf}m")
                 if not candles or cs._ist(candles[-1]).date() != now.date():
+                    if entering:
+                        look[f"{und} · {e['name']}"] = "no candles of today" if not candles else f"last candle is from {cs._ist(candles[-1]).strftime('%d %b %H:%M')}, not today"
                     continue
                 own = und == UNDERLYING and not sc["lots"]                         # the strategy's own size
                 job = {**e, "und": und, "lots": sc["lots"] or (e["lots"] if und == UNDERLYING else 1), "lot_qty": e["lot_qty"] if own else 0}
-                for t in await asyncio.to_thread(todays_trades, candles, lot, cfg, now, bar, und):
+                found = await asyncio.to_thread(todays_trades, candles, lot, cfg, now, bar, und)
+                if entering:
+                    look[f"{und} · {e['name']}"] = f"{len(found)} signal(s) today, {len(rows)} recorded (last candle {cs._ist(candles[-1]).strftime('%H:%M')})"
+                for t in found:
                     row = rows.get(t["entry_t"])
                     if row is None:
                         if not entering:
@@ -305,10 +314,18 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                             row["status"] = "CLOSED"
             except Exception as err:                                               # one bad symbol must never stop the others
                 print(f"[WARN] Saved strategy {e['name']} {symbol}: {err}")
+    await _look(pool, now, True, look)
     for row in allrows:                                                            # square-off, whatever the engine says
         if row["status"] == "OPEN" and minute >= cs.EXIT_MIN and row.get("position_id") is not None:
             did.append(await _exit(pool, row, None, now, "Square-off 15:15"))
     return [d for d in did if d]
+
+
+async def _look(pool, now: dt.datetime, enabled: bool, look: dict) -> None:
+    try:
+        await auth.set_setting(pool, TICK_LAST, json.dumps({"at": now.strftime("%d %b %H:%M:%S"), "auto_on": enabled, "symbols": look}))
+    except Exception:
+        pass                                                                      # only a diagnostic
 
 
 async def _record(pool, today, t, s, status, note, **extra) -> None:
@@ -455,6 +472,7 @@ async def _quote(und: str, t: dict, now: dt.datetime, rules: dict, capital: floa
 
 INDEX_NAMES = ("NIFTY", "BANKNIFTY", "SENSEX")
 ALERT_LAST = "approved.last"                                                   # app_settings: what the last alert look found
+TICK_LAST = "strategy.tick.last"                                               # app_settings: what the last paper-trade look found, per symbol and strategy (shown by GET /api/strategy)
 
 
 async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
@@ -736,7 +754,11 @@ async def status(request: Request):
     funds, events = await risk.fundamentals(pool), await risk.events_today(autotrader.now_ist().date())
     symbols = [{"symbol": x, "fundamentals": funds.get(und_of(x)), "event": events.get(und_of(x)), "options": bool(cs.hooks.get("lot") and cs.hooks["lot"](und_of(x))), "index": und_of(x) in INDEX_NAMES,
                 **active_cfg(x, s["strategies"], s["symbols"])} for x in symbol_list(auto.get("universe") or [])]
-    return {"symbols": symbols, "enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
+    try:
+        tick_last = json.loads(await auth.get_setting(pool, TICK_LAST, "") or "{}")
+    except ValueError:
+        tick_last = {}
+    return {"tick_last": tick_last, "symbols": symbols, "enabled": s["enabled"], "name": s["name"], "approved": s["approved"], "strategies": strategies, "max_open": s["max_open"], "alerts_last": alerts_last,
             "lots": s["strategies"][0]["lots"] if s["strategies"] else 1, "auto_on": bool((await autotrader.load_settings(pool))["enabled"]), "trades": trades[:30],
             "stats": {"closed": len(closed), "wins": sum(1 for t in closed if t["pnl"] > 0), "pnl": round(sum(t["pnl"] for t in closed), 2)},
             "summary": cb_text(s["strategies"][0]["cfg"]) if s["strategies"] else None}
