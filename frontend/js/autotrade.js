@@ -43,6 +43,28 @@ async function toggle(on) {
   refreshAutoTrade();
 }
 
+/* ───────────── which strategies did better ───────────── */
+const fmt = (v, d = 0) => v == null ? '--' : v.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const sign = (v, d) => v == null ? '--' : (v > 0 ? '+' : '') + fmt(v, d);
+const tone = v => v == null || v === 0 ? '' : v > 0 ? 'var(--up)' : 'var(--down)';
+
+export function perfRows(rows) {
+  if (!rows.length) return '<tr><td colspan="11" class="muted">No signals in this period yet.</td></tr>';
+  return rows.map(r => `<tr${r.few ? ' style="opacity:.6" title="Fewer than 10 decided signals: too few to tell"' : ''}><td>${DOM.esc(r.strategy)}</td><td>${r.signals}</td><td>${r.target}</td><td>${r.stop}</td><td>${r.other}</td><td>${r.pending}</td>`
+    + `<td>${r.win_rate == null ? '--' : fmt(r.win_rate, 0) + '%'}</td><td style="color:${tone(r.avg_r)}">${sign(r.avg_r, 2)}</td><td style="color:${tone(r.net_r)}">${sign(r.net_r, 1)}</td>`
+    + `<td>${r.paper_trades}</td><td style="color:${tone(r.paper_pnl)}">${r.paper_trades ? sign(r.paper_pnl, 0) : '--'}</td></tr>`).join('');
+}
+
+async function loadPerformance() {
+  const body = $('perf-body');
+  if (!body) return;
+  try {
+    const q = new URLSearchParams({ days: $('perf-days').value });
+    if ($('perf-symbol').value) q.set('symbol', $('perf-symbol').value);
+    body.innerHTML = perfRows((await api('/api/research/performance?' + q)).rows);
+  } catch (e) { body.innerHTML = `<tr><td colspan="11" class="muted">Could not load: ${DOM.esc(e.message)}</td></tr>`; }
+}
+
 /* ───────────── Telegram alerts ───────────── */
 const NF_KINDS = ['enabled', 'live_orders', 'live_exits', 'paper', 'positions', 'calls', 'screener', 'premarket', 'week52', 'trend', 'vwap_sr', 'approved', 'results', 'confluence', 'sector', 'indicators', 'movers'];
 
@@ -99,6 +121,9 @@ export function initAutoTrade() {
     try { await post('/api/strategy/limits', { max_open: Math.round(+e.target.value) }); say('Saved.'); }
     catch (err) { say('Not saved: ' + err.message, true); }
   });
+  $('perf-days')?.addEventListener('change', loadPerformance);
+  $('perf-symbol')?.addEventListener('change', loadPerformance);
+  loadPerformance();
   $('pm-preview')?.addEventListener('click', e => premarketReport(e, false));
   $('pm-send')?.addEventListener('click', e => premarketReport(e, true));
   $('nf-save')?.addEventListener('click', saveAlerts);

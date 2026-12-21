@@ -1050,6 +1050,18 @@
           <div class="sc-s" style="margin:8px 0 6px">Strategies give signals, alerts and automatic paper trades on Nifty 50, Bank Nifty and Sensex only, not on individual stocks. Indicator alerts and manual orders are not affected.</div>
           <span class="small" id="at-msg" role="status"></span>
         </div>
+        <div class="card mb12" id="perf-card">
+          <div class="pt-section-header">
+            <span class="card-title" style="margin:0">Strategy performance</span>
+            <span style="display:flex;gap:8px">
+              <select id="perf-days" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+              <select id="perf-symbol" aria-label="Symbol"><option value="">All indices</option><option value="NIFTY">Nifty 50</option><option value="BANKNIFTY">Bank Nifty</option><option value="SENSEX">Sensex</option></select>
+            </span>
+          </div>
+          <div class="sc-s" style="margin:6px 0 8px;line-height:1.5">Every signal sent as an alert or paper traded, by how it ended. Target = +reward / risk (R), stop = -1 R, on the index's own price, as the alert said. Win % counts target and stop only; "other" ended at the square-off, on a strategy exit or by hand. Rows with fewer than 10 decided signals are too few to tell apart.</div>
+          <div class="tbl-wrap"><table class="dtbl"><thead><tr><th>Strategy</th><th>Signals</th><th>Target</th><th>Stop</th><th>Other</th><th>Open</th><th>Win %</th><th title="Average R of the signals that reached target or stop">Avg R</th><th>Net R</th><th>Paper trades</th><th>Paper P&amp;L</th></tr></thead>
+            <tbody id="perf-body"><tr><td colspan="11" class="muted">Loading…</td></tr></tbody></table></div>
+        </div>
         <div class="card mb12" id="risk-card" data-fold="risk">
           <div class="card-title"><button type="button" class="fold-btn" aria-expanded="true" aria-label="Collapse or expand Risk rules">▾</button>Risk rules <span class="pill">strategy trades</span></div>
           <div class="sc-s" style="line-height:1.5;margin-bottom:8px">For every strategy, the stock or index chart gives only entry, stop-loss and exit. Money and reward to risk are measured on the option contract: stop = the option's day low, target = its day high. A paper trade that breaks a rule is recorded as skipped; the alert is still sent, naming the rule. 0 switches a rule off.</div>

@@ -161,6 +161,51 @@ def to_csv(notes: list) -> str:
     return out.getvalue()
 
 
+FEW = 10                                       # fewer decided signals than this: too few to say anything
+
+
+def outcome(result: Optional[str]) -> str:
+    """target | stop | other | pending. `result` is the follow-up's ("Target hit", "Stop hit") or a paper trade's own exit ("Target", "SL Hit", "SL (close)", "Square-off 15:15", ...)."""
+    r = (result or "").strip().lower()
+    if not r:
+        return "pending"
+    if r.startswith("target"):
+        return "target"
+    if r.startswith("stop") or r.startswith("sl"):
+        return "stop"
+    return "other"
+
+
+def performance(notes: list, symbol: Optional[str] = None) -> list:
+    """One row per strategy, best first. A signal that reached its target counts +(target - entry) / (entry - stop) R, one that reached its stop -1 R (on the symbol's own price,
+    as the alert said); a signal that ended some other way (square-off, a strategy exit, closed by hand) or has not ended is counted but has no R.
+    `paper_pnl` is the money of the strategy's closed paper trades (the option, after costs)."""
+    by: dict = {}
+    for n in notes:
+        if symbol and n["symbol"] != symbol:
+            continue
+        r = by.setdefault(n["strategy"], {"strategy": n["strategy"], "signals": 0, "target": 0, "stop": 0, "other": 0, "pending": 0, "net_r": 0.0, "r_n": 0, "paper_trades": 0, "paper_pnl": 0.0})
+        o = outcome(n["result"])
+        r["signals"] += 1
+        r[o] += 1
+        risk_pts = abs((n["entry"] or 0) - (n["stop"] or 0))
+        if o == "stop" and risk_pts:
+            r["net_r"] -= 1
+            r["r_n"] += 1
+        elif o == "target" and risk_pts and n["target"] is not None:
+            r["net_r"] += abs(n["target"] - n["entry"]) / risk_pts
+            r["r_n"] += 1
+        if n["traded"]:
+            r["paper_trades"] += 1
+            r["paper_pnl"] += n["pnl"] or 0
+    rows = []
+    for r in by.values():
+        decided = r["target"] + r["stop"]
+        rows.append({**r, "decided": decided, "win_rate": round(r["target"] / decided * 100, 1) if decided else None,
+                     "avg_r": round(r["net_r"] / r["r_n"], 2) if r["r_n"] else None, "net_r": round(r["net_r"], 2), "paper_pnl": round(r["paper_pnl"], 2), "few": decided < FEW})
+    return sorted(rows, key=lambda r: (r["avg_r"] is None, -(r["avg_r"] or 0), -r["signals"]))
+
+
 async def _notes(pool, start: Optional[dt.date], end: Optional[dt.date], limit: int) -> list:
     today = autotrader.now_ist().date()
     async with pool.acquire() as conn:
@@ -172,6 +217,14 @@ async def _notes(pool, start: Optional[dt.date], end: Optional[dt.date], limit: 
 @router.get("")
 async def notes(request: Request, start: Optional[dt.date] = None, end: Optional[dt.date] = None):
     return {"notes": await _notes(request.app.state.pool, start, end, 500)}
+
+
+@router.get("/performance")
+async def performance_rows(request: Request, days: int = 30, symbol: Optional[str] = None):
+    """Which strategies did better: their signals of the last `days` days (alerted or traded), by outcome."""
+    today = autotrader.now_ist().date()
+    notes = await _notes(request.app.state.pool, today - dt.timedelta(days=max(1, min(days, 365))), today, 100_000)
+    return {"days": days, "symbol": symbol, "rows": performance(notes, symbol.strip().upper() if symbol else None)}
 
 
 @router.get("/export")
