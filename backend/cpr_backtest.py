@@ -1063,6 +1063,8 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     runs = [] if contract else [(picked[0], picked[1].settings(), picked[1].tf)] if picked else await hooks["active"](pool, und) if hooks["active"] and pool else []
     if runs and hooks["allowed"] and not hooks["allowed"](und):                              # a stock: levels only
         runs = []
+    if runs and not picked:                                                    # the strategies applied live: as the alerts see them, every signal of the day (its own "trades a day" is for backtests)
+        runs = [(n, replace(c, max_trades=1000), tf) for n, c, tf in runs]
     r = simulate(candles, und, lot)
     if runs:
         trades, zones, by_tf, vwma = [], [], {5: candles}, None

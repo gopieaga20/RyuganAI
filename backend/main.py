@@ -320,6 +320,8 @@ async def _notify_scan(pool, rows: list):
                 await notify.notify(pool, "paper", notify.paper_order(row), key=f"paperorder:{row.get('position_id')}")
             if row.get("rule") == "strategy":
                 continue                                           # the picked strategies send their own (named) alerts
+            if not strategy_live.allowed(strategy_live.und_of(row.get("symbol") or "")):
+                continue                                           # no call alert for an individual stock (the intraday scan picks are sent by confluence.py)
             rule = row.get("rule") == "cpr"
             if rule and autotrader.underlying_of(row.get("symbol") or "") == "NIFTY":
                 continue                                           # the Nifty call alert is sent by cpr_sweep itself

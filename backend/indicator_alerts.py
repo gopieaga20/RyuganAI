@@ -99,7 +99,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
     sent = []
     for symbol in sl.symbol_list((await autotrader.load_settings(pool))["universe"]):
         try:
-            if not sl.symbol_cfg(symbol, s["strategies"], s["symbols"])["alert"]:
+            if not sl.allowed(sl.und_of(symbol)) or not sl.symbol_cfg(symbol, s["strategies"], s["symbols"])["alert"]:        # the indices only
                 continue
             candles = cs.completed(await sl.hooks["candles"](symbol, TF) or [], now.timestamp())
             if not candles or cs._ist(candles[-1]).date() != now.date():

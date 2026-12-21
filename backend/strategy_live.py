@@ -321,6 +321,12 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
     return [d for d in did if d]
 
 
+def not_placed_text(s: dict, t: dict, status: str, note: str) -> str:
+    at = dt.datetime.fromtimestamp(t["entry_t"], autotrader.IST).strftime("%H:%M")
+    return "\n".join([f"PAPER TRADE NOT PLACED: {s['name']}", f"BUY {'CE' if t['dir'] > 0 else 'PE'} · {s.get('und') or UNDERLYING} · signal at {at}",
+                      f"{'Skipped' if status == 'SKIPPED' else 'Failed'}: {note}", "The signal alert stands; nothing was ordered, not even on paper."])
+
+
 async def _look(pool, now: dt.datetime, enabled: bool, look: dict) -> None:
     try:
         await auth.set_setting(pool, TICK_LAST, json.dumps({"at": now.strftime("%d %b %H:%M:%S"), "auto_on": enabled, "symbols": look}))
@@ -335,6 +341,8 @@ async def _record(pool, today, t, s, status, note, **extra) -> None:
     async with pool.acquire() as conn:
         await conn.execute(f"INSERT INTO strat_trades ({', '.join(keys)}) VALUES ({', '.join(f'${i + 1}' for i in range(len(keys)))}) ON CONFLICT (day, entry_t, preset, symbol) DO NOTHING",
                            *(fields[k] for k in keys))
+    if status in ("SKIPPED", "FAILED"):                                           # the signal alert went out: say why no paper trade followed (MISSED is left out: a restart would send one per signal of the day)
+        await notify.notify(pool, "paper", not_placed_text(s, t, status, note), key=f"notplaced:{today.isoformat()}:{s['name']}:{s.get('und') or UNDERLYING}:{t['entry_t']}")
 
 
 async def _set(pool, day, entry_t, preset, symbol, **fields) -> None:

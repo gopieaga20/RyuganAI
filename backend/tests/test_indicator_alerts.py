@@ -69,8 +69,8 @@ def test_only_the_candle_that_just_closed_is_sent_once(monkeypatch):
     monkeypatch.setattr(autotrader, "load_settings", settings)
     monkeypatch.setitem(ia.sl.hooks, "candles", candles)
     just_after = dt.datetime.fromtimestamp(day2[2]["t"] + 300 + 20, autotrader.IST)         # the candle closed 20 seconds ago
-    assert {s for s, _ in asyncio.run(ia.alerts(None, just_after))} == {"NIFTY 50", "RELIANCE"}      # the Nifty is always on the list
-    assert [k for k, _, _ in sent] == ["indicators", "indicators"] and "crossed above the VWAP" in sent[0][1]
+    assert {s for s, _ in asyncio.run(ia.alerts(None, just_after))} == {"NIFTY 50"}                  # the indices only: an individual stock gets no crossing alert
+    assert [k for k, _, _ in sent] == ["indicators"] and "crossed above the VWAP" in sent[0][1]
     assert asyncio.run(ia.alerts(None, just_after)) == []                                    # the same candle again: already sent
     later = dt.datetime.fromtimestamp(day2[2]["t"] + 300 + 600, autotrader.IST)
     assert asyncio.run(ia.alerts(None, later)) == []                                         # ten minutes later it is stale

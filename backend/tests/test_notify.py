@@ -164,9 +164,9 @@ def test_strong_calls_alert_once_per_candle_and_paper_orders_alert(sent):
             {"symbol": "SBIN", "call": "BUY CE", "confidence": 88, "candle_ts": 100, "action": "ORDER", "position_id": 7,
              "detail": "SBIN10NOV26800CE x750 @ 12.00 (SL 8, TP 16)"}]
     run(main._notify_scan(pool, rows))
-    assert len(sent) == 3 and sum("CALL" in t for t in sent) == 2 and sum(t.startswith("PAPER ORDER") for t in sent) == 1
+    assert len(sent) == 2 and sum("CALL" in t for t in sent) == 1 and sum(t.startswith("PAPER ORDER") for t in sent) == 1       # SBIN's call is not sent: no call alert for an individual stock
     run(main._notify_scan(pool, rows))                                       # the same candle again: nothing new
-    assert len(sent) == 3
+    assert len(sent) == 2
 
 
 def test_the_call_threshold_follows_the_setting(sent):

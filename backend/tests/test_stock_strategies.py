@@ -28,3 +28,10 @@ def test_saving_the_alert_settings_keeps_every_kind():
     assert set(notify.KINDS) <= set(fields)                                     # a kind left out was reset to its default on every save
     assert {k: fields[k].default for k in notify.KINDS} == {k: notify.DEFAULTS[k] for k in notify.KINDS}
     assert main.NotifySettings(indicators=True, sector=False).model_dump()["indicators"] is True
+
+
+def test_the_message_for_a_paper_trade_that_was_not_placed():
+    t = {"entry_t": 1797482100, "dir": 1}                                                       # 10:05 IST
+    text = sl.not_placed_text({"name": "VWAP SR S1", "und": "NIFTY"}, t, "SKIPPED", "Risk rule: one lot risks ₹1,865, over your ₹500 a trade (NIFTY22DEC2625550CE)")
+    assert "PAPER TRADE NOT PLACED: VWAP SR S1" in text and "BUY CE · NIFTY · signal at 10:05" in text and "Skipped: Risk rule: one lot risks ₹1,865" in text
+    assert "Failed: boom" in sl.not_placed_text({"name": "A", "und": "SENSEX"}, t, "FAILED", "boom")
