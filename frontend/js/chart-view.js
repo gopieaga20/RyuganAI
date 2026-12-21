@@ -77,6 +77,7 @@ export const ChartView = (() => {
     new ResizeObserver(resize).observe(el);
     window.addEventListener('resize', resize);
     setInterval(refreshPaper, 15000);
+    setInterval(refreshLive, 60000);
     return true;
   }
 
@@ -110,8 +111,8 @@ export const ChartView = (() => {
 
   const dayOf = c => istParts(c.ts).day;
   /** The CPR sweep levels and trades for the chart's symbol (5-minute rules, whatever timeframe is shown). */
-  async function loadCpr(sym, seq) {
-    state.cpr = null;
+  async function loadCpr(sym, seq, quiet = false) {
+    if (!quiet) state.cpr = null;                      // quiet: the marks stay on the chart until the new ones arrive
     if (!state.tf.intraday) return;
     const days = state.tf.interval === '1m' ? 5 : state.tf.interval === '5m' ? 10 : 30;
     try {
@@ -264,6 +265,21 @@ export const ChartView = (() => {
         cpr: state.tf.intraday && map ? c => map.get(dayOf(c))?.levels : null, day: dayOf }).slice(-80);
     }
     candleS.setMarkers([...marks.slice(-160), ...ind].sort((a, b) => a.time - b.time));
+  }
+
+  /** The day goes on while the chart is open: every minute read the candles again, and when a new one has formed the strategy signals too (a signal comes with a closed candle). */
+  async function refreshLive() {
+    if (!main || document.hidden || replay.on || state.loading || !state.sym || !state.tf.intraday || !state.candles.length) return;
+    const seq = loadSeq, sym = state.sym;
+    const j = await yahooFetch(_toYahooSym(sym), state.tf.interval, state.tf.range);
+    if (!j || seq !== loadSeq || sym !== state.sym || replay.on) return;
+    const fresh = state.tf.every ? resample(toCandles(j), state.tf.every) : toCandles(j);
+    if (!fresh.length) return;
+    const grew = fresh[fresh.length - 1].ts !== state.candles[state.candles.length - 1].ts;
+    state.candles = fresh;
+    render();
+    if (onData) onData(state.candles, state.tf, state.sym);
+    if (grew) loadCpr(sym, seq, true);
   }
 
   /** Read the paper trades again (every 15 s and on each load) and redraw their marks. */
