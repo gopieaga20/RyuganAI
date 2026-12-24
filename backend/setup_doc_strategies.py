@@ -30,9 +30,9 @@ def settings_of(key: str) -> dict:
 
 def plan(running: list, saved: dict, universe: list, paper: bool, alerts: bool, remove: bool):
     """(the strategies to run, the per-symbol choices) from what is stored now."""
-    mine = list(doc_strategies.NAMES.values())
+    mine = list(doc_strategies.SHEET.values())
     others = [e for e in running if e["name"] not in mine]
-    added = [] if remove else [{"name": name, "cfg": settings_of(key), "approved": alerts} for key, name in doc_strategies.NAMES.items()]
+    added = [] if remove else [{"name": name, "cfg": settings_of(key), "approved": alerts} for key, name in doc_strategies.SHEET.items()]
     out = dict(saved)
     for und, it in saved.items():                                             # choices made by hand on the page
         if isinstance(it, dict) and "strategies" in it:
@@ -61,7 +61,7 @@ async def run(args) -> None:
             await autotrader.save_settings(pool, {"universe": universe})
         running, saved = plan(now["strategies"], now["symbols"], universe, args.paper, args.alerts, args.remove)
         for e in running:
-            if e["name"] in doc_strategies.NAMES.values():
+            if e["name"] in doc_strategies.SHEET.values():
                 sl.to_settings(e["cfg"])                                      # refuses a setting the engine would not take
         await sl._store(pool, running, now["max_open"])
         await auth.set_setting(pool, sl.SYMBOLS_KEY, json.dumps(saved))

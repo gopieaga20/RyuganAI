@@ -1,4 +1,6 @@
 """The twelve 5-minute strategies of the owner's "Intraday options strategy sheet" (strategy keys doc_*). CE rules below; a PE is the mirror image.
+A thirteenth, pivot_pe (PE only, not from the sheet): opens above the pivot with a gap up; a candle closes below the pivot and VWAP; entry when the next
+candle breaks its low; stop above its high; target S1.
 
 Every stop is structural and is hit only when a candle CLOSES beyond it (a fixed-points stop, chosen on the form, on a touch). Entry is the next candle's open after the confirming candle. One position at a time per
 strategy, at most `max_trades` a day. A target is hit on touch. Reaching Target 1 closes the whole trade (condition "run" on: half is booked there, the stop
@@ -41,7 +43,9 @@ NAMES = {
     "doc_e9v_ce": "7. EMA 9 + VWAP retest (CE)", "doc_e9v_pe": "8. EMA 9 + VWAP retest (PE)",
     "doc_band_ce": "9. VWAP band breakout (CE)", "doc_band_pe": "10. VWAP band breakdown (PE)",
     "doc_brej_pe": "11. VWAP upper band rejection (PE)", "doc_brej_ce": "12. VWAP lower band rejection (CE)",
+    "doc_pivot_pe": "13. Gap-up pivot fade (PE)",
 }
+SHEET = {k: v for k, v in NAMES.items() if k != "doc_pivot_pe"}      # the owner's twelve: what setup_doc_strategies.py adds
 DIRS = {k: 1 if k in ("doc_gap_ce", "doc_fibpb_ce", "doc_failfib_ce", "doc_e9v_ce", "doc_band_ce", "doc_brej_ce") else -1 for k in NAMES}
 EXIT_ON = {"doc_e9v_ce": "a red candle that opens and closes below the 9 EMA", "doc_e9v_pe": "a green candle that opens and closes above the 9 EMA",
            "doc_band_ce": "a close back inside the band or past VWAP", "doc_band_pe": "a close back inside the band or past VWAP",
@@ -53,8 +57,9 @@ CONDITIONS = {"gap": ("gap", "retest", "volume", "next", "close", "run"), "fibpb
               "failfib": ("fail", "confirm", "open_above", "valid", "close", "stop05", "run"),
               "e9v": ("already", "pull", "novwap", "vwap", "confirm", "open", "sr", "close", "ema_exit", "reject_exit"),
               "band": ("band", "vwap", "colour", "open_above", "skip_touch", "close", "targets", "vwap_exit", "band_exit", "run"),
-              "brej": ("confirm", "room", "first", "close", "band_stop", "run")}
-DEFAULT_OFF = {("fibpb", "wick"), ("fibpb", "open_above"), ("failfib", "open_above"), ("band", "skip_touch"), ("band", "band_exit"), ("e9v_ce", "vwap"), ("e9v", "open"), ("e9v", "sr"), ("e9v", "reject_exit"),
+              "brej": ("confirm", "room", "first", "close", "band_stop", "run"),
+              "pivot": ("gap", "vwap", "rr", "close")}
+DEFAULT_OFF = {("fibpb", "wick"), ("fibpb", "open_above"), ("failfib", "open_above"), ("band", "skip_touch"), ("band", "band_exit"), ("e9v_ce", "vwap"), ("e9v", "open"), ("e9v", "sr"), ("e9v", "reject_exit"), ("pivot", "close"),
                *((kind, "run") for kind in ("gap", "fibpb", "failfib", "band", "brej"))}
 
 
@@ -529,6 +534,37 @@ def _brej(today, d, band, half, log, on, near):
     return out
 
 
+FADE_FROM, FADE_TO = 9 * 60 + 15, 10 * 60 + 55     # the starts of the candles that close from 09:20 to 11:00
+FADE_REWARD = 1.5                                  # "rr": S1 must be at least this many times the risk away
+
+
+def _pivot_fade(today, prev, d, band, log, on):
+    """13: the signal carries its own entry price (the break of the signal candle's low), taken in the next candle."""
+    if not prev or not today:
+        return []
+    hi, lo, pdc = max(c["h"] for c in prev), min(c["l"] for c in prev), prev[-1]["c"]
+    pivot = (hi + lo + pdc) / 3
+    s1 = 2 * pivot - hi
+    opened = today[0]["o"]
+    if opened <= pivot or ("gap" in on and opened <= pdc):
+        log(today[0], "x", f"Did not open above the pivot ({pivot:.1f})" + (" with a gap up" if "gap" in on else "") + ": nothing to do today")
+        return []
+    for i, c in enumerate(today[:-1]):
+        if not FADE_FROM <= _minute(c) <= FADE_TO or c["c"] >= pivot or ("vwap" in on and c["c"] >= band[i][0]):
+            continue
+        nxt = today[i + 1]
+        if nxt["l"] >= c["l"]:
+            log(c, "x", "Closed below the pivot, but the next candle did not break its low")
+            continue
+        entry, stop = min(nxt["o"], c["l"]), c["h"]
+        if entry <= s1 or ("rr" in on and entry - s1 < FADE_REWARD * (stop - entry)):
+            log(c, "x", f"S1 ({s1:.1f}) is too near for the risk")
+            continue
+        log(c, "1", f"Closed below the pivot ({pivot:.1f}); the next candle broke its low: PE at {entry:.1f}, stop {stop:.1f}, target S1 {s1:.1f}")
+        return [{"t": c["t"], "i": i, "entry": entry, "stop": stop, "t1": None, "target": s1}]
+    return []
+
+
 def signals(key: str, today: list, before: list, k: float, swing: float, sd: float, weighted: bool, half: bool = False, log=lambda *a: None, flip: str = "", near: float = 10.0):
     """(signals oldest first, the session's VWAP and bands). `before`: earlier sessions' candles, the last one being yesterday's."""
     d = DIRS[key]
@@ -547,6 +583,8 @@ def signals(key: str, today: list, before: list, k: float, swing: float, sd: flo
         found = _e9v(today, before, d, band, log, on, prev, near * k)
     elif kind == "band":
         found = _band(today, d, band, log, on, prev)
+    elif kind == "pivot":
+        found = _pivot_fade(today, prev, d, band, log, on)
     else:
         found = _brej(today, d, band, half, log, on, near * k)
     return found, band
@@ -557,7 +595,7 @@ def walk(key: str, sig: dict, today: list, band: list, trail: bool, on: set = No
     d, n = DIRS[key], sig["i"] + 1
     kind = key[4:-3]
     on = conditions(key) if on is None else on
-    entry, stop, t1, target = today[n]["o"], sig["stop"], sig["t1"], sig["target"]
+    entry, stop, t1, target = sig.get("entry", today[n]["o"]), sig["stop"], sig["t1"], sig["target"]
     if t1 is not None and d * (t1 - entry) <= 0:
         t1 = None
     whole = t1 is not None and "run" not in on                        # Target 1 reached = the trade is done, in profit
@@ -633,7 +671,13 @@ def explain(key: str, today: list, before: list, k: float, swing: float, sd: flo
     line = lambda title, color, values, dashed=False, stepped=False: {"title": title, "color": color, "dashed": dashed, "steps": stepped,
                                                                      "points": [{"t": c["t"], "v": round(v, 2)} for c, v in zip(today, values) if v is not None]}
     out = []
-    if kind == "e9v":
+    if kind == "pivot" and before and today:
+        day = lambda c: dt.datetime.fromtimestamp(c["t"], _IST).date()
+        prev = [c for c in before if day(c) == day(before[-1])]
+        hi, lo = max(c["h"] for c in prev), min(c["l"] for c in prev)
+        pivot = (hi + lo + prev[-1]["c"]) / 3
+        out = [line(name, color, [v] * len(today), dashed=True) for name, color, v in (("Pivot", "#e879f9", pivot), ("S1", "#2dd4bf", 2 * pivot - hi))]
+    elif kind == "e9v":
         out = [line("EMA 9", "#38bdf8", ema9(before, today))]
         if today and "open" in conditions(key, flip):
             out.append(line("1st candle", "#94a3b8", [first_level(today, d)] * len(today), dashed=True))

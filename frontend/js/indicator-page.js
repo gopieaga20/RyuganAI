@@ -10,13 +10,14 @@ import { builtins, builtinSettings, defaults, refreshStrategies } from './chart-
 const $ = id => document.getElementById(id);
 let tab = 'default', presets = [], hidden = [], running = [], open = [], editing = null, wired = false;
 
-/** The two lists. A built-in saved under its own name shows its saved settings in both ("edited"). Pure. */
+/** The two lists. A built-in saved under its own name shows its saved settings in both ("edited"). "!id" in `removed` = cleared from the Removed section too. Pure. */
 export function lists(builtinList, saved, removed) {
   const byName = new Map(saved.map(p => [p.name, p]));
   const all = builtinList.map(([id, name]) => ({ id, name, edited: byName.get(name) || null }));
   const names = new Set(builtinList.map(([, name]) => name));
   return {
-    shown: all.filter(b => !removed.includes(b.id)), removed: all.filter(b => removed.includes(b.id)),
+    shown: all.filter(b => !removed.includes(b.id)), removed: all.filter(b => removed.includes(b.id) && !removed.includes('!' + b.id)),
+    cleared: all.filter(b => removed.includes('!' + b.id)).length,
     custom: saved.map(p => ({ ...p, builtin: names.has(p.name) })),
   };
 }
@@ -50,7 +51,8 @@ function draw() {
   if (tab === 'default') {
     html = l.shown.map(b => row(b.name, b.edited?.settings || builtinSettings(b.id), [...(b.edited ? ['Edited'] : []), ...state(b.name)],
       [['edit', 'Edit', b.id], ...(b.edited ? [['reset', 'Reset', b.id]] : []), ['hide', 'Delete', b.id]])).join('');
-    if (l.removed.length) html += `<h3 class="ind-sub">Removed (${l.removed.length})</h3>` + l.removed.map(b => row(b.name, builtinSettings(b.id), [], [['restore', 'Restore', b.id]])).join('');
+    if (l.removed.length) html += `<div class="ind-subhead"><h3 class="ind-sub">Removed (${l.removed.length})</h3><button type="button" class="btn btn-ghost btn-sm" data-act="clear" data-key="">Clear all</button></div>` + l.removed.map(b => row(b.name, builtinSettings(b.id), [], [['restore', 'Restore', b.id]])).join('');
+    if (l.cleared) html += `<p class="muted small">${l.cleared} removed ${l.cleared === 1 ? 'strategy is' : 'strategies are'} cleared from this page. <button type="button" class="btn btn-ghost btn-sm" data-act="restore-all" data-key="">Restore all defaults</button></p>`;
   } else {
     html = l.custom.map(p => row(p.name, p.settings, [...(p.builtin ? ['Edited default'] : []), ...state(p.name)], [['edit-saved', 'Edit', p.name], ['delete', 'Delete', p.name]])).join('')
       || '<p class="muted">Nothing saved yet. Set up a strategy on the Backtest page and press Save.</p>';
@@ -119,7 +121,7 @@ async function remove(name) {
   const id = builtins().find(([, n]) => n === name)?.[0];
   const saved = presets.some(p => p.name === name), live = running.some(s => s.name === name);
   if (open.includes(name)) { say(`"${name}" has an open paper position. Close it first, or wait for it to exit.`, true); return; }
-  const last = live && running.length === 1 ? ' It is the only one running: auto paper-trading, if on, goes back to the CPR sweep.' : '';
+  const last = live && running.length === 1 ? ' It is the only one running: no strategy trades until you apply another.' : '';
   if (!confirm(`Delete "${name}"?${live ? ' It is running now: it will be stopped on every symbol.' : ''}${last}`
     + `${id ? ' It is a built-in strategy: it leaves the Chart and Backtest lists, and you can restore it under Default strategy.' : ''}`)) return;
   try {
@@ -166,6 +168,12 @@ function act(button) {
   if (what === 'reset') reset(key);
   if (what === 'restore') setHidden(hidden.filter(x => x !== key), `"${name}" is back in the list.`);
   if (what === 'hide') remove(name);
+  if (what === 'clear') {
+    const gone = lists(builtins(), presets, hidden).removed.map(b => b.id);
+    if (confirm(`Clear all ${gone.length} from the Removed list? They stay off the Chart and Backtest lists.`))
+      setHidden([...hidden, ...gone.map(id => '!' + id)], 'Cleared the Removed list.');
+  }
+  if (what === 'restore-all') setHidden([], 'All default strategies are back in the list.');
 }
 
 export function openIndicatorPage() {

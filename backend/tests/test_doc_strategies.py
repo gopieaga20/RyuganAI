@@ -25,8 +25,8 @@ def day(rows, d=1, n=5):
 
 
 def test_twelve_strategies_each_with_a_name_and_a_side():
-    assert len(ds.NAMES) == 12 and set(ds.DIRS) == set(ds.NAMES)
-    assert sum(d > 0 for d in ds.DIRS.values()) == 6
+    assert len(ds.SHEET) == 12 and set(ds.DIRS) == set(ds.NAMES)
+    assert sum(ds.DIRS[k] > 0 for k in ds.SHEET) == 6 and ds.DIRS["doc_pivot_pe"] == -1
     for key in ds.NAMES:
         assert cb.BacktestReq(symbols=["NIFTY"], start=dt.date(2026, 1, 1), end=dt.date(2026, 2, 1), strategy=key, stop_mode="rule", target_mode="rule").settings().strategy == key
 
@@ -260,3 +260,17 @@ def test_swing_moves_to_the_recent_low_only_after_a_real_pullback():
         assert got[4] == (1000 + d * 40, 1000 + d * 130)
         assert got[5] == (None, None)                              # below the day's start: a new swing begins there
     assert swings([(0, 8, 0, 7)])[0] == (None, None)               # smaller than the least size
+
+
+def test_the_gap_up_pivot_fade_enters_on_the_break_and_needs_the_gap():
+    def c(m, o, h, l, cl, d=2):
+        t = int(dt.datetime(2026, 12, d, 9, 15, tzinfo=ds._IST).timestamp()) + m * 60
+        return {"t": t, "o": o, "h": h, "l": l, "c": cl, "v": 1}
+    prev = [c(0, 1000, 1100, 900, 1000, d=1)]                       # pivot 1000, S1 900
+    today = [c(0, 1030, 1032, 1010, 1012), c(5, 1012, 1014, 990, 992), c(10, 992, 993, 980, 982), c(15, 982, 983, 895, 900)]
+    (s,), band = ds.signals("doc_pivot_pe", today, prev, 1.0, 3, 2.0, False)
+    assert (s["i"], s["entry"], s["stop"], s["target"]) == (1, 990, 1014, 900)
+    w = ds.walk("doc_pivot_pe", s, today, band, False)
+    assert (w["entry"], w["exit"], w["why"], w["points"]) == (990, 900, "Target", 90)
+    flat = [{**today[0], "o": 999}] + today[1:]                     # not above the pivot
+    assert ds.signals("doc_pivot_pe", flat, prev, 1.0, 3, 2.0, False)[0] == []

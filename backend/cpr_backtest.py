@@ -957,13 +957,14 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
         n = sig["i"] + 1
         if len(out) >= cfg.max_trades or n >= len(today):
             break
+        price = sig.get("entry", today[n]["o"])                                # 13 names its own entry; the rest fill at the next open
         if cfg.stop_mode == "points":                                          # a fixed stop from the fill instead of the sheet's
-            sig = {**sig, "stop": today[n]["o"] - d * cfg.stop_pts * ks}
+            sig = {**sig, "stop": price - d * cfg.stop_pts * ks}
         if cfg.target_mode == "points" and cfg.target_pts > 0:                 # a fixed target from the fill instead of the sheet's targets
-            sig = {**{k: v for k, v in sig.items() if k != "band_target"}, "t1": None, "target": today[n]["o"] + d * cfg.target_pts * ks}
-        if sig["t"] < free_from or _minute(sig) > last_min or _minute(today[n]) < first_min or d * (today[n]["o"] - sig["stop"]) <= 0:
+            sig = {**{k: v for k, v in sig.items() if k != "band_target"}, "t1": None, "target": price + d * cfg.target_pts * ks}
+        if sig["t"] < free_from or _minute(sig) > last_min or _minute(today[n]) < first_min or d * (price - sig["stop"]) <= 0:
             continue
-        if cfg.doc_max_stop > 0 and abs(today[n]["o"] - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check
+        if cfg.doc_max_stop > 0 and abs(price - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check
             continue
         if cfg.swing_on and not structure_ok(before + [c for c in today if c["t"] <= sig["t"]], d):
             continue
@@ -1057,8 +1058,8 @@ async def _candles(sym: str, days: int, interval: str = "5m") -> list:
 
 @router.get("/history")
 async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
-    """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (the CPR sweep on the Nifty
-    when none is chosen). days = calendar days of candles (max 60). cfg = one strategy's settings (JSON, the Backtest page's names, with "name") to show
+    """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (none when none is
+    applied or chosen). days = calendar days of candles (max 60). cfg = one strategy's settings (JSON, the Backtest page's names, with "name") to show
     instead; "kinds" names the strategies shown."""
     import premarket
     picked = None
@@ -1103,7 +1104,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
             trades += [{**t, "strategy": name} for t in got["trades"]]
             zones += got.get("zones", [])
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": sorted(trades, key=lambda t: t["signal_t"]), "zones": zones, "vwma": vwma}
-    elif und != cs.UNDERLYING or contract:                                 # the CPR sweep trades the Nifty only: levels yes, trades no
+    else:                                                                  # nothing applied: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
     today = await premarket.day_levels(price_symbol(symbol), autotrader.now_ist().date(), hooks["history"])
     return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "kinds": sorted({c.strategy for _, c, _ in runs}), "today": today, **r}
@@ -1139,7 +1140,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe"] = "cpr"
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
     ema_buffer: float = Field(default=1.0, ge=0, le=500)

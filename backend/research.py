@@ -70,6 +70,8 @@ def rationale(cfg, t: dict) -> str:
         return f"9 EMA crossed {side} the 20 VWMA, a {'green' if d > 0 else 'red'} candle retested the 9, then price broke its {'high' if d > 0 else 'low'}; stop beyond the crossover candle."
     if cfg.strategy == "fib":
         return f"Retracement to 0.618 of the {'rise from the day low' if d > 0 else 'fall from the day high'}, then a candle closed {side} the one before; stop beyond 0.5; targets 1.0 and 2.0."
+    if cfg.strategy == "doc_pivot_pe":
+        return f"Gap-up pivot fade: a close below the pivot and VWAP, then the break of that candle's low; stop {t['stop']:,.2f}."
     if cfg.strategy in doc_strategies.NAMES:
         return f"Strategy sheet {doc_strategies.NAMES[cfg.strategy]}; stop on a candle close beyond {t['stop']:,.2f}."
     if cfg.strategy == "liq":

@@ -1,5 +1,5 @@
 'use strict';
-/* Backtest page for the installed strategy, the CPR sweep (backend/cpr_backtest.py runs it with the exact rules of backend/cpr_sweep.py).
+/* Backtest page for the strategies (backend/cpr_backtest.py runs them).
    Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
@@ -190,6 +190,7 @@ function resetSltp() {                                   // the live rules, show
   if (onChart) { applySltp({ ...SLTP_DEFAULTS, ...CHART_DISTANCES }); return; }
   const to = $('cbt-unit').value;
   for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
+  if ($('cbt-strategy').value !== 'cpr') setField('cbt-stop-mode', 'vwap');     // as when the strategy is picked from the list
   srSettings(); showSltp(); showUnit();
 }
 let wasSr = false, wasSmc = false;                      // wasSmc: a strategy with its own stop (Smart Money Concepts, order block + FVG + liquidity)
@@ -315,7 +316,7 @@ async function removeApproval() {
     const d = await (await fetch(`${base()}/api/strategy`, { cache: 'no-store' })).json();
     const one = (d.strategies || []).some(s => s.name === picked);          // the one picked in "Saved settings" if it is running, else all of them
     const left = await strategyCall(one ? { enabled: false, preset: picked } : { enabled: false });
-    presetMsg(one ? `Approval of "${picked}" removed.${left.enabled ? ` Still running: ${left.strategies.join(', ')}.` : ' Auto paper-trading, if on, is back on the CPR sweep.'}` : 'All approvals removed. Auto paper-trading, if on, is back on the CPR sweep.');
+    presetMsg(one ? `Approval of "${picked}" removed.${left.enabled ? ` Still running: ${left.strategies.join(', ')}.` : ' No strategy trades until you apply one.'}` : 'All approvals removed. No strategy trades until you apply one.');
   } catch (e) { presetMsg(e.message, true); }
   showApproved();
 }
@@ -334,7 +335,7 @@ async function presetCall(method, path = '', body) {
 }
 /** Strategies deleted on the Indicator page are not offered. A saved setting that uses one still loads. */
 function hideStrategies(removed) {
-  for (const o of $('cbt-strategy').querySelectorAll('option')) if (o.value !== 'vwap_trendline') o.hidden = o.disabled = removed.includes(o.value);
+  for (const o of $('cbt-strategy').querySelectorAll('option')) if (o.value !== 'vwap_trendline' && o.value !== 'cpr') o.hidden = o.disabled = removed.includes(o.value);
   for (const g of $('cbt-strategy').querySelectorAll('optgroup')) g.hidden = [...g.children].every(o => o.hidden);
 }
 async function loadPresets() {

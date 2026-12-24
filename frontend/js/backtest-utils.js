@@ -35,6 +35,7 @@ export const FINE_DAYS = { 1: 210, 3: 540 };
 export const DOC_NAMES = {
   doc_gap_ce: '1. PDHLC gap-down reversal (CE)',
   doc_gap_pe: '2. PDHLC gap-up reversal (PE)',
+  doc_pivot_pe: '13. Gap-up pivot fade (PE)',
   doc_fibpb_ce: '3. Trend Fib pullback (CE)',
   doc_fibpb_pe: '4. Trend Fib pullback (PE)',
   doc_failfib_pe: '5. Failed Fib bounce (PE)',
@@ -49,6 +50,7 @@ export const DOC_NAMES = {
 export const isDoc = s => Object.hasOwn(DOC_NAMES, s);
 export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 const DOC_TEXT = {
+  pivot: 'gap up above the pivot, a candle closes below the pivot and VWAP (by 11:00), entry when the next candle breaks its low · stop above that candle · exit at S1',
   gap: 'gap from yesterday\'s close, past its low (CE) / high (PE) and back, retest, cross of yesterday\'s close · exit at yesterday\'s open, else the far high / low',
   fibpb: 'trend-based Fib: a pullback to 0.618, a close back beyond it, then one more candle the same way · one trade a swing, then the recent swing · exit at the swing end',
   failfib: 'trend-based Fib: 0.618 fails to hold, then a second Fib over that move: a bounce to its 0.618, a close back past it and one more candle · one trade a swing, then the recent swing · stop at its 0.5 · exit at its swing end',
@@ -61,6 +63,8 @@ const locked = label => ['', 'entry', label, true];
 const RUN = ['run', 'stop', 'After Target 1, let half run to Target 2 (stop moves to entry)'];
 const STOP_CLOSE = ['close', 'stop', 'Stop only when a candle closes beyond it (off, or a fixed-points stop: on a touch)'];
 export const DOC_CONDITIONS = {
+  pivot: () => [locked('Opens above the pivot; a candle closing 09:20-11:00 is below the pivot, and the next one breaks its low'), ['gap', 'entry', 'The open is also a gap up from yesterday\'s close'],
+    ['vwap', 'entry', 'That close is below VWAP'], ['rr', 'entry', 'S1 is at least 1.5 times the risk away'], STOP_CLOSE],
   gap: (ce, low = ce ? 'low' : 'high') => [['gap', 'entry', `Day opens gapped ${ce ? 'down below' : 'up above'} yesterday's close`], locked(`A candle closes back inside yesterday's ${low}`), ['retest', 'entry', `Retest of yesterday's ${low} holds`],
     locked('A candle crosses yesterday\'s close'), ['volume', 'entry', 'The cross has strong volume'], ['next', 'entry', `Next candle closes past the previous candle's ${ce ? 'high' : 'low'}`], STOP_CLOSE, RUN],
   fibpb: ce => [locked('Pullback reaches the trend-based 0.618'), ['wick', 'entry', 'Long-wick rejection candle at 0.618'], locked(`A candle closes back ${ce ? 'above' : 'below'} 0.618`),
@@ -77,12 +81,12 @@ export const DOC_CONDITIONS = {
   brej: ce => [locked(`A candle closes back inside the ${ce ? 'lower' : 'upper'} band`), ['confirm', 'entry', `Next candle is ${ce ? 'green' : 'red'} and closes past its ${ce ? 'high' : 'low'}`],
     ['room', 'entry', 'Skip if the other band is nearer than the stop'], ['first', 'entry', `Skip near the day's first candle ${ce ? 'low' : 'high'}`], STOP_CLOSE, ['band_stop', 'stop', `The stop also needs that close ${ce ? 'below the lower' : 'above the upper'} band`], RUN],
 };
-const DOC_DEFAULT_OFF = ['fibpb:wick', 'fibpb:open_above', 'failfib:open_above', 'band:skip_touch', 'band:band_exit', 'e9v_ce:vwap', 'e9v:open', 'e9v:sr', 'e9v:reject_exit', 'gap:run', 'fibpb:run', 'failfib:run', 'band:run', 'brej:run'];
+const DOC_DEFAULT_OFF = ['pivot:close', 'fibpb:wick', 'fibpb:open_above', 'failfib:open_above', 'band:skip_touch', 'band:band_exit', 'e9v_ce:vwap', 'e9v:open', 'e9v:sr', 'e9v:reject_exit', 'gap:run', 'fibpb:run', 'failfib:run', 'band:run', 'brej:run'];
 /** One strategy's conditions with what is ticked: [{id, section, label, locked, on, def}]; `flip` = the ids changed from their default. */
 export function docConditions(strategy, flip = '') {
   if (!isDoc(strategy)) return [];
   const kind = strategy.slice(4, -3), changed = String(flip || '').split(',');
-  const ce = !['doc_gap_pe', 'doc_fibpb_pe', 'doc_failfib_pe', 'doc_e9v_pe', 'doc_band_pe', 'doc_brej_pe'].includes(strategy);
+  const ce = !['doc_pivot_pe', 'doc_gap_pe', 'doc_fibpb_pe', 'doc_failfib_pe', 'doc_e9v_pe', 'doc_band_pe', 'doc_brej_pe'].includes(strategy);
   return DOC_CONDITIONS[kind](ce).map(([id, section, label, isLocked]) => {
     const def = !(DOC_DEFAULT_OFF.includes(`${kind}:${id}`) || DOC_DEFAULT_OFF.includes(`${strategy.slice(4)}:${id}`));
     return { id, section, label, locked: !!isLocked, def, on: isLocked || (changed.includes(id) ? !def : def) };
