@@ -1059,6 +1059,7 @@
             <span style="display:flex;gap:8px">
               <select id="perf-days" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
               <select id="perf-symbol" aria-label="Symbol"><option value="">All indices</option><option value="NIFTY">Nifty 50</option><option value="BANKNIFTY">Bank Nifty</option><option value="SENSEX">Sensex</option></select>
+              <button type="button" class="btn btn-ghost btn-sm" id="perf-download" title="Download the table as shown, as a CSV file" disabled>Download</button>
             </span>
           </div>
           <div class="sc-s" style="margin:6px 0 8px;line-height:1.5">Every signal sent as an alert or paper traded, by how it ended. Target = +reward / risk (R), stop = -1 R, on the index's own price, as the alert said. Win % counts target and stop only; "other" ended at the square-off, on a strategy exit or by hand. Rows with fewer than 10 decided signals are too few to tell apart.</div>

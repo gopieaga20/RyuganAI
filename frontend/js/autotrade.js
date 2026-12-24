@@ -55,13 +55,44 @@ export function perfRows(rows) {
     + `<td>${r.paper_trades}</td><td style="color:${tone(r.paper_pnl)}">${r.paper_trades ? sign(r.paper_pnl, 0) : '--'}</td></tr>`).join('');
 }
 
+const PERF_COLUMNS = [['Strategy', 'strategy'], ['Signals', 'signals'], ['Target', 'target'], ['Stop', 'stop'], ['Other', 'other'], ['Open', 'pending'], ['Win %', 'win_rate'],
+  ['Avg R', 'avg_r'], ['Net R', 'net_r'], ['Paper trades', 'paper_trades'], ['Paper P&L', 'paper_pnl']];
+let perfShown = null;                                  // {rows, name} of the table on screen, for the download
+
+export function perfCsv(rows) {
+  const cell = v => {
+    let s = v == null ? '' : String(v);
+    if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = "'" + s;                  // a spreadsheet must not run a cell
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [PERF_COLUMNS.map(c => c[0]), ...rows.map(r => PERF_COLUMNS.map(([, k]) => (k === 'paper_pnl' && !r.paper_trades ? null : r[k])))]
+    .map(line => line.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+function downloadPerformance() {
+  if (!perfShown) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + perfCsv(perfShown.rows)], { type: 'text/csv;charset=utf-8' }));
+  a.download = perfShown.name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 async function loadPerformance() {
   const body = $('perf-body');
   if (!body) return;
+  perfShown = null;
+  $('perf-download').disabled = true;
   try {
-    const q = new URLSearchParams({ days: $('perf-days').value });
-    if ($('perf-symbol').value) q.set('symbol', $('perf-symbol').value);
-    body.innerHTML = perfRows((await api('/api/research/performance?' + q)).rows);
+    const days = $('perf-days').value, symbol = $('perf-symbol').value;
+    const q = new URLSearchParams({ days });
+    if (symbol) q.set('symbol', symbol);
+    const { rows } = await api('/api/research/performance?' + q);
+    body.innerHTML = perfRows(rows);
+    if (rows.length && days === $('perf-days').value && symbol === $('perf-symbol').value) {
+      perfShown = { rows, name: `strategy-performance-${days}d${symbol ? '-' + symbol.toLowerCase() : ''}.csv` };
+      $('perf-download').disabled = false;
+    }
   } catch (e) { body.innerHTML = `<tr><td colspan="11" class="muted">Could not load: ${DOM.esc(e.message)}</td></tr>`; }
 }
 
@@ -123,6 +154,7 @@ export function initAutoTrade() {
   });
   $('perf-days')?.addEventListener('change', loadPerformance);
   $('perf-symbol')?.addEventListener('change', loadPerformance);
+  $('perf-download')?.addEventListener('click', downloadPerformance);
   loadPerformance();
   $('pm-preview')?.addEventListener('click', e => premarketReport(e, false));
   $('pm-send')?.addEventListener('click', e => premarketReport(e, true));
