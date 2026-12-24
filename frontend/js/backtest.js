@@ -269,6 +269,7 @@ function applyState(s) {
   showSltp(); showUnit();
 }
 let presets = [];
+let current = '';                                  // the saved setting on the page (loaded or last saved): what "Save" replaces
 /** The setting approved for auto paper-trading and Telegram (backend/strategy_live.py). */
 async function showApproved() {
   try {
@@ -329,16 +330,46 @@ async function presetCall(method, path = '', body) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.map(x => x.msg).join('; ') : d.detail || `HTTP ${r.status}`);
   presets = d.presets || [];
+  if (d.hidden) hideStrategies(d.hidden);
+}
+/** Strategies deleted on the Indicator page are not offered. A saved setting that uses one still loads. */
+function hideStrategies(removed) {
+  for (const o of $('cbt-strategy').querySelectorAll('option')) if (o.value !== 'vwap_trendline') o.hidden = o.disabled = removed.includes(o.value);
+  for (const g of $('cbt-strategy').querySelectorAll('optgroup')) g.hidden = [...g.children].every(o => o.hidden);
 }
 async function loadPresets() {
-  try { await presetCall('GET'); showPresets(); } catch (e) { presetMsg('Saved settings unavailable: ' + e.message, true); }
+  const picked = $('cbt-preset').value;
+  try {
+    await presetCall('GET');
+    showPresets(presets.some(p => p.name === picked) ? picked : undefined);
+    if (!presets.some(p => p.name === current)) current = '';
+  } catch (e) { presetMsg('Saved settings unavailable: ' + e.message, true); }
 }
-async function savePreset() {
-  const name = $('cbt-preset-name').value.trim();
+/** "Save": asks whether to replace the setting on the page or to save a new one. */
+function askSave() {
   if (onChart) { presetMsg('These distances are option premiums: save settings from the Stocks tab.', true); return; }
-  if (!name) { presetMsg('Type a name to save these settings.', true); return; }
-  try { await presetCall('PUT', '', { name, settings: formState() }); showPresets(name); $('cbt-preset-name').value = ''; presetMsg(`Saved "${name}".`); }
-  catch (e) { presetMsg('Could not save: ' + e.message, true); }
+  $('cbt-save-over').hidden = !current;
+  $('cbt-save-over').textContent = `Save (replace "${current}")`;
+  DOM.setText('cbt-save-what', current ? `"${current}" is loaded. Replace it, or save these settings under a new name.` : 'Give these settings a name.');
+  DOM.setText('cbt-save-msg', '');
+  $('cbt-preset-name').value = '';
+  $('cbt-save-dlg').showModal();
+}
+async function savePreset(name) {
+  try {
+    await presetCall('PUT', '', { name, settings: formState() });
+    current = name;
+    showPresets(name);
+    $('cbt-save-dlg').close();
+    presetMsg(`Saved "${name}".`);
+  } catch (e) { DOM.setText('cbt-save-msg', 'Could not save: ' + e.message); }
+}
+function saveAs(e) {
+  e.preventDefault();
+  const name = $('cbt-preset-name').value.trim();
+  if (!name) { DOM.setText('cbt-save-msg', 'Type a name.'); return; }
+  if (presets.some(p => p.name === name) && !confirm(`"${name}" is already saved. Replace it?`)) return;
+  savePreset(name);
 }
 function loadPreset() {
   const p = presets.find(x => x.name === $('cbt-preset').value);
@@ -346,6 +377,7 @@ function loadPreset() {
   if (p.settings?.strategy === 'vwap_trendline' && view !== 'options') showView('options');
   const premiums = onChart ? Object.fromEntries(Object.keys(CHART_DISTANCES).map(k => [k, sltp()[k]]).filter(([k]) => !k.endsWith('_mode'))) : null;
   applyState(p.settings || {});
+  current = p.name;
   if (premiums) applySltp(premiums);
   if (view === 'options') $('cbt-tf').value = optionTf();
   presetMsg(`Loaded "${p.name}".${premiums ? ' The distances stay in premium points.' : ''} Pick the dates and run.`);
@@ -511,7 +543,7 @@ function csv() {
 }
 
 export function initBacktest() {
-  if (wired) { if (last) equity(); return; }
+  if (wired) { if (last) equity(); loadPresets(); return; }       // the Indicator or Chart page may have changed them
   wired = true;
   chips(); sectorChips(); range(90);
   $('cbt-add-btn').onclick = addSym;
@@ -521,7 +553,7 @@ export function initBacktest() {
   for (const b of document.querySelectorAll('#cbt-tabs button')) b.onclick = () => showView(b.dataset.view);
   $('cbt-opt-mode').onchange = () => showView(view);
   $('cbt-csv').onclick = csv;
-  $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = resetSltp;
+  $('cbt-stop-mode').onchange = showSltp; $('cbt-target-mode').onchange = showSltp; $('cbt-trail-mode').onchange = showSltp; $('cbt-entry').onchange = showSltp; $('cbt-reset').onclick = () => { current = ''; resetSltp(); };
   $('cbt-unit').onchange = changeUnit;
   $('cbt-near-on').onchange = $('cbt-reject-on').onchange = $('cbt-fib-near-on').onchange = showSltp;
   $('cbt-r2-on').onchange = $('cbt-flat-on').onchange = showSltp;
@@ -536,7 +568,8 @@ export function initBacktest() {
   for (const r of ['move', 'early', 'break', 'hammer']) $(`cbt-rules-${r}-on`).onchange = showSltp;
   $('cbt-sectors').onchange = showSltp;
   $('cbt-approve').onclick = approvePreset; $('cbt-unapprove').onclick = removeApproval; $('cbt-max-open').onchange = saveMaxOpen; showApproved();
-  $('cbt-preset-save').onclick = savePreset; $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
+  $('cbt-preset-save').onclick = askSave; $('cbt-save-form').onsubmit = saveAs; $('cbt-save-over').onclick = () => savePreset(current); $('cbt-save-close').onclick = () => $('cbt-save-dlg').close();
+  $('cbt-preset-load').onclick = loadPreset; $('cbt-preset-del').onclick = deletePreset;
   $('cbt-preset').ondblclick = loadPreset;
   loadPresets();
   $('cbt-unit').value = 'pct'; unitNow = 'pct'; resetSltp();          // % by default: the boxes start as the live rules (SLTP_DEFAULTS) in % of price

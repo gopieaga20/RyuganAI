@@ -8,6 +8,7 @@ const KEY = 'ryugan_chart_strategy';
 const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])) };
 const listeners = [];
 let presets = [];
+let hidden = [];                                  // built-ins removed on the Indicator page
 
 const FIRST = 'all';                               // no strategy is picked for you: "All applied strategies" until you choose one
 /** A remembered choice, or the first one when there is none. The CPR sweep is no longer offered, so a browser that remembered it starts on "All applied". */
@@ -31,7 +32,7 @@ export function chosenSettings(value = read(), saved = presets, label = v => v) 
   return p ? { ...p.settings, name: p.name } : null;
 }
 
-const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline' && o.value !== 'cpr').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
+export const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline' && o.value !== 'cpr').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
 
 /** The extra part of the history request. A saved setting's symbols and dates are not sent. */
 export function strategyQuery() {
@@ -65,7 +66,7 @@ function options(pair) {
   const none = () => { const o = opt('', '—'); o.disabled = true; return o; };
   const names = new Set(presets.map(p => p.name));
   pair.saved.replaceChildren(none(), opt(FIRST, 'All applied strategies'), ...presets.map(p => opt(`saved:${p.name}`, p.name)));
-  pair.builtin.replaceChildren(none(), ...builtins().filter(([, text]) => !names.has(text)).map(([v, text]) => opt(`builtin:${v}`, text)));
+  pair.builtin.replaceChildren(none(), ...builtins().filter(([v, text]) => !names.has(text) && !hidden.includes(v)).map(([v, text]) => opt(`builtin:${v}`, text)));
   show(pair);
 }
 
@@ -74,12 +75,22 @@ async function loadPresets() {
   try {
     const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/presets`, { cache: 'no-store' });
     if (r.ok) {
-      presets = (await r.json()).presets || [];
+      const d = await r.json();
+      presets = d.presets || [];
+      hidden = d.hidden || [];
+      if (hidden.some(v => read() === `builtin:${v}`)) localStorage.setItem(KEY, FIRST);
       // the picked saved setting was deleted: back to the default rather than "All applied"
       if (read().startsWith('saved:') && !presets.some(p => `saved:${p.name}` === read())) localStorage.setItem(KEY, FIRST);
     }
   } catch { /* the built-in ones are still offered */ }
   for (const p of pickers) options(p);
+}
+
+/** The Indicator page changed something: read the lists again and redraw what shows them. */
+export async function refreshStrategies() {
+  if (!pickers.length) return;                     // no chart opened yet: it reads them when it opens
+  await loadPresets();
+  for (const fn of listeners) fn();
 }
 
 /** Fill a pair of <select>s (your saved strategies, the built-in ones) and keep every pair on the same choice. */

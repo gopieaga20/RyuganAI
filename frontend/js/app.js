@@ -28,6 +28,7 @@ import { openStockBrowser, closeStockBrowser } from './stock-browser.js';
 import { loadOptionChain, runFoAnalysis } from './option-chain.js';
 import { openChainPage, closeChainFull } from './chain-page.js';
 import { initChartPage, openChartPage, onThemeChange } from './chart-page.js';
+import { openIndicatorPage } from './indicator-page.js';
 import { loadHome } from './home.js';
 import { initAutoTrade, refreshAutoTrade } from './autotrade.js';
 import { initLive, refreshAll as refreshLive } from './live.js';
@@ -96,6 +97,7 @@ export function switchTab(t, { fromRoute = false } = {}) {
   if (t === 'live') refreshLive();
   if (t === 'screener') { refreshScreener(); refreshConfluence(); }
   if (t === 'backtest') initBacktest();
+  if (t === 'indicator') openIndicatorPage();
   if (t === 'chain') openChainPage();
 }
 

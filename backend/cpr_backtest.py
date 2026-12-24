@@ -1424,7 +1424,28 @@ async def settings_defaults():
 @router.get("/presets")
 async def list_presets(request: Request):
     pool, user = await _preset_user(request)
-    return {"presets": await _presets(pool, user)}
+    return {"presets": await _presets(pool, user), "hidden": await _hidden(pool, user)}
+
+
+# ── built-in strategies the user removed from their lists (the Indicator page) ──
+class HiddenBody(BaseModel):
+    hidden: list[str] = Field(max_length=100)
+
+
+async def _hidden(pool, user) -> list:
+    try:
+        got = json.loads(await auth.get_setting(pool, f"backtest.hidden.{user['id']}", "[]") or "[]")
+        return [x for x in got if isinstance(x, str)] if isinstance(got, list) else []
+    except ValueError:
+        return []
+
+
+@router.put("/hidden")
+async def save_hidden(body: HiddenBody, request: Request):
+    pool, user = await _preset_user(request)
+    out = list(dict.fromkeys(x for x in body.hidden if 0 < len(x) <= 40))
+    await auth.set_setting(pool, f"backtest.hidden.{user['id']}", json.dumps(out))
+    return {"hidden": out}
 
 
 @router.put("/presets")

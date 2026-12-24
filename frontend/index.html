@@ -170,6 +170,9 @@
         <button class="nav-btn" onclick="switchTab('backtest')" data-tab="backtest">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg></span><span class="nav-label">Backtest</span>
         </button>
+        <button class="nav-btn" onclick="switchTab('indicator')" data-tab="indicator">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></span><span class="nav-label">Indicator</span>
+        </button>
         <button class="nav-btn" onclick="switchTab('screener')" data-tab="screener">
           <span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></span><span class="nav-label">Screener</span>
         </button>
@@ -545,8 +548,8 @@
             <div class="fg"><label title="Everything on this page except the dates: strategy, symbols, candles, lots, sectors and all the settings below">Saved settings</label><select id="cbt-preset"><option value="">(none saved)</option></select></div>
             <div class="bt-btns"><button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-load">Load</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-del">Delete</button><button type="button" class="btn btn-sm" id="cbt-approve" title="Run the picked saved setting: auto paper-trading (virtual money) on the Nifty, and its signals on Telegram for your scan list. No real order is ever placed">Approve</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-unapprove" style="display:none">Remove approval</button><span class="sc-s" id="cbt-approved"></span></div>
             <div class="fg"><label title="How many auto paper positions the approved strategies may hold open at the same time, all together. A signal that comes while that many are open is skipped">Auto trades open at once</label><input type="number" id="cbt-max-open" value="2" min="1" max="10" step="1"></div>
-            <div class="fg"><label>Save these settings as</label><input id="cbt-preset-name" class="inp" maxlength="60" placeholder="e.g. CPR+VWAP best"></div>
-            <div class="bt-btns"><button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-save">Save</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" title="Put every setting back to the live strategy's rules">Strategy defaults</button><span class="sc-s" id="cbt-preset-msg"></span></div>
+            
+            <div class="bt-btns"><button type="button" class="btn btn-ghost btn-sm" id="cbt-preset-save" aria-haspopup="dialog">Save…</button><button type="button" class="btn btn-ghost btn-sm" id="cbt-reset" title="Put every setting back to the live strategy's rules">Strategy defaults</button><span class="sc-s" id="cbt-preset-msg"></span></div>
           </div></div>
           <div class="bt-sec cbt-tab-options" style="display:none"><div class="bt-sec-h">Option contract</div>
            <div class="bt-grid">
@@ -699,6 +702,50 @@
               <tbody id="cbt-trades"></tbody></table></div>
           </div>
         </div>
+      </section>
+
+      <dialog class="ch-dlg" id="cbt-save-dlg" aria-labelledby="cbt-save-title">
+        <form id="cbt-save-form">
+          <div class="ch-set-head">
+            <div><b id="cbt-save-title">Save settings</b><div class="muted small" id="cbt-save-what"></div></div>
+            <button type="button" class="ch-set-close" id="cbt-save-close" aria-label="Close">✕</button>
+          </div>
+          <div class="ch-set-grid"><div class="fg"><label for="cbt-preset-name">Save as a new one</label><input id="cbt-preset-name" class="inp" maxlength="60" placeholder="e.g. CPR+VWAP best"></div></div>
+          <div class="ch-set-actions">
+            <span class="small" id="cbt-save-msg" role="status"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="cbt-save-over" hidden>Save</button>
+            <button type="submit" class="btn btn-primary btn-sm">Save as</button>
+          </div>
+        </form>
+      </dialog>
+
+      <section class="tab-pane" id="tab-indicator">
+        <div class="card mb12">
+          <div class="ind-head">
+            <h2 class="ind-title">Indicator</h2>
+            <div class="ind-tabs" id="ind-tabs" role="tablist">
+              <button type="button" class="btn btn-ghost btn-sm" role="tab" data-tab="default" aria-selected="true">Default strategy</button>
+              <button type="button" class="btn btn-ghost btn-sm" role="tab" data-tab="custom" aria-selected="false">Customized</button>
+            </div>
+          </div>
+          <div class="small" id="ind-msg" role="status"></div>
+          <div id="ind-list"><p class="muted">Loading…</p></div>
+        </div>
+        <dialog class="ch-dlg" id="ind-dlg" aria-labelledby="ind-set-title">
+          <form id="ind-set-form">
+            <div class="ch-set-head">
+              <div><b id="ind-set-title">Edit strategy</b><div class="muted small">"Save" changes this strategy. "Save as" keeps it and makes a new copy.</div></div>
+              <button type="button" class="ch-set-close" id="ind-set-close" aria-label="Close">✕</button>
+            </div>
+            <div class="ch-set-grid" id="ind-set-grid"></div>
+            <div class="ch-set-actions">
+              <span class="small" id="ind-set-msg" role="status"></span>
+              <input class="inp" id="ind-set-name" maxlength="60" placeholder="New name" aria-label="Name for the new copy">
+              <button type="button" class="btn btn-ghost btn-sm" id="ind-set-saveas">Save as</button>
+              <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <section class="tab-pane" id="tab-screener">

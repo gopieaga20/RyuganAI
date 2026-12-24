@@ -304,7 +304,7 @@ export function openChartPage() {
   }
   remember();
   ChartView.resize();
-  drawApply();
+  loadApplied();                                   // a strategy may have been deleted or stopped on another page
   drawWatch();
 }
 

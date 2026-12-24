@@ -235,3 +235,16 @@ html:root .nticker-live { background: var(--accent); color: var(--on-accent); }
 /* Top search: the bar shows the focus, not the text field inside it too */
 html:root .tb-search input:focus, html:root .tb-search input:focus-visible { outline: 0; border: 0; box-shadow: none; }
 html:root .tb-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
+/* Indicator page */
+.ind-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.ind-title { font-size: 18px; margin: 0; }
+.ind-tabs { display: flex; gap: 6px; }
+.ind-tabs [aria-selected="true"] { border-color: var(--accent, var(--tx)); color: var(--tx); font-weight: 600; }
+.ind-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ind-info { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.ind-actions { display: flex; gap: 6px; }
+.ind-badge { font-size: 11px; padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--tx-3); }
+.ind-sub { font-size: 13px; margin: 18px 0 0; color: var(--tx-3); }
+.ch-dlg input.inp { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--tx); }
+.ch-set-actions .inp { width: 180px; }

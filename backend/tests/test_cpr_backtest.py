@@ -738,3 +738,24 @@ def test_swing_structure_needs_a_higher_low_for_a_ce_and_a_lower_high_for_a_pe()
     lower_highs = bars([80, 90, 100, 90, 80, 85, 95, 85, 75])         # highs 110 then 105
     assert cb.structure_ok(lower_highs, -1)
     assert not cb.structure_ok(rising[:7], 1)                         # the second low is not confirmed yet
+
+
+def test_removed_built_ins_are_kept_per_user_without_repeats(monkeypatch):
+    store = {}
+
+    async def get(pool, key, default=""):
+        return store.get(key, default)
+
+    async def put(pool, key, value):
+        store[key] = value
+
+    async def who(request):
+        return None, {"id": 7}
+
+    monkeypatch.setattr(cb.auth, "get_setting", get)
+    monkeypatch.setattr(cb.auth, "set_setting", put)
+    monkeypatch.setattr(cb, "_preset_user", who)
+    import asyncio
+    out = asyncio.run(cb.save_hidden(cb.HiddenBody(hidden=["ema", "ema", "", "liq"]), None))
+    assert out == {"hidden": ["ema", "liq"]}
+    assert asyncio.run(cb._hidden(None, {"id": 7})) == ["ema", "liq"] and asyncio.run(cb._hidden(None, {"id": 8})) == []
