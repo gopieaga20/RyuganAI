@@ -200,6 +200,7 @@ class Settings:
     first_entry: str = "09:30"        # any strategy: no entry candle starting before this (IST). The signal candles already start at 09:30; only rule 1 can enter earlier
     near_on: bool = False             # CPR + VWAP strategies: no entry when an earlier swing high (CE) / low (PE) is near_pts or less ahead of the entry
     near_pts: float = 20.0
+    swing_on: bool = False            # any strategy: a CE only after a higher swing low, a PE only after a lower swing high (structure_ok)
     r2_on: bool = False               # rule A: no entry when R2 (CE) / S2 (PE) is r2_pts or less ahead
     r2_pts: float = 25.0
     flat_on: bool = False             # rule B: before 12:00, no entry under the day's high (CE) / over its low (PE) with a flat VWAP
@@ -780,6 +781,9 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
                 continue
             if _minute(sig) > last_min:                                       # later than "no new trades after"
                 break
+            if cfg.swing_on and not structure_ok((by[days[k_day - 1]] if k_day else []) + [c for c in today if c["t"] <= sig["t"]], sig["dir"]):
+                row["skipped"] += 1
+                continue
             if gate and not gate(sig):                                        # the top 3 sectors do not agree
                 row["skipped"] += 1
                 continue
@@ -926,6 +930,19 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
     return {"days": out_days, "trades": trades, "zones": zones}
 
 
+def structure_ok(bars: list, d: int) -> bool:
+    """The swing structure up to the signal candle: a CE needs the latest swing low higher than the one before it, a PE the latest swing high lower.
+    A swing is confirmed by the two candles on each side, so nothing after the signal candle is read. Fewer than two swings: no."""
+    side = "l" if d > 0 else "h"
+    found: list = []
+    for j, price in doc_strategies.swings(bars, side):
+        if found and price == found[-1][1] and j - found[-1][0] <= 2:            # one flat top / bottom, not two swings
+            found[-1] = (j, price)
+            continue
+        found.append((j, price))
+    return len(found) >= 2 and d * (found[-1][1] - found[-2][1]) > 0
+
+
 def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lot: int, spread_pct: float, is_index: bool, zones: list) -> list:
     """One session of a strategy-sheet strategy (doc_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
     key = cfg.strategy
@@ -947,6 +964,8 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
         if sig["t"] < free_from or _minute(sig) > last_min or _minute(today[n]) < first_min or d * (today[n]["o"] - sig["stop"]) <= 0:
             continue
         if cfg.doc_max_stop > 0 and abs(today[n]["o"] - sig["stop"]) > cfg.doc_max_stop * ks:          # the sheet's risk check
+            continue
+        if cfg.swing_on and not structure_ok(before + [c for c in today if c["t"] <= sig["t"]], d):
             continue
         w = doc_strategies.walk(key, sig, today, band, cfg.doc_trail, on)
         entry, held, tgt = w["entry"], (w["exit_t"] - w["entry_t"]) / 86400, w["target"]
@@ -1166,6 +1185,7 @@ class BacktestReq(BaseModel):
     first_entry: str = Field(default="09:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     near_on: bool = False
     near_pts: float = Field(default=20.0, ge=0, le=2000)
+    swing_on: bool = False
     r2_on: bool = False
     r2_pts: float = Field(default=25.0, ge=0, le=2000)
     flat_on: bool = False

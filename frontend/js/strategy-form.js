@@ -18,6 +18,7 @@ const COMMON = [
   num('trail_trigger', 'Trail after (points)', 1, 5000, 0.5),
   num('trail_gap', 'Trail gap (points)', 1, 5000, 0.5),
   num('max_trades', 'Trades a day (backtest only)', 1, 10),
+  tick('swing_on', 'Only with the swing structure (higher low / lower high)'),
 ];
 
 const DOC = [num('doc_near', 'Near a level (points)', 0, 500, 0.5), num('doc_swing', 'Swing size (× average candle)', 0, 20, 0.5),

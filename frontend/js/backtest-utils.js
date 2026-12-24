@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_swing: 3, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
+export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, swing_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, swing_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_swing: 3, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 /** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
 export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, smc_buffer: 2, reject_near: 4, liq_gap: 1, liq_buffer: 2, ema_buffer: 0.5, vwma_buffer: 3, fib_leg: 20, fib_buffer: 3, sectors: 'off' };
 /** The option symbols of one chain row: side "CE", "PE" or "both". */
@@ -47,7 +47,7 @@ export const DOC_NAMES = {
   doc_brej_ce: '12. VWAP lower band rejection (CE)',
 };
 export const isDoc = s => Object.hasOwn(DOC_NAMES, s);
-export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
+export const DOC_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 const DOC_TEXT = {
   gap: 'gap from yesterday\'s close, past its low (CE) / high (PE) and back, retest, cross of yesterday\'s close · exit at yesterday\'s open, else the far high / low',
   fibpb: 'trend-based Fib: a pullback to 0.618, a close back beyond it, then one more candle the same way · one trade a swing, then the recent swing · exit at the swing end',
@@ -97,11 +97,11 @@ export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades:
 export const SMC_SETTINGS = { stop_mode: 'rule', target_mode: 'rr', target_rr: 2, max_trades: 2, room_min: 0, last_signal: '14:30' };
 export const LIQ_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', target_rr: 2, max_trades: 2, room_min: 0, last_signal: '14:30' };
 /** What picking EMA 9/21 sets: the stop below the retest candle, out at the next crossover. */
-export const EMA_SETTINGS = { stop_mode: 'rule', target_mode: 'cross', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false };
+export const EMA_SETTINGS = { stop_mode: 'rule', target_mode: 'cross', max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false };
 /** What picking EMA 9 + VWMA 20 sets: the stop beyond the crossover candle, out at a close past the VWMA. */
-export const VWMA_SETTINGS = { stop_mode: 'rule', target_mode: 'none', max_trades: 5, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false };
+export const VWMA_SETTINGS = { stop_mode: 'rule', target_mode: 'none', max_trades: 5, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false };
 /** What picking the Fibonacci extension sets: its own stop (beyond 0.5) and targets (1.0 and 2.0). */
-export const FIB_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 10, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false };
+export const FIB_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 10, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false };
 /** "cpr_vwap_ab" is the entry & hammer rules with entry rules A and B always on (as the engine runs it). */
 const withFixedRules = p => p.strategy === 'cpr_vwap_ab' ? { ...p, strategy: 'cpr_vwap_rules', r2_on: true, flat_on: true } : p;
 /** Plain words for the stop / target settings of a run (exported for tests). */
@@ -188,7 +188,7 @@ function sltpRules(p) {
     p.rules_hammer_on !== false && p.rules_hammer > 0 ? ` · stop at the low / high of a strong hammer / inverted hammer signal candle (tail ≥ ${p.rules_hammer}× body)` : ''].join('') : '';
   const skips = (p.r2_on ? ` · no entry within ${p.r2_pts}${u} of R2 (CE) / S2 (PE)` : '')
     + (p.flat_on ? ` · before 12:00 no entry with the day's high / low ${p.flat_near}${u}+ ahead and the VWAP moved under ${p.flat_move}${u} in 30 minutes` : '');
-  return `${stop} · ${tgt}${trail}${entry}${from}${near}${skips}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}`;
+  return `${stop} · ${tgt}${trail}${entry}${from}${near}${skips}${chase}${rules}${colour}${sect}${late}${per}${p.room_min > 0 ? ` · skip if next level < ${p.room_min}${u}` : ''}${p.swing_on ? ' · only with the swing structure (CE after a higher low, PE after a lower high)' : ''}`;
 }
 
 /** How full the loading bar is (0-100) from the server's progress text "… (2 of 5)", or null when there is nothing to count (one symbol). */

@@ -726,3 +726,15 @@ def test_trendline_strategy_enters_at_the_next_open_and_keeps_the_line():
     cfg = cb.Settings(strategy="vwap_trendline", stop_mode="points", stop_pts=50, target_mode="none", room_min=0)
     t = cb.simulate(session(1) + session(2) + trend_day(), "NIFTY", cfg=cfg)["trades"]
     assert [(x["dir"], x["entry"], x["line"][1], x["line"][3]) for x in t] == [(1, 107, 110, 106)]
+
+
+def test_swing_structure_needs_a_higher_low_for_a_ce_and_a_lower_high_for_a_pe():
+    def bars(lows):
+        return [{"t": i * 300, "o": v + 5, "h": v + 10, "l": v, "c": v + 5} for i, v in enumerate(lows)]
+    rising = bars([100, 95, 90, 95, 100, 98, 93, 98, 104])            # swing lows 90 then 93; one swing high only
+    falling = bars([100, 95, 90, 95, 100, 92, 85, 92, 100])           # swing lows 90 then 85
+    assert cb.structure_ok(rising, 1) and not cb.structure_ok(falling, 1)
+    assert not cb.structure_ok(rising, -1)                            # fewer than two swing highs
+    lower_highs = bars([80, 90, 100, 90, 80, 85, 95, 85, 75])         # highs 110 then 105
+    assert cb.structure_ok(lower_highs, -1)
+    assert not cb.structure_ok(rising[:7], 1)                         # the second low is not confirmed yet

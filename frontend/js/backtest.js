@@ -16,7 +16,7 @@ const SLTP_IDS = { fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_nea
   early_cross: 'cbt-early-cross', early_chop: 'cbt-early-chop', early_flat: 'cbt-early-flat', early_reverse: 'cbt-early-reverse',
   late_move: 'cbt-late-move', rules_move: 'cbt-rules-move', rules_early: 'cbt-rules-early', rules_break: 'cbt-rules-break', rules_hammer: 'cbt-rules-hammer',
   rules_move_on: 'cbt-rules-move-on', rules_early_on: 'cbt-rules-early-on', rules_break_on: 'cbt-rules-break-on', rules_hammer_on: 'cbt-rules-hammer-on', near_on: 'cbt-near-on', near_pts: 'cbt-near-pts', first_entry: 'cbt-first', simple_gap: 'cbt-simple-gap',
-  r2_on: 'cbt-r2-on', r2_pts: 'cbt-r2-pts', flat_on: 'cbt-flat-on', flat_near: 'cbt-flat-near', flat_move: 'cbt-flat-move', trend_swing: 'cbt-trend-swing' };
+  swing_on: 'cbt-swing-on', r2_on: 'cbt-r2-on', r2_pts: 'cbt-r2-pts', flat_on: 'cbt-flat-on', flat_near: 'cbt-flat-near', flat_move: 'cbt-flat-move', trend_swing: 'cbt-trend-swing' };
 const getField = (k, id) => typeof SLTP_DEFAULTS[k] === 'boolean' ? $(id).checked : typeof SLTP_DEFAULTS[k] === 'string' ? $(id).value : +$(id).value;
 const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v; else $(id).value = v; };
 
