@@ -85,12 +85,12 @@ function drawWatch() {
 function drawApply() {
   const strategy = chosenStrategy();
   const off = !!applied.stock_off;                     // a stock has no strategy controls
-  for (const el of [$('ch-paper').closest('label'), $('ch-strategy').closest('label'), $('ch-settings-btn')]) el.style.display = off ? 'none' : '';
+  for (const el of [$('ch-paper').closest('label'), $('ch-strategy').closest('label'), $('ch-strategy-default').closest('label'), $('ch-settings-btn')]) el.style.display = off ? 'none' : '';
   const on = strategy ? applied.applied.includes(strategy.name) : applied.applied.length > 0;     // with none picked it shows whether anything is applied
   $('ch-paper').checked = on;
   $('ch-paper').disabled = applied.options === false;                                            // only a symbol without options cannot be paper traded
   $('ch-alert').checked = !!applied.alert;
-  $('ch-paper').title = applied.options === false ? 'No options on this symbol' : strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a strategy in the Strategy list first to turn it on';
+  $('ch-paper').title = applied.options === false ? 'No options on this symbol' : strategy ? `Paper trade ${sel.sym} with “${strategy.name}”` : 'Pick a saved or default strategy first to turn it on';
   DOM.setText('ch-paper-label', 'Paper trade');
   DOM.setHtml('ch-applied', off ? '<span class="muted small">Strategies run on Nifty 50, Bank Nifty and Sensex only.</span>' : applied.applied.length
     ? `<span class="muted small">Applied on ${DOM.esc(sel.sym)}:</span> ` + applied.applied.map(n => `<span class="ch-chip">${DOM.esc(n)}<button type="button" data-remove="${DOM.esc(n)}" aria-label="Stop paper trading ${DOM.esc(n)}">✕</button></span>`).join('')
@@ -183,7 +183,7 @@ function wire() {
   $('ch-pop-list').addEventListener('click', e => { const b = e.target.closest('[data-sym]'); if (b) { openPicker(false); selectSymbol(b.dataset.sym); } });
   document.addEventListener('click', e => { if (!$('ch-pop').hidden && !e.target.closest('.ch-pick')) openPicker(false); });
 
-  mountStrategyPicker($('ch-strategy'));
+  mountStrategyPicker($('ch-strategy'), $('ch-strategy-default'));
   onStrategyChange(() => { ChartView.reloadStrategy(); drawApply(); drawSettings(); DOM.setText('ch-set-msg', ''); });
   WL.onChange(drawWatch);
   $('ch-wl').addEventListener('click', () => {

@@ -232,7 +232,8 @@
                 </div>
                 <div class="ch-tools">
                   <div class="seg" id="ch-tf"></div>
-                  <label class="ch-field">Strategy <select id="ch-strategy" class="mini-select" aria-label="Strategy shown on the chart"></select></label>
+                  <label class="ch-field">Saved strategy <select id="ch-strategy" class="mini-select" aria-label="Saved strategy shown on the chart"></select></label>
+                  <label class="ch-field">Default strategy <select id="ch-strategy-default" class="mini-select" aria-label="Built-in strategy shown on the chart"></select></label>
                   <button type="button" class="btn btn-ghost btn-sm" id="ch-settings-btn" aria-haspopup="dialog">⚙ Settings</button>
                   <button class="btn btn-ghost btn-sm" id="rp-toggle" title="Replay the chart bar by bar">⏵ Replay</button>
                   <button class="btn btn-ghost btn-sm" id="ch-fit" title="Fit the latest bars and auto-scale the price axis">⤢ Fit</button>
@@ -504,7 +505,8 @@
           <div class="och-bar">
             <label>Expiry <select id="och-expiry" class="mini-select"></select></label>
             <label>Strikes each side <select id="och-depth" class="mini-select"><option>8</option><option selected>12</option><option>20</option></select></label>
-            <label title="Strategy whose signals the charts show">Strategy <select id="och-strategy" class="mini-select" style="max-width:210px"></select></label>
+            <label title="Your saved strategy whose signals the charts show">Saved strategy <select id="och-strategy" class="mini-select" style="max-width:210px"></select></label>
+            <label title="A built-in strategy whose signals the charts show">Default strategy <select id="och-strategy-default" class="mini-select" style="max-width:210px"></select></label>
             <div id="och-tf" class="och-tf"><button type="button" data-tf="1m">1m</button><button type="button" data-tf="5m" class="on">5m</button><button type="button" data-tf="15m">15m</button><button type="button" data-tf="1h">1H</button><button type="button" data-tf="1d">D</button></div>
             <label title="The CE and PE charts move to the new at-the-money strike as the price moves. Clicking another strike turns this off"><input type="checkbox" id="och-follow" checked> Follow ATM</label>
             <button type="button" class="btn btn-ghost btn-sm" id="och-refresh">↺ Refresh</button>

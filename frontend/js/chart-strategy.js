@@ -41,25 +41,35 @@ export function strategyQuery() {
   return `&cfg=${encodeURIComponent(JSON.stringify(cfg))}`;
 }
 
-function options(select) {
-  const value = read(), opt = (v, text) => new Option(text, v, false, v === value);
-  const group = (label, items) => {
-    const g = document.createElement('optgroup');
-    g.label = label;
-    g.append(...items.map(([v, text]) => opt(v, text)));
-    return g;
-  };
-  const names = new Set(presets.map(p => p.name));
-  select.replaceChildren(opt('all', 'All applied strategies'),
-    ...(presets.length ? [group('Saved by you', presets.map(p => [`saved:${p.name}`, p.name]))] : []),
-    group('Built-in', builtins().filter(([, text]) => !names.has(text)).map(([v, text]) => [`builtin:${v}`, text])));
-  const [kind, ...rest] = value.split(':');                                   // a built-in saved under its own name now shows as saved
-  const label = kind === 'builtin' ? builtins().find(([v]) => v === rest.join(':'))?.[1] : null;
-  select.value = label && names.has(label) ? `saved:${label}` : value;
-  if (select.selectedIndex < 0) select.value = 'all';
+/** What each of the two lists shows for a choice: one of them has it, the other stands on its "—" (value ''). A built-in saved under its own name shows as saved. */
+export function listValues(value, savedNames, builtinList) {
+  const [kind, ...rest] = String(value).split(':');
+  const id = rest.join(':');
+  if (kind === 'builtin') {
+    const label = builtinList.find(([v]) => v === id)?.[1];
+    if (label && savedNames.includes(label)) return { saved: `saved:${label}`, builtin: '' };
+    if (label) return { saved: '', builtin: value };
+  }
+  if (kind === 'saved' && savedNames.includes(id)) return { saved: value, builtin: '' };
+  return { saved: FIRST, builtin: '' };
 }
 
-const selects = [];
+function show({ saved, builtin }) {
+  const now = listValues(read(), presets.map(p => p.name), builtins());
+  saved.value = now.saved;
+  builtin.value = now.builtin;
+}
+
+function options(pair) {
+  const opt = (v, text) => new Option(text, v);
+  const none = () => { const o = opt('', '—'); o.disabled = true; return o; };
+  const names = new Set(presets.map(p => p.name));
+  pair.saved.replaceChildren(none(), opt(FIRST, 'All applied strategies'), ...presets.map(p => opt(`saved:${p.name}`, p.name)));
+  pair.builtin.replaceChildren(none(), ...builtins().filter(([, text]) => !names.has(text)).map(([v, text]) => opt(`builtin:${v}`, text)));
+  show(pair);
+}
+
+const pickers = [];
 async function loadPresets() {
   try {
     const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/presets`, { cache: 'no-store' });
@@ -69,22 +79,25 @@ async function loadPresets() {
       if (read().startsWith('saved:') && !presets.some(p => `saved:${p.name}` === read())) localStorage.setItem(KEY, FIRST);
     }
   } catch { /* the built-in ones are still offered */ }
-  for (const s of selects) options(s);
+  for (const p of pickers) options(p);
 }
 
-/** Fill one <select> and keep every one on the same choice. */
-export function mountStrategyPicker(select) {
-  if (!select || selects.includes(select)) return;
-  selects.push(select);
-  options(select);
+/** Fill a pair of <select>s (your saved strategies, the built-in ones) and keep every pair on the same choice. */
+export function mountStrategyPicker(saved, builtin) {
+  if (!saved || !builtin || pickers.some(p => p.saved === saved)) return;
+  const pair = { saved, builtin };
+  pickers.push(pair);
+  options(pair);
   loadPresets().then(() => { for (const fn of listeners) fn(); });
-  select.addEventListener('focus', loadPresets);
-  select.addEventListener('change', () => choose(select.value, select));
+  for (const s of [saved, builtin]) {
+    s.addEventListener('focus', loadPresets);
+    s.addEventListener('change', () => choose(s.value));
+  }
 }
 
-export function choose(value, from = null) {
+export function choose(value) {
   try { localStorage.setItem(KEY, value); } catch { /* not remembered */ }
-  for (const s of selects) if (s !== from) s.value = value;
+  for (const p of pickers) show(p);
   for (const fn of listeners) fn();
 }
 
@@ -115,7 +128,7 @@ export async function savePreset(name, settings) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Could not save.');
   presets = j.presets || presets;
-  for (const s of selects) options(s);
+  for (const p of pickers) options(p);
   choose(`saved:${name}`);
   return j.live_updated !== false;
 }

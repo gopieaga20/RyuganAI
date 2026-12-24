@@ -291,7 +291,7 @@ export function openChainPage() {
       drawTable();
       loadCharts();
     };
-    mountStrategyPicker($('och-strategy'));
+    mountStrategyPicker($('och-strategy'), $('och-strategy-default'));
     onStrategyChange(() => { state.hist = null; for (const side of ['U', 'CE', 'PE']) paintTrades(side); loadHistory(); });
     $('och-expiry').onchange = () => { state.expiry = $('och-expiry').value; state.strike = null; loadChain(); };
     $('och-depth').onchange = () => loadChain();

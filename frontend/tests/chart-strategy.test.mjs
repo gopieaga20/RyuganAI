@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window = { location: { protocol: 'http:' } };
-const { builtinSettings, chosenSettings, cleanChoice } = await import('../js/chart-strategy.js');
+const { builtinSettings, chosenSettings, cleanChoice, listValues } = await import('../js/chart-strategy.js');
 const { emaLines } = await import('../js/day-levels.js');
 
 test('a built-in strategy is set up as the Backtest page sets it up', () => {
@@ -33,4 +33,14 @@ test('the EMA lines start at the first close and follow it', () => {
   const { fast, slow } = emaLines([{ c: 10 }, { c: 20 }]);
   assert.deepEqual(fast, [10, 12]);
   assert.ok(slow[1] > 10 && slow[1] < fast[1]);
+});
+
+test('the two lists: one holds the choice, the other is empty', () => {
+  const builtins = [['ema', 'EMA 9/21'], ['fib', 'Fibonacci']];
+  assert.deepEqual(listValues('all', ['Mine'], builtins), { saved: 'all', builtin: '' });
+  assert.deepEqual(listValues('saved:Mine', ['Mine'], builtins), { saved: 'saved:Mine', builtin: '' });
+  assert.deepEqual(listValues('builtin:ema', ['Mine'], builtins), { saved: '', builtin: 'builtin:ema' });
+  assert.deepEqual(listValues('builtin:ema', ['EMA 9/21'], builtins), { saved: 'saved:EMA 9/21', builtin: '' });      // saved under its own name
+  assert.deepEqual(listValues('saved:Gone', [], builtins), { saved: 'all', builtin: '' });
+  assert.deepEqual(listValues('builtin:nothing', [], builtins), { saved: 'all', builtin: '' });
 });
