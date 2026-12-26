@@ -3,8 +3,8 @@
    in both. A built-in cannot be erased from the app: "Delete" takes it off your lists, and it can be restored here. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
-import { sltpText, DISTANCE_KEYS } from './backtest-utils.js';
-import { fieldsFor, fieldValue, collect } from './strategy-form.js';
+import { sltpText } from './backtest-utils.js';
+import { collect, formHtml, toUnit, unitOf } from './strategy-form.js';
 import { builtins, builtinSettings, defaults, refreshStrategies } from './chart-strategy.js';
 
 const $ = id => document.getElementById(id);
@@ -77,28 +77,30 @@ async function load() {
 /* ───────────── edit ───────────── */
 async function edit(name, settings) {
   const d = await defaults();
-  const pct = settings.unit === 'pct';
   editing = { name, settings };
   DOM.setText('ind-set-title', `Edit: ${name}`);
   DOM.setText('ind-set-msg', '');
   $('ind-set-name').value = '';
-  $('ind-set-grid').innerHTML = fieldsFor(settings.strategy).map(f => {
-    const distance = DISTANCE_KEYS.includes(f.key), label = pct && distance ? f.label.replace('points', '%') + (f.label.includes('points') ? '' : ' (%)') : f.label;
-    const v = pct && distance ? settings[f.key] : fieldValue(f, settings, d), id = `ind-set-${f.key}`;       // the server's defaults are in points
-    if (f.type === 'checkbox') return `<label class="ch-set-check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${DOM.esc(label)}</label>`;
-    const control = f.type === 'select'
-      ? `<select id="${id}">${f.options.map(([val, text]) => `<option value="${val}"${String(val) === String(v) ? ' selected' : ''}>${DOM.esc(text)}</option>`).join('')}</select>`
-      : `<input type="number" id="${id}" min="${pct && distance ? 0 : f.min}" max="${f.max}" step="any" value="${v ?? ''}">`;
-    return `<div class="fg"><label for="${id}">${DOM.esc(label)}</label>${control}</div>`;
-  }).join('');
+  showForm(settings, d);
   $('ind-dlg').showModal();
 }
 
+function showForm(settings, d) {
+  $('ind-set-grid').innerHTML = formHtml(settings, d, 'ind-set', v => DOM.esc(v));
+  $('ind-set-grid').dataset.unit = unitOf(settings);
+}
+
+const formValue = key => { const el = $(`ind-set-${key}`); return !el ? undefined : el.type === 'checkbox' ? el.checked : el.value; };
+
+/** "Distances in" was changed: the same distances, shown in the other unit (nothing is saved yet). */
+async function changeUnit() {
+  const d = await defaults(), from = $('ind-set-grid').dataset.unit;
+  const typed = collect(editing.settings.strategy, toUnit(editing.settings, from, d), formValue);
+  showForm(toUnit({ ...typed, unit: from }, $('ind-set-unit').value, d), d);
+}
+
 async function keep(name) {
-  const settings = collect(editing.settings.strategy, editing.settings, key => {
-    const el = $(`ind-set-${key}`);
-    return !el ? undefined : el.type === 'checkbox' ? el.checked : el.value;
-  });
+  const settings = collect(editing.settings.strategy, toUnit(editing.settings, $('ind-set-unit').value, await defaults()), formValue);
   DOM.setText('ind-set-msg', 'Saving…');
   try {
     const d = await call('/api/cpr/presets', 'PUT', { name, settings });
@@ -183,6 +185,7 @@ export function openIndicatorPage() {
     $('ind-list').addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) act(b); });
     $('ind-set-form').addEventListener('submit', e => { e.preventDefault(); keep(editing.name); });
     $('ind-set-saveas').addEventListener('click', saveAs);
+    $('ind-set-grid').addEventListener('change', e => { if (e.target.id === 'ind-set-unit') changeUnit(); });
     $('ind-set-close').addEventListener('click', () => $('ind-dlg').close());
   }
   say('');

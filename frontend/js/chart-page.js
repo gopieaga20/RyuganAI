@@ -7,7 +7,7 @@ import { ChartView, CHART_OVERLAYS } from './chart-view.js';
 import { mountStrategyPicker, onStrategyChange, chosenStrategy, savePreset, defaults } from './chart-strategy.js';
 import { CHART_TF, DEFAULT_TF } from './timeframes.js';
 import { sessionChange } from './scan-utils.js';
-import { fieldsFor, fieldValue, collect } from './strategy-form.js';
+import { collect, formHtml, toUnit, unitOf } from './strategy-form.js';
 import { symbolMatches } from './symbol-search.js';
 import { WL } from './watchlist.js';
 
@@ -134,24 +134,30 @@ async function drawSettings() {
   const d = await defaults();
   const s = strategy.settings;
   DOM.setText('ch-set-title', `Settings: ${strategy.name}`);
-  DOM.setHtml('ch-set-grid', fieldsFor(s.strategy).map(f => {
-    const v = fieldValue(f, s, d), id = `set-${f.key}`;
-    if (f.type === 'checkbox') return `<label class="ch-set-check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${DOM.esc(f.label)}</label>`;
-    const control = f.type === 'select'
-      ? `<select id="${id}">${f.options.map(([val, text]) => `<option value="${val}"${String(val) === String(v) ? ' selected' : ''}>${DOM.esc(text)}</option>`).join('')}</select>`
-      : `<input type="number" id="${id}" min="${f.min}" max="${f.max}" step="any" value="${v ?? ''}">`;
-    return `<div class="fg"><label for="${id}">${DOM.esc(f.label)}</label>${control}</div>`;
-  }).join(''));
+  showForm(s, d);
+}
+
+/** Draw the form for these settings, in their own unit. */
+function showForm(settings, d) {
+  DOM.setHtml('ch-set-grid', formHtml(settings, d, 'set', v => DOM.esc(v)));
+  $('ch-set-grid').dataset.unit = unitOf(settings);
+}
+
+const formValue = key => { const el = $(`set-${key}`); return !el ? undefined : el.type === 'checkbox' ? el.checked : el.value; };
+
+/** "Distances in" was changed: the same distances, shown in the other unit (nothing is saved yet). */
+async function changeUnit() {
+  const strategy = chosenStrategy(), d = await defaults();
+  if (!strategy) return;
+  const typed = collect(strategy.settings.strategy, toUnit(strategy.settings, $('ch-set-grid').dataset.unit, d), formValue);
+  showForm(toUnit({ ...typed, unit: $('ch-set-grid').dataset.unit }, $('set-unit').value, d), d);
 }
 
 async function saveSettings(e) {
   e.preventDefault();
   const strategy = chosenStrategy();
   if (!strategy) return;
-  const settings = collect(strategy.settings.strategy, strategy.settings, key => {
-    const el = $(`set-${key}`);
-    return !el ? undefined : el.type === 'checkbox' ? el.checked : el.value;
-  });
+  const settings = collect(strategy.settings.strategy, toUnit(strategy.settings, $('set-unit').value, await defaults()), formValue);
   DOM.setText('ch-set-msg', 'Saving…');
   try {
     const live = await savePreset(strategy.name, settings);
@@ -211,13 +217,10 @@ function wire() {
   $('ch-set-close').addEventListener('click', () => $('ch-settings').close());
   $('ch-settings').addEventListener('click', e => { if (e.target === $('ch-settings')) $('ch-settings').close(); });     // a click outside the box
   $('ch-set-form').addEventListener('submit', saveSettings);
+  $('ch-set-grid').addEventListener('change', e => { if (e.target.id === 'set-unit') changeUnit(); });
   $('ch-set-reset').addEventListener('click', async () => {
     const strategy = chosenStrategy(), d = await defaults();
-    for (const f of fieldsFor(strategy.settings.strategy)) {
-      const el = $(`set-${f.key}`), v = fieldValue(f, strategy.start, d);
-      if (!el) continue;
-      if (f.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
-    }
+    showForm(strategy.start, d);
     DOM.setText('ch-set-msg', 'Defaults filled in: press Save settings to keep them.');
   });
 }

@@ -136,7 +136,7 @@ def option_pnl(points: float, entry: float, held_days: float, is_index: bool, lo
 
 @dataclass
 class Settings:
-    unit: str = "pts"                 # pts (Nifty points) | pct (% of the symbol's price)
+    unit: str = "pts"                 # pts (Nifty points) | pct (% of the symbol's price) | own (the symbol's own points)
     stop_mode: str = "sweep"          # sweep | points | vwap (VWAP strategy: beyond the VWAP by vwap_stop) | rule (vwap_sr: the rule's own)
     buffer: float = cs.BUFFER
     min_risk: float = cs.MIN_RISK
@@ -190,6 +190,9 @@ class Settings:
     own_retest: bool = True           # r_cpr: after the breakout, wait for price to come back to the line
     own_skip_shapes: bool = True      # r_cpr: no entry off a doji, hammer or inverted hammer
     own_vol: float = 1.5              # r_orb: the breakout candle's volume against the 20 before it (0: not checked)
+    own_body: bool = True             # r_pivot: the signal candle is green with open and close above VWAP (CE), red and below (PE)
+    own_colour: bool = True           # r_orb: no CE off a red signal candle, no PE off a green one
+    own_sr_near: float = 30.0         # r_orb: no CE with an earlier swing high this close above the entry, no PE with a swing low below (0: off)
     own_break: bool = True            # r_cpr: in only once the signal candle's high (PE: low) is crossed
     own_pa_entry: bool = True         # r_* (own_strategies.py): the entry candle must be a price-action candle
     own_pa_exit: bool = True          # r_*: an engulfing candle the other way closes the trade
@@ -240,6 +243,8 @@ def scale(und: str, price: float, cfg: Settings) -> float:
     """Price units per settings unit: % of the price, or a Nifty point (other symbols: price / 25,000, as the live rules). An option's own chart: a premium point."""
     if cfg.unit == "pct":
         return price / 100
+    if cfg.unit == "own":                                      # points of whichever symbol it is, as typed
+        return 1.0
     return 1.0 if und in (cs.UNDERLYING, "OPTION") else price / 25000
 
 
@@ -1005,7 +1010,7 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
 def own_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lot: int, spread_pct: float, is_index: bool, zones: list = None) -> list:
     """One session of one of the owner's strategies (own_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
     sigs, vwap = own_strategies.signals(cfg.strategy, today, before, und != cs.UNDERLYING, cfg.own_pa_entry, cfg.own_retest,
-                                       cfg.own_max_away * (scale(und, today[0]["o"], cfg) if today else 1.0), cfg.own_skip_shapes, 0.0 if und == "SENSEX" else cfg.own_vol)      # no Sensex future to read volume from
+                                       cfg.own_max_away * (scale(und, today[0]["o"], cfg) if today else 1.0), cfg.own_skip_shapes, 0.0 if und == "SENSEX" else cfg.own_vol, cfg.own_colour, cfg.own_body)      # no Sensex future to read volume from
     ks = scale(und, today[0]["o"], cfg) if today else 1.0
     first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
     out, free_from = [], 0
@@ -1030,6 +1035,9 @@ def own_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
         else:
             stop = sig["stop"]                                                 # None: a stop on a close (VWAP, or r_pivot's crossover candle)
             if d * (price - (sig.get("close_level", vwap[sig["i"]]) if stop is None else stop)) <= 0:    # already past the stop
+                continue
+        if cfg.strategy == "r_orb" and cfg.own_sr_near > 0:                    # turning points from before the breakout, so its own pullback is not one
+            if swing_near(before + today[:sig["cross"]], price, d, cfg.own_sr_near * ks) is not None:
                 continue
         if cfg.target_mode == "points":
             t1, target = None, price + d * cfg.target_pts * ks
@@ -1128,6 +1136,15 @@ async def _candles(sym: str, days: int, interval: str = "5m") -> list:
     return await (hooks["history"](price_symbol(sym), days) if interval == "5m" else hooks["history"](price_symbol(sym), days, interval)) or []
 
 
+@router.get("/price")
+async def last_price(symbol: str):
+    """A symbol's latest 5-minute close: the Backtest page converts between % and the symbol's own points with it."""
+    candles = await _candles(symbol, 5)
+    if not candles:
+        raise HTTPException(status_code=404, detail=f"No price for {symbol}.")
+    return {"symbol": symbol, "price": candles[-1]["c"]}
+
+
 @router.get("/history")
 async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (none when none is
@@ -1190,7 +1207,7 @@ class BacktestReq(BaseModel):
     start: dt.date
     end: dt.date
     spread_pct: float = Field(default=0.5, ge=0, le=10)
-    unit: Literal["pts", "pct"] = "pts"
+    unit: Literal["pts", "pct", "own"] = "pts"
     stop_mode: Literal["sweep", "points", "vwap", "rule"] = "sweep"
     exit_levels: Literal["strategy", "option_day"] = "strategy"              # Option chain tab: option_day = the option's own day low / high (option_backtest.py)
     buffer: float = Field(default=cs.BUFFER, ge=0, le=200)
@@ -1212,7 +1229,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb"] = "cpr"
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
     ema_buffer: float = Field(default=1.0, ge=0, le=500)
@@ -1232,6 +1249,9 @@ class BacktestReq(BaseModel):
     own_skip_shapes: bool = True
     own_break: bool = True
     own_vol: float = Field(1.5, ge=0, le=20)
+    own_body: bool = True
+    own_colour: bool = True
+    own_sr_near: float = Field(30.0, ge=0, le=5000)
     own_pa_entry: bool = True
     own_pa_exit: bool = True
     own_trail: bool = False
@@ -1389,9 +1409,9 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
-    if req.target_mode == "lock" and req.strategy not in ("r_cpr", "r_pivot", "r_orb"):
-        raise HTTPException(status_code=422, detail="The fixed points + strategy target is for strategies S1, S2 and S4 only.")
-    if req.strategy == "r_orb" and req.tf > 15:
+    if req.target_mode == "lock" and req.strategy not in ("r_cpr", "r_pivot", "r_orb", "r_cprorb"):
+        raise HTTPException(status_code=422, detail="The fixed points + strategy target is for strategies S1, S2, S4 and S5 only.")
+    if req.strategy in ("r_orb", "r_cprorb") and req.tf > 15:
         raise HTTPException(status_code=422, detail="The first 15 minutes need candles of 15 minutes or less.")
     if req.start > req.end:
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")

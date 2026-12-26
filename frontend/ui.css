@@ -1163,3 +1163,12 @@ table.scan-table td:nth-child(5) { white-space: normal; text-align: right; }
 /* short charts: the tools in two columns so none falls off the bottom */
 .och-chart .draw-bar.open .draw-list { display: grid; grid-template-columns: repeat(2, 26px); }
 @media (max-width: 700px) { .draw-bar.open .draw-list { display: grid; grid-template-columns: repeat(2, 26px); } }
+
+/* Backtest: the searchable symbol field */
+.sym-pick { position: relative; max-width: 420px; }
+.sym-pick .inp { width: 100%; height: 36px; box-sizing: border-box; }
+.sym-list { position: absolute; z-index: 30; left: 0; right: 0; top: 40px; max-height: 300px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
+.sym-item { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; font-size: 12px; cursor: pointer; }
+.sym-item span { opacity: .65; text-align: right; }
+.sym-item.on, .sym-item:hover { background: var(--clr-blue-lt); }
+.sym-none { padding: 10px 12px; font-size: 12px; opacity: .65; }

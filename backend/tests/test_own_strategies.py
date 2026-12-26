@@ -172,7 +172,7 @@ def test_s3_setup_is_drawn():
 
 def test_s4_enters_on_the_pullback_candles_high():
     today = [c(0, 1000, 1005, 995, 1002), c(5, 1002, 1006, 998, 1003), c(10, 1003, 1010, 1000, 1004),      # a green first 15 minutes, high 1010
-             c(15, 1004, 1020, 1003, 1018), c(20, 1018, 1019, 1012, 1015), c(25, 1016, 1024, 1014, 1022)]
+             c(15, 1004, 1020, 1003, 1018), c(20, 1013, 1019, 1012, 1015), c(25, 1016, 1024, 1014, 1022)]
     (s,), _ = own.signals("r_orb", today, PREV, False, vol=0)
     assert (s["i"], s["d"], s["n"], s["price"], s["close_level"]) == (4, 1, 5, 1019, 1003)
     assert own.signals("r_orb", today, PREV, False, vol=1.5)[0] == []                       # every candle has the same volume
@@ -185,3 +185,49 @@ def test_s4_failed_breakout_takes_the_other_side():
              c(15, 1004, 1020, 1003, 1018), c(20, 1018, 1019, 990, 992), c(25, 992, 993, 980, 982)]
     (s,), _ = own.signals("r_orb", today, PREV, False, vol=0)
     assert (s["i"], s["d"], s["price"], s["close_level"]) == (4, -1, 990, 1019)
+
+
+def test_own_points_are_not_scaled():
+    scale = lambda unit, und: cb.scale(und, 84000.0, cb.Settings(unit=unit))
+    assert scale("own", "SENSEX") == scale("own", "NIFTY") == 1.0
+    assert scale("pts", "SENSEX") == 84000 / 25000 and scale("pct", "SENSEX") == 840
+
+
+def test_orb_is_skipped_under_an_earlier_resistance():
+    day = 86400
+    bar = lambda m, o, h, low, close, back=0: {**c(m, o, h, low, close), "t": c(m, o, h, low, close)["t"] - back * day}
+    turn = [bar(m, 1000, h, 999, 1000, 1) for m, h in ((0, 1001), (5, 1002), (10, 1012), (15, 1002), (20, 1001))]      # a swing high at 1012 yesterday
+    today = [bar(0, 1000, 1004, 999, 1002), bar(5, 1002, 1005, 1000, 1003), bar(10, 1003, 1006, 1001, 1004),
+             bar(15, 1004, 1011, 1003, 1010), bar(20, 1007, 1010, 1007, 1008), bar(25, 1008, 1020, 1007, 1019), bar(30, 1019, 1022, 1018, 1021)]
+    run = lambda near: cb.own_day(cb.Settings(strategy="r_orb", own_vol=0, own_sr_near=near, own_pa_exit=False, stop_mode="rule", target_mode="rule", first_entry="09:15"),
+                                  "NIFTY", dt.date.fromtimestamp(today[0]["t"]), today, turn, 1, 0.5, True)
+    assert len(run(0)) == 1 and len(run(1)) == 1                       # off, or the turn (2 points above the entry at 1010) is farther than allowed
+    assert run(5) == []
+
+
+def test_orb_skips_a_signal_candle_of_the_wrong_colour():
+    today = [c(0, 1000, 1004, 999, 1002), c(5, 1002, 1005, 1000, 1003), c(10, 1003, 1006, 1001, 1004),
+             c(15, 1004, 1011, 1003, 1010), c(20, 1009, 1010, 1007, 1008), c(25, 1008, 1020, 1007, 1019)]      # the pullback candle is red
+    at = lambda **kw: [s["d"] for s in own.signals("r_orb", today, PREV, False, vol=0, **kw)[0]]
+    assert at(colour=False) == [1]
+    assert at() == []
+
+
+def test_s2_signal_candle_has_its_whole_body_beyond_vwap():
+    assert own.solid({"o": 101, "c": 103}, 100, 1) and own.solid({"o": 99, "c": 97}, 100, -1)
+    assert not own.solid({"o": 103, "c": 101}, 100, 1)                          # red above the line
+    assert not own.solid({"o": 99, "c": 103}, 100, 1)                           # green, but opened below it
+    assert not own.solid({"o": 97, "c": 99}, 100, -1)                           # green below the line
+
+
+def test_s5_breaks_retraces_and_enters_on_the_candles_high():
+    lv = {"TC": 1012, "BC": 1000}
+    today = [c(0, 1000, 1005, 995, 1002), c(5, 1002, 1006, 998, 1003), c(10, 1003, 1010, 1000, 1004),      # first 15 minutes: high 1010, under the CPR top
+             c(15, 1004, 1020, 1003, 1018), c(20, 1014, 1019, 1011, 1017), c(25, 1017, 1024, 1016, 1022)]
+    vwap = [1000.0] * len(today)
+    assert own._cpr_orb(today, lv, vwap, False) == [{"i": 4, "d": 1, "n": 5, "price": 1019, "cross": 3}]
+    failed = today[:4] + [c(20, 1014, 1015, 1008, 1009), c(25, 1009, 1024, 1008, 1022)]                    # closed back inside: no entry off it
+    assert own._cpr_orb(failed, lv, vwap, False) == []
+    held = today[:4] + [c(20, 1014, 1019, 1009, 1017)] + today[5:]                                      # the pivots here: the level is 1010
+    (s,), _ = own.signals("r_cprorb", held, PREV, False, pa_entry=False)
+    assert (s["d"], s["close_level"]) == (1, 1003)

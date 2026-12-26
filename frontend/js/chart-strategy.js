@@ -2,7 +2,7 @@
 /* The "Strategy" picker of the Dashboard and Option chain charts: your chosen (or approved) strategies, any saved Backtest setting, or any built-in strategy
    with the settings the Backtest page starts it with. The picked one goes to GET /api/cpr/history as `cfg`; the choice is remembered in this browser. */
 import { CONFIG } from './config.js';
-import { SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, OWN_NAMES, OWN_SETTINGS, isSr } from './backtest-utils.js';
+import { inUnit, SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, OWN_NAMES, OWN_SETTINGS, isSr } from './backtest-utils.js';
 
 const KEY = 'ryugan_chart_strategy';
 const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, OWN_SETTINGS])) };
@@ -17,10 +17,11 @@ const read = () => { try { return cleanChoice(localStorage.getItem(KEY)); } catc
 export const chosen = read;
 export const onStrategyChange = fn => listeners.push(fn);
 
-/** A built-in strategy as the Backtest page first sets it up. The CPR sweep is the installed one: its own defaults. */
+/** A built-in strategy as the Backtest page first sets it up: distances in % of the price. The CPR sweep is the installed one: its own defaults. */
 export function builtinSettings(strategy) {
   if (strategy === 'cpr') return { strategy };
-  return { ...SLTP_DEFAULTS, ...(isSr(strategy) ? SR_SETTINGS : OWN[strategy] || {}), strategy, tf: isSr(strategy) ? 1 : 5 };
+  const points = { ...SLTP_DEFAULTS, ...(isSr(strategy) ? SR_SETTINGS : OWN[strategy] || {}) };       // written in Nifty points
+  return { ...inUnit(points, 'pct'), unit: 'pct', strategy, tf: isSr(strategy) ? 1 : 5 };
 }
 
 /** The picked strategy's settings with its name, or null for "my strategies" (also when a saved setting no longer exists). */

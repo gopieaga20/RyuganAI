@@ -1,15 +1,16 @@
 'use strict';
 /* Backtest page for the strategies (backend/cpr_backtest.py runs them).
-   Pick symbols and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
+   Pick a symbol and dates; the server pulls 5-minute candles from Angel, simulates each day and this page polls for the result. */
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
+import { createSymbolPicker } from './symbol-picker.js';
 import { OWN_NAMES, OWN_SETTINGS, isOwn, SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, inUnit, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
 
 export { formProblem };
-const SLTP_IDS = { own_max_away: 'cbt-own-max-away', own_retest: 'cbt-own-retest', own_skip_shapes: 'cbt-own-skip-shapes', own_break: 'cbt-own-break', own_vol: 'cbt-own-vol', own_pa_entry: 'cbt-own-pa-entry', own_pa_exit: 'cbt-own-pa-exit', own_trail: 'cbt-own-trail', own_half: 'cbt-own-half', fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_near_on: 'cbt-fib-near-on', fib_near: 'cbt-fib-near', fib_one_side: 'cbt-fib-one-side', doc_sd: 'cbt-doc-sd', doc_swing: 'cbt-doc-swing', doc_trail: 'cbt-doc-trail', doc_half: 'cbt-doc-half', doc_flip: 'cbt-doc-flip', doc_max_stop: 'cbt-doc-max-stop', doc_near: 'cbt-doc-near', vwma_buffer: 'cbt-vwma-buffer', ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
+const SLTP_IDS = { own_max_away: 'cbt-own-max-away', own_retest: 'cbt-own-retest', own_skip_shapes: 'cbt-own-skip-shapes', own_break: 'cbt-own-break', own_vol: 'cbt-own-vol', own_sr_near: 'cbt-own-sr-near', own_colour: 'cbt-own-colour', own_body: 'cbt-own-body', own_pa_entry: 'cbt-own-pa-entry', own_pa_exit: 'cbt-own-pa-exit', own_trail: 'cbt-own-trail', own_half: 'cbt-own-half', fib_leg: 'cbt-fib-leg', fib_buffer: 'cbt-fib-buffer', fib_near_on: 'cbt-fib-near-on', fib_near: 'cbt-fib-near', fib_one_side: 'cbt-fib-one-side', doc_sd: 'cbt-doc-sd', doc_swing: 'cbt-doc-swing', doc_trail: 'cbt-doc-trail', doc_half: 'cbt-doc-half', doc_flip: 'cbt-doc-flip', doc_max_stop: 'cbt-doc-max-stop', doc_near: 'cbt-doc-near', vwma_buffer: 'cbt-vwma-buffer', ema_buffer: 'cbt-ema-buffer', liq_entry: 'cbt-liq-entry', liq_gap: 'cbt-liq-gap', liq_buffer: 'cbt-liq-buffer', liq_wait: 'cbt-liq-wait', liq_mss: 'cbt-liq-mss', liq_vwap: 'cbt-liq-vwap', liq_gap_open: 'cbt-liq-gapopen', smc_entry: 'cbt-smc-entry', smc_buffer: 'cbt-smc-buffer', sr_rules: 'cbt-sr-rules', sr_skip: 'cbt-sr-skip', sr_room: 'cbt-sr-room', sr_fixed: 'cbt-sr-fixed', sr_floor: 'cbt-sr-floor', sr_target_r: 'cbt-sr-targetr', unit: 'cbt-unit', stop_mode: 'cbt-stop-mode', buffer: 'cbt-buffer', min_risk: 'cbt-min-risk', max_risk: 'cbt-max-risk', stop_pts: 'cbt-stop-pts',
   target_mode: 'cbt-target-mode', target_pts: 'cbt-target-pts', target_rr: 'cbt-target-rr', target_min: 'cbt-target-min', room_min: 'cbt-room',
   trail_mode: 'cbt-trail-mode', trail_trigger: 'cbt-trail-trigger', trail_gap: 'cbt-trail-gap', reject_on: 'cbt-reject-on', reject_near: 'cbt-reject-near',
   entry: 'cbt-entry', rej_wick: 'cbt-rej-wick', rej_wait: 'cbt-rej-wait', max_trades: 'cbt-max-trades', candle: 'cbt-candle', vwap_entry: 'cbt-vwap-entry', vwap_stop: 'cbt-vwap-stop', vwap_pullback: 'cbt-vwap-pullback', cpr_side: 'cbt-cpr-side', last_signal: 'cbt-last', sectors: 'cbt-sectors',
@@ -22,10 +23,11 @@ const setField = (id, v) => { if ($(id).type === 'checkbox') $(id).checked = !!v
 
 const $ = id => document.getElementById(id);
 const base = () => CONFIG.PROXY_BASE || '';
-export const PRESET = [['NIFTY 50', 'Nifty 50', true], ['BANK NIFTY', 'Bank Nifty'], ['RELIANCE', 'Reliance'], ['HDFCBANK', 'HDFC Bank'], ['ICICIBANK', 'ICICI Bank'],
+export const PRESET = [['NIFTY 50', 'Nifty 50', true], ['BANK NIFTY', 'Bank Nifty'], ['SENSEX', 'Sensex'], ['RELIANCE', 'Reliance'], ['HDFCBANK', 'HDFC Bank'], ['ICICIBANK', 'ICICI Bank'],
   ['INFY', 'Infosys'], ['TCS', 'TCS'], ['SBIN', 'SBI'], ['AXISBANK', 'Axis Bank'], ['ITC', 'ITC'], ['LT', 'L&T'], ['BHARTIARTL', 'Bharti Airtel']];
 let last = null, page = 1, timer = null, wired = false, shown = -1;   // shown: index in last.trades of the trade on the chart
 const PAGE = 100;
+const REF = 25000;                                            // a price is not known yet: convert as at Nifty 25,000
 let view = 'stocks', onChart = false;                         // the tab, and whether the strategy runs on an option's own chart
 const results = { stocks: null, options: null }, dates = {}, kept = {};     // per tab: its last result and dates; per kind of chart: its settings
 const tabOf = r => (r.params.option_mode ? 'options' : 'stocks');
@@ -33,18 +35,10 @@ const rupees = v => (v < 0 ? '-₹' : '₹') + Math.abs(Math.round(v)).toLocaleS
 const num = (v, d = 2) => (Number.isFinite(+v) ? (+v).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }) : '--');
 const cls = v => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 
-function chips() {
-  $('cbt-syms').innerHTML = PRESET.map(([v, l, on]) => `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}"${on ? ' checked' : ''}> ${DOM.esc(l)}</label>`).join('');
-}
 export const SECTOR_CHIPS = [['Financials', 'Financials (HDFC Bank, ICICI, Kotak, Axis, SBI)', true], ['IT', 'IT (Infosys, TCS)', true], ['Energy', 'Energy (Reliance)', true],
   ['Telecom', 'Telecom (Airtel)'], ['Infra', 'Infra (L&T)'], ['FMCG', 'FMCG (ITC, HUL)'], ['Auto', 'Auto (Maruti, M&M)'], ['Pharma', 'Pharma (Sun Pharma)']];
 function sectorChips() {
   $('cbt-sector-list').innerHTML = SECTOR_CHIPS.map(([v, l, on]) => `<label class="bt-chip"><input type="checkbox" value="${v}"${on ? ' checked' : ''}> ${DOM.esc(l)}</label>`).join('');
-}
-function addSym() {
-  const v = ($('cbt-add').value || '').trim().toUpperCase().replace(/\.NS$/, '');
-  if (v && !document.querySelector(`#cbt-syms input[value="${CSS.escape(v)}"]`)) $('cbt-syms').insertAdjacentHTML('beforeend', `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}" checked> ${DOM.esc(v)}</label>`);
-  $('cbt-add').value = '';
 }
 function range(days) {
   $('cbt-to').value = istDate(Date.now()); $('cbt-from').value = istDate(Date.now() - days * 86400000);
@@ -133,7 +127,7 @@ function showSltp() {
   $('cbt-stop-mode').querySelector('option[value=rule]').textContent = sr ? "The rule's own (Rule 1: VWAP, Rule 2: HH1 / LL1)" : "The strategy's own stop";
   showConditions();
   for (const e of document.querySelectorAll('.bt-settings .bt-grid > .fg, .bt-settings .bt-grid > .cbt-doc'))
-    { const id = e.querySelector('[id]')?.id; e.classList.toggle('own-hide', mine && (!OWN_KEEP.has(id) || (id === 'cbt-own-trail' && $('cbt-strategy').value === 'r_smc') || ((id === 'cbt-own-skip-shapes' || id === 'cbt-own-max-away') && $('cbt-strategy').value !== 'r_cpr') || ((id === 'cbt-own-retest' || id === 'cbt-own-break') && !['r_cpr', 'r_pivot'].includes($('cbt-strategy').value)) || (id === 'cbt-own-vol' && $('cbt-strategy').value !== 'r_orb') || (id === 'cbt-own-pa-entry' && $('cbt-strategy').value === 'r_orb'))); }
+    { const id = e.querySelector('[id]')?.id; e.classList.toggle('own-hide', mine && (!OWN_KEEP.has(id) || (id === 'cbt-own-trail' && $('cbt-strategy').value === 'r_smc') || ((id === 'cbt-own-skip-shapes' || id === 'cbt-own-max-away') && $('cbt-strategy').value !== 'r_cpr') || ((id === 'cbt-own-retest' || id === 'cbt-own-break') && !['r_cpr', 'r_pivot'].includes($('cbt-strategy').value)) || ((id === 'cbt-own-vol' || id === 'cbt-own-sr-near' || id === 'cbt-own-colour') && $('cbt-strategy').value !== 'r_orb') || (id === 'cbt-own-body' && $('cbt-strategy').value !== 'r_pivot') || (id === 'cbt-own-pa-entry' && $('cbt-strategy').value === 'r_orb'))); }
   for (const e of document.querySelectorAll('.cbt-own')) e.style.display = mine ? '' : 'none';
   for (const [cls, on] of [['cbt-doc', doc], ['cbt-doc-fib', dk === 'fibpb' || dk === 'failfib'], ['cbt-doc-band', dk === 'band' || dk === 'brej'], ['cbt-doc-brej', dk === 'brej'], ['cbt-doc-near', dk === 'e9v' || dk === 'brej']]) for (const e of document.querySelectorAll(`.${cls}`)) e.style.display = on ? '' : 'none';
 }
@@ -141,7 +135,7 @@ function showSltp() {
 function showDocTarget(doc) {
   const t = $('cbt-target-mode'), rule = t.querySelector('option[value=rule]');
   rule.textContent = doc ? "The strategy's own target" : '15-minute support / resistance, or fixed points (strategy)';
-  const s1 = ['r_cpr', 'r_pivot', 'r_orb'].includes($('cbt-strategy').value), lock = t.querySelector('option[value=lock]');       // fixed points + the strategy's target: S1, S2 and S4
+  const s1 = ['r_cpr', 'r_pivot', 'r_orb', 'r_cprorb'].includes($('cbt-strategy').value), lock = t.querySelector('option[value=lock]');       // fixed points + the strategy's target: S1, S2, S4 and S5
   lock.hidden = lock.disabled = !s1;
   if (!s1 && t.value === 'lock') t.value = 'rule';
   if (!doc) return;
@@ -154,12 +148,58 @@ function showUnit() {
   for (const e of document.querySelectorAll('.cbt-u')) e.textContent = pct ? '%' : 'pts';
 }
 let unitNow = null;
-function changeUnit() {                                  // keep the same distances: convert what is in the boxes
-  const to = $('cbt-unit').value;
-  if (!onChart && unitNow && unitNow !== to) for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, to);
+async function changeUnit() {                            // keep the same distances: convert what is in the boxes
+  const to = $('cbt-unit').value, from = unitNow;
   unitNow = to; showUnit();
+  if (onChart || !from || from === to) return;
+  await priceReady;
+  for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, to, boxPrice || REF);
 }
-function applySltp(s) {
+/** A setting in points written for Nifty (saved earlier, or the option chart's defaults): exact points there, the same share of the price elsewhere. */
+function pageUnit(s) {
+  if (s.unit !== 'pts') return s;
+  if (onChart || symbol() === 'NIFTY 50') return { ...s, unit: 'own' };
+  return { ...inUnit(s, 'pct'), unit: 'pct' };
+}
+/** Settings written in Nifty points, in the page's unit for the symbol picked. */
+function distances(points) {
+  if (onChart) return points;
+  const pct = inUnit(points, 'pct');
+  if ($('cbt-unit').value === 'pct') return pct;
+  return Object.fromEntries(Object.entries(pct).map(([k, v]) => [k, DISTANCE_KEYS.includes(k) ? convertDistance(v, 'own', boxPrice || REF) : v]));
+}
+
+/* ───────────── the symbol and its price ───────────── */
+let picker = null, price = null, boxPrice = null, priceReady = Promise.resolve();   // boxPrice: what the boxes' own points were worked out at
+const symbol = () => picker?.value() || 'NIFTY 50';
+function priceHint() {
+  const e = $('cbt-price-hint');
+  if (onChart) e.textContent = '';
+  else if (price) e.textContent = `${symbol()} is at ${num(price, 0)}: 0.1% = ${num(price / 1000, price < 10000 ? 2 : 0)} points.`;
+  else e.textContent = `The price of ${symbol()} is not known yet.`;
+}
+/** Read the picked symbol's latest price. rescale: own points keep their share of the price (not for a saved setting, whose numbers are this symbol's). */
+function newSymbol(rescale) {
+  const sym = symbol();
+  price = null;
+  if (!rescale) boxPrice = null;
+  priceHint();
+  priceReady = fetch(`${base()}/api/cpr/price?symbol=${encodeURIComponent(sym)}`).then(r => (r.ok ? r.json() : null)).catch(() => null).then(d => {
+    if (sym !== symbol()) return;                        // another one was picked meanwhile
+    price = d?.price || null;
+    if (price && boxPrice && !onChart && $('cbt-unit').value === 'own')
+      for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = +((+$(SLTP_IDS[k]).value || 0) * price / boxPrice).toFixed(1);
+    if (price) boxPrice = price;
+    priceHint();
+  });
+}
+const loadStocks = async () => {
+  const r = await fetch(`${base()}/api/stocks`);
+  if (!r.ok) throw new Error('stock list');
+  return (await r.json()).stocks || [];
+};
+function applySltp(settings) {
+  const s = pageUnit(settings);
   for (const [k, id] of Object.entries(SLTP_IDS)) if (s[k] !== undefined) setField(id, s[k]);
   unitNow = $('cbt-unit').value; showSltp(); showUnit();
 }
@@ -187,23 +227,24 @@ function showView(next) {
     applySltp(kept[chart] || { ...sltp(), ...CHART_DISTANCES });
   }
   $('cbt-sectors').disabled = chart;
-  $('cbt-unit').querySelector('option[value=pct]').textContent = chart ? '% of the premium' : '% of price (any symbol)';
-  $('cbt-unit').querySelector('option[value=pts]').textContent = chart ? 'Premium points' : 'Nifty points';
+  $('cbt-unit').querySelector('option[value=pct]').textContent = chart ? '% of the premium' : '% of price';
+  $('cbt-unit').querySelector('option[value=own]').textContent = chart ? 'Premium points' : 'Points of the selected symbol';
+  priceHint();
   if (chart) ContractPicker.open(PRESET.map(p => p[0]));
   last = results[view]; page = 1;
   if (last) render(); else $('cbt-out').style.display = 'none';
 }
 function resetSltp() {                                   // the live rules, shown in the unit picked
   if (onChart) { applySltp({ ...SLTP_DEFAULTS, ...CHART_DISTANCES }); return; }
-  const to = $('cbt-unit').value;
-  for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, to === 'pct' && DISTANCE_KEYS.includes(k) ? convertDistance(SLTP_DEFAULTS[k], 'pct') : SLTP_DEFAULTS[k]);
+  const v = distances(SLTP_DEFAULTS);
+  for (const [k, id] of Object.entries(SLTP_IDS)) if (k !== 'unit') setField(id, v[k]);
   if ($('cbt-strategy').value !== 'cpr') setField('cbt-stop-mode', 'vwap');     // as when the strategy is picked from the list
   srSettings(); showSltp(); showUnit();
 }
 let wasSr = false, wasSmc = false;                      // wasSmc: a strategy with its own stop (Smart Money Concepts, order block + FVG + liquidity)
 const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, OWN_SETTINGS])) };
-const OWN_KEEP = new Set(['cbt-preset', 'cbt-preset-load', 'cbt-max-open', 'cbt-preset-save', 'cbt-opt-mode', 'cbt-opt-exits', 'cbt-opt-offset', 'cbt-opt-und', 'cbt-opt-expiry', 'cbt-opt-strike', 'cbt-opt-side',
-  'cbt-strategy', 'cbt-from', 'cbt-to', 'cbt-tf', 'cbt-quick', 'cbt-spread', 'cbt-lots', 'cbt-lot-qty', 'cbt-stop-mode', 'cbt-stop-pts', 'cbt-target-mode', 'cbt-target-pts', 'cbt-own-max-away', 'cbt-own-retest', 'cbt-own-skip-shapes', 'cbt-own-break', 'cbt-own-vol', 'cbt-own-pa-entry', 'cbt-own-pa-exit', 'cbt-own-trail', 'cbt-own-half']);
+const OWN_KEEP = new Set(['cbt-unit', 'cbt-preset', 'cbt-preset-load', 'cbt-max-open', 'cbt-preset-save', 'cbt-opt-mode', 'cbt-opt-exits', 'cbt-opt-offset', 'cbt-opt-und', 'cbt-opt-expiry', 'cbt-opt-strike', 'cbt-opt-side',
+  'cbt-strategy', 'cbt-from', 'cbt-to', 'cbt-tf', 'cbt-quick', 'cbt-spread', 'cbt-lots', 'cbt-lot-qty', 'cbt-stop-mode', 'cbt-stop-pts', 'cbt-target-mode', 'cbt-target-pts', 'cbt-own-max-away', 'cbt-own-retest', 'cbt-own-skip-shapes', 'cbt-own-break', 'cbt-own-vol', 'cbt-own-sr-near', 'cbt-own-colour', 'cbt-own-body', 'cbt-own-pa-entry', 'cbt-own-pa-exit', 'cbt-own-trail', 'cbt-own-half']);
 let wasEma = false;
 /** EMA 9/21, EMA 9 + VWMA 20 and the Fibonacci extension have only their own rules: none of the other strategies' entry, filter or stop options. EMA 9/21 has
     its three targets; the other two have their own exits (`fixed`), so there is no target to pick. */
@@ -238,16 +279,10 @@ function srSettings() {
     setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-room', SLTP_DEFAULTS.room_min);
   }
   wasSmc = !!OWN[$('cbt-strategy').value];
-  if (!onChart && isOwn($('cbt-strategy').value) && $('cbt-unit').value !== 'pts') {      // "Fixed points": these four are set in points
-    $('cbt-unit').value = 'pts';
-    for (const k of DISTANCE_KEYS) $(SLTP_IDS[k]).value = convertDistance(+$(SLTP_IDS[k]).value || 0, 'pts');
-    unitNow = 'pts'; showUnit();
-  }
-  const unit = onChart ? 'pts' : $('cbt-unit').value;
-  if (wasSmc) for (const [k, v] of Object.entries(inUnit(OWN[$('cbt-strategy').value], unit))) setField(SLTP_IDS[k], v);
+  if (wasSmc) for (const [k, v] of Object.entries(distances(OWN[$('cbt-strategy').value]))) setField(SLTP_IDS[k], v);
   if (wasSmc) $('cbt-tf').value = '5';
   if (sr) {
-    for (const [k, v] of Object.entries(inUnit(SR_SETTINGS, unit))) setField(SLTP_IDS[k], v);
+    for (const [k, v] of Object.entries(distances(SR_SETTINGS))) setField(SLTP_IDS[k], v);
     $('cbt-opt-exits').value = 'strategy';
     $('cbt-tf').value = '1';                                          // the strategy's candles
   } else if (wasSr && !wasSmc) {
@@ -263,21 +298,18 @@ function say(t, bad = false) { const e = $('cbt-msg'); e.textContent = t; e.styl
 
 /** Everything on the page except the dates (what a saved setting keeps). */
 function formState() {
-  return { symbols: [...document.querySelectorAll('#cbt-syms input:checked')].map(i => i.value), spread_pct: +$('cbt-spread').value || 0, ...sltp(),
+  return { symbols: [symbol()], spread_pct: +$('cbt-spread').value || 0, ...sltp(),
     lots: +$('cbt-lots').value, lot_qty: +$('cbt-lot-qty').value, tf: +$('cbt-tf').value, strategy: $('cbt-strategy').value,
     sector_list: [...document.querySelectorAll('#cbt-sector-list input:checked')].map(i => i.value) };
 }
 /** Put a saved setting back on the page (fields it does not have keep their value). */
 function applyState(s) {
-  if (Array.isArray(s.symbols)) {
-    for (const v of s.symbols) if (!document.querySelector(`#cbt-syms input[value="${CSS.escape(v)}"]`))
-      $('cbt-syms').insertAdjacentHTML('beforeend', `<label class="bt-chip"><input type="checkbox" value="${DOM.esc(v)}"> ${DOM.esc(v)}</label>`);
-    for (const i of document.querySelectorAll('#cbt-syms input')) i.checked = s.symbols.includes(i.value);
-  }
+  if (s.symbols?.length) { picker.set(s.symbols[0]); newSymbol(false); }        // one symbol a run: an older saved list starts with its first
   if (Array.isArray(s.sector_list)) for (const i of document.querySelectorAll('#cbt-sector-list input')) i.checked = s.sector_list.includes(i.value);
   const put = (id, v) => { if (v !== undefined && v !== null && $(id)) setField(id, v); };
   put('cbt-spread', s.spread_pct); put('cbt-lots', s.lots); put('cbt-lot-qty', s.lot_qty); put('cbt-tf', s.tf); put('cbt-strategy', s.strategy);
-  for (const [k, id] of Object.entries(SLTP_IDS)) put(id, s[k]);                 // the unit too: the numbers were saved in that unit
+  const t = pageUnit(s);
+  for (const [k, id] of Object.entries(SLTP_IDS)) put(id, t[k]);                 // the unit too: the numbers were saved in that unit
   put('cbt-reject-on', !!s.reject_on);                                          // a setting saved without it had no such exit
   unitNow = $('cbt-unit').value;
   wasSr = isSr($('cbt-strategy').value);
@@ -560,9 +592,9 @@ function csv() {
 export function initBacktest() {
   if (wired) { if (last) equity(); loadPresets(); return; }       // the Indicator or Chart page may have changed them
   wired = true;
-  chips(); sectorChips(); range(90);
-  $('cbt-add-btn').onclick = addSym;
-  $('cbt-add').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addSym(); } });
+  picker = createSymbolPicker({ input: $('cbt-sym'), list: $('cbt-sym-list'), load: loadStocks, onPick: () => newSymbol(true), esc: v => DOM.esc(v) });
+  sectorChips(); range(90);
+  newSymbol(false);
   for (const b of document.querySelectorAll('#cbt-quick [data-days]')) b.onclick = () => range(+b.dataset.days);
   $('cbt-run').onclick = run;
   for (const b of document.querySelectorAll('#cbt-tabs button')) b.onclick = () => showView(b.dataset.view);
