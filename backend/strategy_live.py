@@ -30,6 +30,7 @@ import autotrader
 import cpr_backtest as cb
 import cpr_sweep as cs
 import doc_strategies
+import own_strategies
 import notify
 import research
 import risk
@@ -45,7 +46,7 @@ NO_STOP = 0.05                         # the premium stop of a position whose ex
 TICK_SECONDS = 30
 STALE_ENTRY = 90                       # seconds after the entry candle's end during which a trade is still entered
 FIRST_MIN, LAST_MIN = 9 * 60 + 15, 15 * 60 + 20
-LIVE_TF = (1, 3, 5)                    # candle minutes a saved setting can run on
+LIVE_TF = (1, 3, 5, 15, 60)            # candle minutes a saved setting can run on (15 and 60 are built from the 5-minute ones)
 ALERT_FRESH = 180                      # seconds after its entry candle ended during which a signal is still sent
 hooks: dict = {"open": None, "candles": None}   # set by main.py: open: async (pool, symbol, qty, premium, sl, tp, setup) -> position id; candles: async (symbol, minutes) -> candles; the rest comes from cpr_sweep.hooks
 MAX_OPEN = 2                           # strategy positions open at once, across all running strategies (changeable: POST /api/strategy/limits)
@@ -159,7 +160,7 @@ def to_settings(saved: dict) -> cb.Settings:
     today = autotrader.now_ist().date()
     req = cb.BacktestReq(symbols=["NIFTY 50"], start=today, end=today, **{k: v for k, v in saved.items() if k in keys and k not in ("symbols", "start", "end")})
     if req.tf not in LIVE_TF:
-        raise ValueError("Only 1, 3 or 5-minute candles can run live (this setting uses %d-minute candles)." % req.tf)
+        raise ValueError("Only 1, 3, 5, 15 or 60-minute candles can run live (this setting uses %d-minute candles)." % req.tf)
     if req.sectors != "off":
         raise ValueError("The sector check cannot run live yet: set it to off in the saved setting.")
     return req.settings()
@@ -214,6 +215,13 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
     return out
 
 
+async def _candles_of(symbol: str, tf: int) -> list:
+    """Live candles of `tf` minutes: 1, 3 and 5 are fetched, longer ones are built from the 5-minute ones."""
+    if tf in (1, 3, 5):
+        return await hooks["candles"](symbol, tf) or []
+    return cb.resample(await hooks["candles"](symbol, 5) or [], tf, 5)
+
+
 async def _fetch(now: dt.datetime) -> list:
     return await cs.hooks["candles"]() or []
 
@@ -264,9 +272,9 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                         look[f"{und} · {e['name']}"] = "no option lot size for this symbol (contract list not loaded?)"
                     continue
                 if (und, tf) not in fetched:
-                    fetched[(und, tf)] = await _fetch(now) if und == UNDERLYING and tf == 5 else (await hooks["candles"](symbol, tf) or [])
+                    fetched[(und, tf)] = await _fetch(now) if und == UNDERLYING and tf == 5 else await _candles_of(symbol, tf)
                 candles = fetched[(und, tf)]
-                if cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap"):
+                if cb.needs_volume(cfg):
                     candles = await cb.index_volume(candles, und, 9, f"{tf}m")
                 if not candles or cs._ist(candles[-1]).date() != now.date():
                     if entering:
@@ -301,7 +309,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                             did.append("skipped")
                             continue
                         option: dict = {}
-                        opt_levels = by_option and cfg.strategy not in doc_strategies.NAMES        # the strategy sheet keeps its own stops and targets
+                        opt_levels = by_option and cfg.strategy not in (*doc_strategies.NAMES, *own_strategies.NAMES)        # the strategy sheet and the owner's four keep its own stops and targets
                         result = await _enter(pool, today, t, job, now, opt_levels, (rules, capital), option)
                         if result == "opened":
                             await research.record(pool, name=e["name"], und=und, cfg=cfg, t=t, events=events, funds=funds, traded=True, option=option or None)
@@ -448,7 +456,7 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), opti
     lines = [f"STRATEGY SIGNAL: {name}"]
     if t.get("rule") in vwap_sr.HEADINGS:
         lines.append(vwap_sr.HEADINGS[t["rule"]])
-    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}" + (" (a candle close beyond it)" if t.get("close_stop") else ""),
+    lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}" + (" (a candle opening and closing beyond it)" if t.get("full_stop") else " (a candle close beyond it)" if t.get("close_stop") else ""),
               f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else
               f"Exit at {t['exit_on']}, else 15:15" if t.get("exit_on") else "Exit 15:15 (no target)"]
     if t.get("t1") is not None:
@@ -509,13 +517,13 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
             if not sc["alert"] or e["name"] not in sc["strategies"]:
                 continue
             try:
-                candles = await hooks["candles"](symbol, e["tf"]) or []
+                candles = await _candles_of(symbol, e["tf"])
                 if not candles:
                     no_data.append(symbol)
                     continue
                 if cs._ist(candles[-1]).date() != now.date():
                     continue
-                if e["settings"].strategy == "vwma" or e["settings"].strategy.startswith("doc_gap"):
+                if cb.needs_volume(e["settings"]):
                     candles = await cb.index_volume(candles, und, 9, f"{e['tf']}m")
                 found[e["name"]] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
             except Exception as err:                                              # one bad symbol must never stop the others
@@ -562,7 +570,7 @@ async def scan_call(symbol: str, now: Optional[dt.datetime] = None) -> dict:
     for e in _active["list"]:
         if e["name"] not in chosen:
             continue
-        candles = await hooks["candles"](symbol, e["tf"]) or []
+        candles = await _candles_of(symbol, e["tf"])
         if not candles or cs._ist(candles[-1]).date() != now.date():
             continue
         for t in await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und):

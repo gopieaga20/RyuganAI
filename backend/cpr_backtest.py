@@ -79,6 +79,7 @@ import cpr_sweep as cs
 import ema_cross
 import ema_vwma
 import doc_strategies
+import own_strategies
 import fib_ext
 import liquidity
 import smc
@@ -185,6 +186,15 @@ class Settings:
     doc_half: bool = True             # doc_* 11 / 12: book half at VWAP on the way to the other band
     doc_flip: str = ""                # doc_*: condition ids changed from their default (doc_strategies.CONDITIONS), comma separated
     doc_near: float = 10.0            # doc_e9v_*: resistance (CE) / support (PE) this close ahead: wait
+    own_max_away: float = 50.0        # r_cpr: skip a signal candle that closes farther than this from the CPR or VWAP (0 = off)
+    own_retest: bool = True           # r_cpr: after the breakout, wait for price to come back to the line
+    own_skip_shapes: bool = True      # r_cpr: no entry off a doji, hammer or inverted hammer
+    own_vol: float = 1.5              # r_orb: the breakout candle's volume against the 20 before it (0: not checked)
+    own_break: bool = True            # r_cpr: in only once the signal candle's high (PE: low) is crossed
+    own_pa_entry: bool = True         # r_* (own_strategies.py): the entry candle must be a price-action candle
+    own_pa_exit: bool = True          # r_*: an engulfing candle the other way closes the trade
+    own_trail: bool = False           # r_*: move the stop to each new higher low (lower high)
+    own_half: bool = True             # r_*: book half at Target 1 and run the rest to Target 2 (off: all out at Target 1)
     doc_max_stop: float = 0.0         # doc_*: skip a trade whose stop is farther than this from the entry (0 = off)
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
@@ -691,6 +701,13 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             trades += row["trades"]
             out_days.append(row)
             continue
+        if cfg.strategy in own_strategies.NAMES:                             # the owner's four: their own entries, stops and targets
+            before = [c for d in days[max(0, k - 3): k] for c in by[d]]
+            row["trades"] = own_day(cfg, und, day, today, before, lot, spread_pct, is_index, zones)
+            row["trade"] = row["trades"][0] if row["trades"] else None
+            trades += row["trades"]
+            out_days.append(row)
+            continue
         vw = cfg.strategy in ("vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib")
         sr = cfg.strategy in ("vwap_sr", "vwap_sr_cpr", "vwap_sr_stock")
         stock = cfg.strategy == "vwap_sr_stock"
@@ -985,6 +1002,56 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
     return out
 
 
+def own_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lot: int, spread_pct: float, is_index: bool, zones: list = None) -> list:
+    """One session of one of the owner's strategies (own_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
+    sigs, vwap = own_strategies.signals(cfg.strategy, today, before, und != cs.UNDERLYING, cfg.own_pa_entry, cfg.own_retest,
+                                       cfg.own_max_away * (scale(und, today[0]["o"], cfg) if today else 1.0), cfg.own_skip_shapes, 0.0 if und == "SENSEX" else cfg.own_vol)      # no Sensex future to read volume from
+    ks = scale(und, today[0]["o"], cfg) if today else 1.0
+    first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
+    out, free_from = [], 0
+    for sig in sigs:
+        d, n = sig["d"], sig.get("n", sig["i"] + 1)
+        at_close = sig["at_close"]                                             # in at the signal candle's own close, not the next open
+        if len(out) >= cfg.max_trades:
+            break
+        if n >= len(today) and not at_close:
+            break
+        if cfg.own_break and cfg.strategy in ("r_cpr", "r_pivot"):
+            sig = own_strategies.breakout_entry(sig, today, vwap)
+            if sig is None:                                                    # the high / low was not crossed (or not yet)
+                continue
+            at_close, n = False, sig["n"]
+        price = today[sig["i"]]["c"] if at_close else sig.get("price", today[n]["o"])
+        entry_minute = _minute(sig) + (today[1]["t"] - today[0]["t"] if len(today) > 1 else 300) // 60 if at_close else _minute(today[n])
+        if sig["t"] < free_from or _minute(sig) > last_min or entry_minute < first_min:
+            continue
+        if cfg.stop_mode == "points":
+            stop = price - d * cfg.stop_pts * ks
+        else:
+            stop = sig["stop"]                                                 # None: a stop on a close (VWAP, or r_pivot's crossover candle)
+            if d * (price - (sig.get("close_level", vwap[sig["i"]]) if stop is None else stop)) <= 0:    # already past the stop
+                continue
+        if cfg.target_mode == "points":
+            t1, target = None, price + d * cfg.target_pts * ks
+        else:
+            t1, target = own_strategies.targets(sig, price, cfg.own_half)
+        lock = price + d * cfg.target_pts * ks if cfg.target_mode == "lock" else None
+        w = own_strategies.walk(sig, today, vwap, stop, t1, target, cfg.own_trail, cfg.own_pa_exit, lock=lock)
+        entry, held = w["entry"], (w["exit_t"] - w["entry_t"]) / 86400
+        first_stop = sig.get("close_level", vwap[sig["i"]]) if stop is None else stop
+        trade = {"day": day.isoformat(), "dir": d, "signal_t": sig["t"], "breakout_t": None, "entry_t": w["entry_t"], "entry": round(entry, 2), "stop": round(first_stop, 2),
+                 "target": round(target, 2) if target is not None else None, "risk": round(abs(entry - first_stop), 2), "exit_t": w["exit_t"], "exit": round(w["exit"], 2), "why": w["why"],
+                 "exit_stop": round(w["stop"], 2), "close_stop": stop is None, "full_stop": stop is None and bool(sig.get("full")), "at_close": at_close, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),
+                 "pnl": round(option_pnl(w["points"], entry, held, is_index, lot, spread_pct), 2)}
+        if t1 is not None:
+            trade["t1"], trade["t1_t"] = round(t1, 2), w["t1_t"]
+        out.append(trade)
+        if zones is not None:                                                  # r_smc: the drawing of each setup that was traded
+            zones += sig.get("zones", [])
+        free_from = w["exit_t"]
+    return out
+
+
 def summarise(trades: list) -> dict:
     n = len(trades)
     pnl = [t["pnl"] for t in trades]
@@ -1026,6 +1093,11 @@ def by_rule(trades: list) -> list:
 # ───────────── endpoints ─────────────
 FUTURE_DAYS = 120                  # the current index future has traded for about three months
 _volume_cache: dict = {}           # (future, interval, days) -> (half-minute, {candle time: volume})
+
+
+def needs_volume(cfg) -> bool:
+    """Whether a strategy reads volume, which an index only has through its future."""
+    return cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap") or (cfg.strategy == "r_orb" and cfg.own_vol > 0)
 
 
 async def index_volume(candles: list, und: str, days: int, interval: str = "5m") -> list:
@@ -1093,7 +1165,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
                 got_c = await _candles(symbol, min(days, 7) + 5 if tf == 1 else days + 5, f"{tf}m") if tf in (1, 3) else candles
                 by_tf[tf] = got_c if tf in (1, 3) or tf == 5 else resample(got_c, tf, 5)
             bars = by_tf[tf]
-            if (cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap")) and bars:
+            if needs_volume(cfg) and bars:
                 if tf in (1, 3):
                     bars = await index_volume(bars, und, days + 5, f"{tf}m")
                 else:                                                     # 5-minute volume, then built up to the timeframe like the candles
@@ -1125,7 +1197,7 @@ class BacktestReq(BaseModel):
     min_risk: float = Field(default=cs.MIN_RISK, ge=0, le=1000)
     max_risk: float = Field(default=cs.MAX_RISK, gt=0, le=2000)
     stop_pts: float = Field(default=30.0, gt=0, le=2000)
-    target_mode: Literal["none", "points", "rr", "level", "sr", "turn", "rule", "cross", "reject"] = "points" if cs.TARGET_PTS else "none"
+    target_mode: Literal["none", "points", "rr", "level", "sr", "turn", "rule", "cross", "reject", "lock"] = "points" if cs.TARGET_PTS else "none"
     target_min: float = Field(default=30.0, gt=0, le=5000)
     target_pts: float = Field(default=cs.TARGET_PTS or 40.0, gt=0, le=5000)
     target_rr: float = Field(default=2.0, gt=0, le=20)
@@ -1140,7 +1212,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb"] = "cpr"
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
     ema_buffer: float = Field(default=1.0, ge=0, le=500)
@@ -1155,6 +1227,15 @@ class BacktestReq(BaseModel):
     doc_trail: bool = False
     doc_half: bool = True
     doc_flip: str = Field(default="", max_length=200)
+    own_max_away: float = Field(50.0, ge=0, le=5000)
+    own_retest: bool = True
+    own_skip_shapes: bool = True
+    own_break: bool = True
+    own_vol: float = Field(1.5, ge=0, le=20)
+    own_pa_entry: bool = True
+    own_pa_exit: bool = True
+    own_trail: bool = False
+    own_half: bool = True
     doc_max_stop: float = Field(default=0.0, ge=0, le=5000)
     doc_near: float = Field(default=10.0, ge=0, le=500)
     liq_entry: Literal["fvg", "ob", "either"] = "either"
@@ -1252,7 +1333,7 @@ async def _run(req: BacktestReq) -> None:
                 continue
             lot = req.lot_qty or (hooks["lot"](und) if hooks["lot"] else None) or 1
             qty = lot * req.lots
-            if req.strategy == "vwma" or req.strategy.startswith("doc_gap"):
+            if needs_volume(req):
                 candles = await index_volume(candles, und, days, f"{req.tf}m" if fine else "5m")
                 first = next((c for c in candles if ema_vwma.volume(c)), None)
                 if req.strategy == "vwma" and ("fv" in candles[0] or first is None):                          # an index: from when there is volume to work with (None: never)
@@ -1304,10 +1385,14 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail="The crossover and rejection targets are for EMA 9/21.")
     if req.strategy == "smc" and req.target_mode == "rule":
         raise HTTPException(status_code=422, detail="Smart Money Concepts has no target of its own: pick a multiple of the risk, points or levels.")
-    if (req.stop_mode == "rule" and req.strategy not in ("smc", "ema", "vwma") or req.target_mode == "rule") and req.strategy not in (*vwap_sr.STRATEGIES, "liq", "fib", *doc_strategies.NAMES):
+    if (req.stop_mode == "rule" and req.strategy not in ("smc", "ema", "vwma") or req.target_mode == "rule") and req.strategy not in (*vwap_sr.STRATEGIES, "liq", "fib", *doc_strategies.NAMES, *own_strategies.NAMES):
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
+    if req.target_mode == "lock" and req.strategy not in ("r_cpr", "r_pivot", "r_orb"):
+        raise HTTPException(status_code=422, detail="The fixed points + strategy target is for strategies S1, S2 and S4 only.")
+    if req.strategy == "r_orb" and req.tf > 15:
+        raise HTTPException(status_code=422, detail="The first 15 minutes need candles of 15 minutes or less.")
     if req.start > req.end:
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
     if req.tf in FINE_DAYS and (autotrader.now_ist().date() - req.start).days > FINE_DAYS[req.tf]:

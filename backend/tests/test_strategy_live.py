@@ -140,8 +140,8 @@ def test_the_signal_candle_must_have_closed():
 
 
 def test_only_5_minute_candles_without_the_sector_check_can_run():
-    with pytest.raises(ValueError, match="5-minute"):
-        sl.to_settings({**SAVED, "tf": 15})
+    with pytest.raises(ValueError, match="can run live"):
+        sl.to_settings({**SAVED, "tf": 10})
     with pytest.raises(ValueError, match="sector"):
         sl.to_settings({**SAVED, "sectors": "all"})
 

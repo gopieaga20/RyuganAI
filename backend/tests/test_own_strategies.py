@@ -1,0 +1,187 @@
+"""The owner's four strategies: entries, targets, stops and price action."""
+import datetime as dt
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import cpr_backtest as cb
+import doc_strategies as ds
+import own_strategies as own
+
+
+def c(m, o, h, l, cl, d=2):
+    t = int(dt.datetime(2026, 12, d, 9, 15, tzinfo=ds._IST).timestamp()) + m * 60
+    return {"t": t, "o": o, "h": h, "l": l, "c": cl, "v": 1}
+
+
+PREV = [c(0, 1000, 1050, 950, 1000, d=1)]          # P 1000, CPR 1000-1000, R1 1050, R2 1100, S1 950
+
+
+def test_an_open_past_r1_aims_at_r2_only():
+    assert own.targets({"d": 1, "r1": 1050, "r2": 1100, "opened_past": True}, 1020, True) == (None, 1100)
+    assert own.targets({"d": -1, "r1": 950, "r2": 900, "opened_past": False}, 940, True) == (None, 900)
+
+
+def test_price_action_candle():
+    assert own.confirms(c(0, 10, 20, 9, 19), c(0, 15, 16, 14, 15), 1)          # solid green body
+    assert not own.confirms(c(0, 10, 20, 9, 12), c(0, 15, 16, 14, 15), 1)      # small body under a long upper wick
+    assert own.engulfs(c(0, 9, 20, 8, 19), c(0, 15, 16, 9, 10), 1) and not own.engulfs(c(0, 9, 20, 8, 19), c(0, 10, 16, 9, 15), 1)
+
+
+def test_smc_needs_sweep_break_gap_and_the_ote_return():
+    flat = [(1000, 1004, 996, 1000)] * 2
+    shape = flat + [(1000, 1010, 998, 1002)] + flat + [(1000, 1002, 990, 1000)] + flat + [     # a swing high 1010 and a swing low 990
+        (996, 998, 985, 995),                                                                 # sweeps 990 and closes back
+        (995, 1006, 994, 1005), (1006, 1030, 1004, 1028), (1028, 1032, 1014, 1030),           # break of 1010, leaving a gap 1006-1014
+        (1030, 1031, 999, 1008)]                                                              # back into the gap, past 0.62, red: not yet
+    today = [c(i * 5, *x) for i, x in enumerate(shape + [(1001, 1016, 1000, 1015)])]           # green in the zone: the signal
+    before = [c(0, 1000, 1001, 999, 1000, d=1)]
+    (s,), _ = own.signals("r_smc", today, before, False, pa_entry=False)
+    assert (s["i"], s["d"], s["stop"]) == (len(today) - 1, 1, 985)
+    assert own.signals("r_smc", today[:-1], before, False, pa_entry=False)[0] == []
+
+
+def test_all_four_run_in_the_backtest_and_60_minutes_has_no_first_15():
+    bars = [c(i * 5, 1000, 1004, 996, 1000, d=d) for d in (1, 2, 3) for i in range(75)]
+    for key in own.NAMES:
+        got = cb.simulate(bars, "NIFTY", 1, 0.5, dt.date(2026, 12, 3), dt.date(2026, 12, 3), cb.Settings(strategy=key))
+        assert got["days"][-1]["trades"] == got["trades"]
+    hourly = cb.resample(bars, 60, 5)
+    assert own.signals("r_orb", hourly[-7:], hourly[:-7], False)[0] == []
+
+
+def test_cpr_waits_for_the_price_to_come_back_to_the_line():
+    today = [c(0, 1000, 1001, 994, 998), c(5, 998, 1012, 997, 1010), c(10, 1010, 1020, 1008, 1018), c(15, 1012, 1016, 1001, 1015)]     # candle 1 only crosses: it opened below
+    at = lambda bars, **kw: [(s["i"], s["d"]) for s in own.signals("r_cpr", bars, PREV, False, pa_entry=False, **kw)[0]]
+    assert at(today, retest=False) == [(2, 1)]
+    assert at(today[:3]) == []                                                  # broke out, has not come back
+    assert at(today, skip_shapes=False) == [(3, 1)]
+    assert at(today) == []                                                      # that pullback candle is a hammer
+
+
+def test_cpr_stop_needs_the_whole_candle_across_vwap():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1001, 1012, 1001, 1010), c(10, 1010, 1011, 990, 992), c(15, 992, 993, 980, 985)]
+    sig = {"d": 1, "i": 0, "full": True}
+    vwap = [1000.0] * 4
+    w = own.walk(sig, today, vwap, None, None, None, False, False)
+    assert (w["why"], w["exit"]) == ("SL (close)", 985)                          # candle 2 opened above: not the stop yet
+    assert own.walk({**sig, "full": False}, today, vwap, None, None, None, False, False)["exit"] == 992
+
+
+def test_cpr_gap_day_needs_the_pivot_retest_and_then_the_whole_body_beyond():
+    at = lambda bars: [(s["i"], s["d"]) for s in own.signals("r_cpr", bars, PREV, False, pa_entry=False)[0]]
+    opened = [c(0, 980, 985, 975, 982), c(5, 982, 1004, 981, 1002)]            # gap down, then a candle that only closes above the CPR
+    assert at(opened) == []
+    assert at(opened + [c(10, 1003, 1012, 1001, 1010)]) == [(2, 1)]            # the pivot was touched; this one is wholly above
+    away = [c(0, 960, 965, 955, 962), c(5, 962, 975, 961, 970)]                # never came back to the pivot
+    assert at(away) == []
+
+
+def test_every_cpr_signal_candle_opens_and_closes_beyond_both_lines():
+    import random
+    random.seed(1)
+    seen = 0
+    for _ in range(200):
+        bars, price = [], random.randint(970, 1030)
+        for i in range(60):
+            o, price = price, price + random.randint(-12, 12)
+            bars.append(c(i * 5, o, max(o, price) + 4, min(o, price) - 4, price))
+        for retest in (True, False):
+            sigs, vwap = own.signals("r_cpr", bars, PREV, False, retest=retest)
+            for s in sigs:
+                seen += 1
+                line = max(1000, vwap[s["i"]]) if s["d"] > 0 else min(1000, vwap[s["i"]])
+                assert own.beyond(bars[s["i"]], line, s["d"])
+    assert seen
+
+
+def test_cpr_enters_at_the_signal_candles_close():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1001, 1012, 1001, 1010), c(10, 1011, 1062, 1009, 1055)]
+    sig = {"d": 1, "i": 1, "full": True, "at_close": True}
+    w = own.walk(sig, today, [1000.0] * 3, None, None, 1050, False, False)
+    assert (w["entry"], w["entry_t"], w["why"]) == (1010, today[2]["t"], "Target")        # the signal candle's close, at the time it closed
+    last = own.walk(sig, today[:2], [1000.0] * 2, None, None, 1050, False, False)
+    assert (last["entry"], last["why"], last["exit_t"]) == (1010, "end of data", last["entry_t"])
+    full = [c(10, 1000, 1001, 994, 998), c(15, 1003, 1012, 1002, 1010)]       # not before 09:30
+    got = cb.own_day(cb.Settings(strategy="r_cpr", own_retest=False, own_break=False), "NIFTY", dt.date(2026, 12, 2), full, PREV, 1, 0.5, True)
+    (t,) = got                                                                     # entered although no later candle exists yet
+    assert (t["entry"], t["at_close"], t["signal_t"]) == (1010, True, full[1]["t"])
+
+
+def test_cpr_skips_a_candle_far_from_the_lines():
+    today = [c(0, 1000, 1001, 994, 998), c(5, 1025, 1062, 1020, 1060)]       # opens above VWAP (about 1022) as well
+    at = lambda far: [s["i"] for s in own.signals("r_cpr", today, PREV, False, retest=False, max_away=far)[0]]
+    assert at(0) == [1] and at(100) == [1] and at(50) == []                     # 60 above the CPR
+
+
+def test_locked_points_are_kept_on_a_reversal():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1000, 1025, 999, 1022), c(10, 1022, 1023, 1001, 1003), c(15, 1003, 1070, 1002, 1065)]
+    sig = {"d": 1, "i": 0, "full": True, "at_close": True}
+    run = lambda bars, lock: own.walk(sig, bars, [990.0] * len(bars), None, None, 1060, False, False, lock=lock)
+    assert (run(today, 1020)["why"], run(today, 1020)["points"]) == ("Locked points", 20)
+    assert (run(today, None)["why"], run(today, None)["points"]) == ("Target", 60)
+    assert run(today[:2] + [c(10, 1022, 1062, 1021, 1061)], 1020)["why"] == "Target"      # no reversal: on to the strategy's target
+    assert run([today[0], c(5, 1000, 1025, 999, 1010)], 1020)["points"] == 20             # turned back inside the same candle
+
+
+def test_a_doji_or_hammer_is_not_an_entry_candle():
+    bar = lambda o, h, l, close: {"o": o, "h": h, "l": l, "c": close}
+    assert own.undecided(bar(100, 105, 95, 100.5))        # doji
+    assert own.undecided(bar(103, 106, 96, 105))          # hammer
+    assert own.undecided(bar(105, 106, 96, 103))          # hammer, red
+    assert own.undecided(bar(97, 104, 94, 95))            # inverted hammer
+    assert own.undecided(bar(23911.2, 23922.8, 23903.05, 23904.05))  # inverted hammer of 29 May: wick 1.6 times the body
+    assert not own.undecided(bar(96, 106, 95, 105))       # solid body
+    assert not own.undecided(bar(99, 106, 94, 103))       # wicks on both sides, a real body
+
+
+def test_entry_waits_for_the_signal_candle_high_to_be_crossed():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1001, 1012, 1001, 1010), c(10, 1010, 1011, 1005, 1008), c(15, 1009, 1020, 1008, 1018)]
+    sig, vwap = {"d": 1, "i": 1, "at_close": True}, [1000.0] * 4
+    got = own.breakout_entry(sig, today, vwap)
+    assert (got["n"], got["price"], got["at_close"]) == (3, 1012, False)         # candle 2 stayed under the high
+    assert own.breakout_entry(sig, today[:3], vwap) is None                      # not crossed yet
+    assert own.breakout_entry(sig, [*today[:2], c(10, 999, 1000, 990, 992), today[3]], vwap) is None   # back below VWAP first
+    w = own.walk(got, today, vwap, 1009.0, None, None, False, False)
+    assert (w["entry"], w["why"], w["exit"]) == (1012, "SL", 1009.0)             # a stop in the entry candle is taken, at the stop
+
+
+def test_s2_waits_for_vwap_to_be_retested():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1000, 1012, 999, 1011), c(10, 1011, 1016, 1008, 1015), c(15, 1012, 1018, 1002, 1017), c(20, 1017, 1025, 1016, 1024)]
+    vwap = [1005.0] * 5
+    assert own._line_retest(today, 1, 1, vwap, False) == 3                       # candle 2 never came back to VWAP
+    assert own._line_retest([*today[:2], c(10, 1011, 1012, 1000, 1002)], 1, 1, vwap, False) is None      # closed back below it
+
+
+def test_s2_stop_is_a_close_beyond_the_crossover_candle():
+    today = [c(0, 1000, 1001, 999, 1000), c(5, 1010, 1012, 1004, 1006), c(10, 1006, 1007, 990, 1004.5), c(15, 1005, 1006, 990, 1002)]
+    sig = {"d": 1, "i": 0, "close_level": 1004}
+    w = own.walk(sig, today, [1005.0] * 4, None, None, None, False, False)
+    assert (w["why"], w["exit"], w["stop"]) == ("SL (close)", 1002, 1004)        # a dip below it, or a close under VWAP only, does not stop
+
+
+def test_s3_setup_is_drawn():
+    bars = [{"t": 1000 + i} for i in range(10)]
+    sweep = {"x": 100, "i": 1, "level": 120, "bos": 4, "peak": 140, "fvg": (125, 118, 2)}
+    got = own._smc_drawing(sweep, 1, bars, 7)
+    assert [z.get("label", z["kind"]) for z in got] == ["sweep", "BOS", "FVG", "OTE"]
+    assert (got[2]["top"], got[2]["bottom"], got[2]["from"], got[2]["to"]) == (125, 118, 1002, 1007)
+    assert (round(got[3]["top"], 1), round(got[3]["bottom"], 1)) == (115.2, 108.4)        # 62% to 79% back from the peak
+
+
+def test_s4_enters_on_the_pullback_candles_high():
+    today = [c(0, 1000, 1005, 995, 1002), c(5, 1002, 1006, 998, 1003), c(10, 1003, 1010, 1000, 1004),      # a green first 15 minutes, high 1010
+             c(15, 1004, 1020, 1003, 1018), c(20, 1018, 1019, 1012, 1015), c(25, 1016, 1024, 1014, 1022)]
+    (s,), _ = own.signals("r_orb", today, PREV, False, vol=0)
+    assert (s["i"], s["d"], s["n"], s["price"], s["close_level"]) == (4, 1, 5, 1019, 1003)
+    assert own.signals("r_orb", today, PREV, False, vol=1.5)[0] == []                       # every candle has the same volume
+    loud = today[:3] + [{**today[3], "v": 5}] + today[4:]
+    assert len(own.signals("r_orb", loud, PREV, False, vol=1.5)[0]) == 1
+
+
+def test_s4_failed_breakout_takes_the_other_side():
+    today = [c(0, 1000, 1005, 995, 1002), c(5, 1002, 1006, 998, 1003), c(10, 1003, 1010, 1000, 1004),
+             c(15, 1004, 1020, 1003, 1018), c(20, 1018, 1019, 990, 992), c(25, 992, 993, 980, 982)]
+    (s,), _ = own.signals("r_orb", today, PREV, False, vol=0)
+    assert (s["i"], s["d"], s["price"], s["close_level"]) == (4, -1, 990, 1019)

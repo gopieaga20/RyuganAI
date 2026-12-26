@@ -250,3 +250,5 @@ html:root .tb-search:focus-within { border-color: var(--accent); box-shadow: 0 0
 .ind-subhead .ind-sub { margin-top: 18px; }
 .ch-dlg input.inp { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--tx); }
 .ch-set-actions .inp { width: 180px; }
+
+.own-hide { display: none !important; }

@@ -148,7 +148,7 @@ export const ChartView = (() => {
     if (o.trades && state.cpr) {
       let until = -1;                                  // several strategies overlap: one line can show one trade at a time, the earliest
       for (const tr of [...state.cpr.trades].sort((x, y) => x.entry_t - y.entry_t)) {
-        const a = at(cs, tr.entry_t * 1000), b = at(cs, tr.exit_t * 1000);
+        const a = at(cs, (tr.at_close ? tr.signal_t : tr.entry_t) * 1000), b = at(cs, tr.exit_t * 1000);
         if (a < 0 || b < 0) continue;
         if (!Number.isFinite(tr[key]) || a <= until) continue;
         until = b;

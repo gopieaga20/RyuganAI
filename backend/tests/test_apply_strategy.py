@@ -96,4 +96,4 @@ def test_a_changed_setting_reaches_the_running_copy(app):
     pool = Pool()
     assert asyncio.run(sl.refresh(pool, "CPR sweep", {"strategy": "cpr", "max_trades": 3}))
     assert asyncio.run(sl.load(pool))["strategies"][0]["cfg"]["max_trades"] == 3
-    assert not asyncio.run(sl.refresh(pool, "CPR sweep", {"strategy": "cpr", "tf": 15}))
+    assert not asyncio.run(sl.refresh(pool, "CPR sweep", {"strategy": "cpr", "tf": 10}))

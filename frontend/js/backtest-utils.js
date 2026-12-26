@@ -3,7 +3,7 @@
 const iso = d => d.toISOString().slice(0, 10);
 
 /** The live rules (backend/cpr_sweep.py, from 5 Dec 2026): keep in step with BUFFER, MIN_RISK, MAX_RISK, TARGET_PTS and ROOM_MIN there. */
-export const SLTP_DEFAULTS = { unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, swing_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, swing_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_swing: 3, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
+export const SLTP_DEFAULTS = { own_vol: 1.5, own_break: true, own_skip_shapes: true, own_max_away: 50, own_retest: true, own_pa_entry: true, own_pa_exit: true, own_trail: false, own_half: true, unit: 'pts', stop_mode: 'sweep', buffer: 30, min_risk: 40, max_risk: 40, stop_pts: 30, target_mode: 'points', target_pts: 50, target_rr: 2, target_min: 30, room_min: 10, trail_mode: 'none', trail_trigger: 40, trail_gap: 30, entry: 'signal', rej_wick: 1, rej_wait: 12, max_trades: 1, candle: 'any', vwap_entry: 'either', vwap_stop: 25, vwap_pullback: 'beyond', cpr_side: 'close', last_signal: '14:30', sectors: 'off', early_cross: 15, early_chop: 2, early_flat: 8, early_reverse: 'on', late_move: 40, rules_move: 50, rules_early: 30, rules_break: 3, rules_hammer: 2, rules_move_on: true, rules_early_on: true, rules_break_on: true, rules_hammer_on: true, near_on: false, swing_on: false, near_pts: 20, first_entry: '09:30', simple_gap: 50, r2_on: false, r2_pts: 25, flat_on: false, flat_near: 15, flat_move: 5, trend_swing: 2, sr_rules: 'both', sr_skip: 30, sr_room: 20, sr_fixed: 100, sr_floor: 0.3, sr_target_r: 2, smc_entry: 'choch', smc_buffer: 5, reject_on: false, reject_near: 10, liq_entry: 'either', liq_gap: 3, liq_buffer: 5, liq_wait: 12, liq_mss: true, liq_vwap: false, liq_gap_open: false, vwma_buffer: 10, fib_leg: 80, fib_buffer: 10, fib_near_on: false, swing_on: false, fib_near: 10, fib_one_side: true, doc_sd: 2, doc_swing: 3, doc_trail: false, doc_half: true, doc_flip: '', doc_max_stop: 0, doc_near: 10 };
 /** "Strategy on the option's chart" (Option chain tab): the distances are option premium points, so the Stocks tab's numbers do not carry over. */
 export const CHART_DISTANCES = { unit: 'pts', stop_mode: 'points', stop_pts: 20, target_mode: 'points', target_pts: 30, target_min: 20, room_min: 0, buffer: 5, min_risk: 5, max_risk: 60, trail_trigger: 20, trail_gap: 15, vwap_stop: 10, early_cross: 5, early_flat: 3, late_move: 20, rules_move: 20, rules_early: 15, near_pts: 10, simple_gap: 20, r2_pts: 10, flat_near: 8, flat_move: 2, smc_buffer: 2, reject_near: 4, liq_gap: 1, liq_buffer: 2, ema_buffer: 0.5, vwma_buffer: 3, fib_leg: 20, fib_buffer: 3, sectors: 'off' };
 /** The option symbols of one chain row: side "CE", "PE" or "both". */
@@ -92,9 +92,18 @@ export function docConditions(strategy, flip = '') {
     return { id, section, label, locked: !!isLocked, def, on: isLocked || (changed.includes(id) ? !def : def) };
   });
 }
+/** The owner's four strategies (backend/own_strategies.py): each shows only its own fields. */
+export const OWN_NAMES = { r_cpr: 'S1. CPR + VWAP breakout', r_pivot: 'S2. VWAP + Pivot Points', r_smc: 'S3. SMC sweep + BOS + FVG + OTE', r_orb: 'S4. First 15 min high/low + VWAP' };
+export const isOwn = s => Object.hasOwn(OWN_NAMES, s);
+export const OWN_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', stop_pts: 30, target_pts: 60, own_max_away: 50, own_retest: true, own_skip_shapes: true, own_break: true, own_vol: 1.5, own_pa_entry: true, own_pa_exit: true, own_trail: false, own_half: true,
+  max_trades: 3, room_min: 0, trail_mode: 'none', last_signal: '14:30', sectors: 'off', reject_on: false, r2_on: false, flat_on: false, near_on: false, swing_on: false };
+const OWN_TEXT = {
+  r_cpr: 'a candle opens and closes beyond the CPR and VWAP (gap day: only after a retest of the pivot), entry at its close', r_pivot: 'a candle closes across VWAP',
+  r_smc: 'liquidity sweep, break of structure, fair value gap, then the 0.62-0.79 retracement', r_orb: 'the 9:15-9:30 candle\'s high (green) or low (red) is closed beyond, entry on the pullback candle\'s high / low, above / below VWAP (a failed break: the other side)',
+};
 export const isSr = s => s === 'vwap_sr' || s === 'vwap_sr_cpr' || s === 'vwap_sr_stock';
 /** The latest "no new trades after" time a strategy can use: the two with their own entry rules and the five built on candles run to 15:00; the CPR / VWAP signal strategies stop at 14:30. */
-export const lastEntry = st => isSr(st) || isDoc(st) || ['smc', 'liq', 'ema', 'vwma', 'fib'].includes(st) ? '15:00' : '14:30';
+export const lastEntry = st => isSr(st) || isDoc(st) || isOwn(st) || ['smc', 'liq', 'ema', 'vwma', 'fib'].includes(st) ? '15:00' : '14:30';
 /** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one CE and one PE a day). */
 export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 2, last_signal: '15:00' };
 /** What picking Smart Money Concepts + VWAP sets: the order block's stop, a target of 2x the risk. */
@@ -117,6 +126,12 @@ export function sltpText(p) {
 function sltpRules(p) {
   p = withFixedRules(p);
   const u = p.unit === 'pct' ? '%' : ' pts';
+  if (isOwn(p.strategy)) {
+    const sl = p.stop_mode === 'points' ? `stop ${p.stop_pts}${u}` : p.strategy === 'r_smc' ? 'stop beyond the sweep candle' : p.strategy === 'r_cpr' ? 'stop when a candle opens and closes back across VWAP' : ['r_pivot', 'r_orb'].includes(p.strategy) ? 'stop on a close beyond the crossover candle' : 'stop on a close back across VWAP';
+    const rule = p.own_half === false ? 'exit at R1 / S1' : 'targets R1 / S1 (half) then R2 / S2';
+    const tp = p.target_mode === 'points' ? `target ${p.target_pts}${u}` : p.target_mode === 'lock' ? `${rule}, locking ${p.target_pts}${u} once reached` : rule;
+    return [OWN_TEXT[p.strategy], p.strategy === 'r_cpr' && p.own_max_away > 0 ? `skips a candle closing over ${p.own_max_away}${u} from the CPR or VWAP` : '', p.strategy === 'r_orb' && p.own_vol !== 0 ? `breakout volume at least ${p.own_vol ?? 1.5}× average` : '', ['r_cpr', 'r_pivot'].includes(p.strategy) && p.own_retest !== false ? 'waits for the retracement' : '', p.strategy === 'r_cpr' && p.own_skip_shapes !== false ? 'skips a doji or hammer signal candle' : '', ['r_cpr', 'r_pivot'].includes(p.strategy) && p.own_break !== false ? 'enters when the signal candle high / low is crossed' : '', sl, tp, p.own_trail ? 'trailing stop' : '', p.own_pa_entry === false || p.strategy === 'r_orb' ? '' : 'price-action entry', p.own_pa_exit === false ? '' : 'exit on an opposite engulfing candle'].filter(Boolean).join(' · ');
+  }
   if (isDoc(p.strategy)) {
     const kind = p.strategy.slice(4, -3);
     const extra = [['band', 'brej'].includes(kind) ? `band ${p.doc_sd ?? 2} SD` : '', ['fibpb', 'failfib'].includes(kind) ? `swing of ${p.doc_swing ?? 3} average candles or more` : '', p.stop_mode === 'points' ? `fixed stop ${p.stop_pts}${u}, on a touch` : '', p.target_mode === 'points' ? `fixed target ${p.target_pts}${u} in place of the sheet\'s targets` : '', p.doc_trail ? 'stop trails each new higher low / lower high' : '', p.doc_max_stop > 0 ? `skip a stop wider than ${p.doc_max_stop}${u}` : '', docConditions(p.strategy, p.doc_flip).some(x => x.on !== x.def) ? 'conditions changed' : '', kind === 'brej' && p.doc_half ? 'Target 1 at VWAP' : ''].filter(Boolean);
@@ -207,7 +222,7 @@ export function elapsedText(seconds) {
 }
 
 /** The distance settings that change with the unit, and a value converted between Nifty points and % of price (at Nifty 25,000). */
-export const DISTANCE_KEYS = ['doc_max_stop', 'doc_near', 'buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer', 'ema_buffer', 'vwma_buffer', 'fib_leg', 'fib_buffer', 'fib_near'];
+export const DISTANCE_KEYS = ['doc_max_stop', 'doc_near', 'buffer', 'min_risk', 'max_risk', 'stop_pts', 'target_pts', 'target_min', 'room_min', 'trail_trigger', 'trail_gap', 'vwap_stop', 'early_cross', 'early_flat', 'late_move', 'rules_move', 'rules_early', 'near_pts', 'simple_gap', 'own_max_away', 'r2_pts', 'flat_near', 'flat_move', 'smc_buffer', 'reject_near', 'liq_gap', 'liq_buffer', 'ema_buffer', 'vwma_buffer', 'fib_leg', 'fib_buffer', 'fib_near'];
 export function convertDistance(v, to) {
   const x = to === 'pct' ? v / 250 : v * 250;
   return +x.toFixed(to === 'pct' ? 4 : 1);
@@ -246,7 +261,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (p.strategy === 'cpr_vwap_late' && !(p.late_move > 0)) return 'The late-entry distance must be more than 0 points.';
   if (p.strategy === 'vwap_early' && !(Number.isInteger(p.early_chop) && p.early_chop >= 1 && p.early_chop <= 12)) return 'Max VWAP crosses: a whole number from 1 to 12.';
   if (p.strategy === 'vwap_early' && !(p.early_cross >= 0 && p.early_flat >= 0)) return 'The early cross distances must be 0 or more.';
-  if ((p.target_mode === 'points' || p.target_mode === 'sr' || p.target_mode === 'turn') && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
+  if (['points', 'sr', 'turn', 'lock'].includes(p.target_mode) && !(p.target_pts > 0)) return 'The target must be more than 0 points.';
   if ((p.target_mode === 'sr' || p.target_mode === 'turn') && !(p.target_min > 0)) return 'The least move for the support / resistance target must be more than 0.';
   if (p.target_mode === 'rr' && !(p.target_rr > 0)) return 'The target multiple must be more than 0.';
   if (p.trail_mode && p.trail_mode !== 'none' && !(p.trail_trigger > 0)) return 'The trailing stop must start at more than 0.';
@@ -265,7 +280,7 @@ export function tradeDrawing(trades, candles) {
   const startOf = ts => { let r = null; for (const c of candles) { if (c.t <= ts) r = c.t; else break; } return r; };
   const fmt = v => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   trades.forEach((tr, i) => {
-    const ce = tr.dir > 0, n = trades.length > 1 ? ` ${i + 1}` : '', from = tr.entry_t, to = startOf(tr.exit_t) ?? tr.exit_t;
+    const ce = tr.dir > 0, n = trades.length > 1 ? ` ${i + 1}` : '', from = tr.at_close ? tr.signal_t : tr.entry_t, to = startOf(tr.exit_t) ?? tr.exit_t;
     segments.push({ key: `entry${i}`, title: `Entry${n}`, color: '#60a5fa', style: 0, from, to, value: tr.entry });
     if (tr.stop != null) segments.push({ key: `sl${i}`, title: `SL${n}`, color: '#ef5350', style: 0, from, to, value: tr.stop });
     if (tr.t1 != null) segments.push({ key: `t1${i}`, title: `Target 1${n}`, color: '#86efac', style: 2, from, to, value: tr.t1 });
@@ -288,7 +303,7 @@ export function tradeDrawing(trades, candles) {
 /** Why a saved setting cannot run live, or null (5-minute candles, no sector check). */
 export function liveProblem(s) {
   if (!s || typeof s !== 'object') return 'Pick a saved setting.';
-  if (+s.tf && ![1, 3, 5].includes(+s.tf)) return `uses ${s.tf}-minute candles (live needs 1, 3 or 5)`;
+  if (+s.tf && ![1, 3, 5, 15, 60].includes(+s.tf)) return `uses ${s.tf}-minute candles (live needs 1, 3, 5, 15 or 60)`;
   if (s.sectors && s.sectors !== 'off') return 'uses the sector check (live needs it off)';
   return null;
 }

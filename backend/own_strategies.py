@@ -1,0 +1,326 @@
+"""The owner's four intraday strategies (keys r_*). CE rules below; a PE is the mirror image. Targets: R1 then R2 (S1 then S2) of the previous session's
+floor pivots; a day that opens past R1 (S1), or an entry past it, aims at R2 (S2) only. A fixed-points stop or target replaces the rule's own.
+
+r_cpr    CPR + VWAP        a candle opens AND closes above both the CPR top and VWAP, then (retest) price comes back to that line and closes above it again.
+                            On a gap day: the same candle, but only after price has come back to the pivot.
+                            Every r_cpr entry signal candle opens and closes above the CPR top and VWAP.
+r_pivot  VWAP + pivot      a close crosses above VWAP and is above the pivot. On a gap day instead: a retest of VWAP or the pivot that closes above both.
+r_smc    SMC               liquidity sweep, break of structure, a fair value gap in that move, then a return into the gap at the 0.62-0.79 retracement.
+r_orb    first 15 minutes  the 9:15-9:30 candle's high (green: CE) or low (red: PE) is closed beyond on high volume, a pullback candle forms, entry on its
+                           high / low. A close back inside first: the other side, on the failing candle's low / high.
+Stop: a candle CLOSES back across VWAP (r_pivot, r_orb); r_cpr: a candle OPENS AND CLOSES back across it; r_smc: the sweep candle's low, on a touch.
+r_cpr only: a signal candle that closes farther than `max_away` from the CPR (its nearer edge) or from VWAP is skipped. Target "lock": the rule's targets, but
+once the fixed points are reached the stop moves there, so a reversal exits with them.
+Price action: the entry candle must be a confirming one (`pa_entry`); an engulfing candle the other way closes the trade (`pa_exit`).
+Entry: r_cpr at the signal candle's close; the others at the next candle's open. A gap day opens beyond both yesterday's close and the CPR."""
+import datetime as dt
+
+import doc_strategies as ds
+
+NAMES = {"r_cpr": "S1. CPR + VWAP breakout", "r_pivot": "S2. VWAP + Pivot Points", "r_smc": "S3. SMC sweep + BOS + FVG + OTE", "r_orb": "S4. First 15 min high/low + VWAP"}
+ORB_END = 9 * 60 + 30
+BREAK_WAIT = 3
+RETEST_WAIT = 12                       # candles after the breakout in which the retracement must come
+OTE_FROM, OTE_TO = 0.62, 0.79
+
+
+def pivot_levels(prev: list) -> dict:
+    """{P, TC, BC, R1, S1, R2, S2} of the previous session."""
+    h, l, c = max(x["h"] for x in prev), min(x["l"] for x in prev), prev[-1]["c"]
+    p = (h + l + c) / 3
+    a = (h + l) / 2
+    return {"P": p, "TC": max(a, 2 * p - a), "BC": min(a, 2 * p - a), "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + h - l, "S2": p - (h - l)}
+
+
+def confirms(c: dict, prev: dict, d: int) -> bool:
+    """A price-action candle for direction d: the right colour and a solid body, an engulfing body, or a long rejection wick against the other side."""
+    rng, body = c["h"] - c["l"], d * (c["c"] - c["o"])
+    if rng <= 0 or body <= 0:
+        return False
+    wick = min(c["o"], c["c"]) - c["l"] if d > 0 else c["h"] - max(c["o"], c["c"])
+    return body >= 0.5 * rng or wick >= 0.5 * rng or engulfs(c, prev, d)
+
+
+def engulfs(c: dict, prev: dict, d: int) -> bool:
+    """c's body covers prev's body, prev being the other colour."""
+    return d * (c["c"] - c["o"]) > 0 and d * (prev["c"] - prev["o"]) < 0 and d * (c["o"] - prev["c"]) <= 0 and d * (c["c"] - prev["o"]) >= 0
+
+
+def _gap(today, prev, lv) -> bool:
+    opened, pdc = today[0]["o"], prev[-1]["c"]
+    return opened > max(pdc, lv["TC"]) or opened < min(pdc, lv["BC"])
+
+
+def undecided(c: dict) -> bool:
+    """A doji, a hammer or an inverted hammer, of either colour: a body of a tenth of the range or less, or one long wick
+    (at least 1.5 times the body) with the body sitting at the other end."""
+    rng, body = c["h"] - c["l"], abs(c["c"] - c["o"])
+    if rng <= 0 or body <= 0.1 * rng:
+        return True
+    top, bottom = c["h"] - max(c["o"], c["c"]), min(c["o"], c["c"]) - c["l"]
+    return any(wick >= 1.5 * body and other <= 0.15 * rng for wick, other in ((bottom, top), (top, bottom)))
+
+
+def beyond(c: dict, line: float, d: int) -> bool:
+    """The whole body is past the line: the candle opened and closed beyond it."""
+    return d * (c["o"] - line) > 0 and d * (c["c"] - line) > 0
+
+
+def _breakouts(key, today, prev, lv, vwap, pa_entry) -> list:
+    """r_cpr, r_pivot: [(index, direction)]."""
+    out = []
+    gap = _gap(today, prev, lv)
+    armed = {1: True, -1: True}                              # r_cpr: one signal each time the body moves past the lines
+    touched = bool(today) and today[0]["l"] <= lv["P"] <= today[0]["h"]       # r_cpr on a gap day: has price retested the pivot yet
+    for i in range(1, len(today)):
+        c, b = today[i], today[i - 1]
+        touched = touched or c["l"] <= lv["P"] <= c["h"]
+        for d in (1, -1):
+            if key == "r_cpr":
+                line = max(lv["TC"], vwap[i]) if d > 0 else min(lv["BC"], vwap[i])
+                if not beyond(c, line, d):
+                    armed[d], hit = True, False
+                elif gap and not touched:
+                    hit = False
+                else:
+                    hit = armed[d] and (not pa_entry or confirms(c, b, d))
+                    armed[d] = armed[d] and not hit
+            else:                                                  # r_pivot: the close crosses VWAP
+                hit = d * (c["c"] - vwap[i]) > 0 >= d * (b["c"] - vwap[i - 1])
+            if hit:
+                out.append((i, d))
+    return out
+
+
+def _retest(today, i: int, d: int, lv: dict, vwap: list, pa_entry: bool):
+    """The first candle after the breakout at i that comes back to the broken line (the CPR edge or VWAP, whichever is farther) and still opens and closes beyond it.
+    A candle that opens and closes back across VWAP, or no such candle within RETEST_WAIT, ends the wait."""
+    edge, far = lv["TC" if d > 0 else "BC"], max if d > 0 else min
+    for j in range(i + 1, min(i + 1 + RETEST_WAIT, len(today))):
+        c, line = today[j], far(edge, vwap[j])
+        if beyond(c, vwap[j], -d):
+            return None
+        if d * ((c["l"] if d > 0 else c["h"]) - line) <= 0 and beyond(c, line, d) and (not pa_entry or confirms(c, today[j - 1], d)):
+            return j
+    return None
+
+
+def _line_retest(today, i: int, d: int, line: list, pa_entry: bool):
+    """r_pivot (line: VWAP): the first candle after the cross at i that comes back to the line and still
+    closes beyond it. A close back across it ends the wait."""
+    for j in range(i + 1, min(i + 1 + RETEST_WAIT, len(today))):
+        c = today[j]
+        if d * (c["c"] - line[j]) <= 0:
+            return None
+        if d * ((c["l"] if d > 0 else c["h"]) - line[j]) <= 0 and (not pa_entry or confirms(c, today[j - 1], d)):
+            return j
+    return None
+
+
+def _orb(today: list, before: list, vwap: list, vol_mult: float) -> list:
+    """[{i: signal candle, d, n: entry candle, price, cross: the candle whose far end is the stop}]. The first 15 minutes' colour picks the side."""
+    first = [c for c in today if ds._minute(c) < ORB_END]
+    if not first or first[-1]["c"] == first[0]["o"]:
+        return []
+    d = 1 if first[-1]["c"] > first[0]["o"] else -1
+    level = max(c["h"] for c in first) if d > 0 else min(c["l"] for c in first)
+    end = lambda c, side: c["h" if side > 0 else "l"]                    # the candle's far end that way
+    past = lambda c, mark, side: c["o"] if side * (c["o"] - mark) > 0 else mark      # fill of a stop order at mark
+    shown = before[-20:]
+    vols = [c.get("fv", c.get("v")) or 0 for c in shown + today]         # an index has its future's volume as "fv"
+
+    def busy(i: int) -> bool:
+        last = vols[max(0, len(shown) + i - 20):len(shown) + i]
+        return vol_mult <= 0 or (sum(last) > 0 and vols[len(shown) + i] >= vol_mult * sum(last) / len(last))
+
+    out = []
+    for i in range(len(first), len(today)):
+        if not (d * (today[i]["c"] - level) > 0 >= d * (today[i - 1]["c"] - level) and busy(i)):
+            continue
+        pull = None                                                      # the pullback candle waiting to be crossed
+        for j in range(i + 1, min(i + 1 + RETEST_WAIT, len(today))):
+            c = today[j]
+            if pull is not None and d * (end(c, d) - end(today[pull], d)) > 0:
+                out.append({"i": pull, "d": d, "n": j, "price": past(c, end(today[pull], d), d), "cross": i})
+                break
+            if d * (c["c"] - level) <= 0:                                # the breakout failed: the other side
+                if d * (c["c"] - vwap[j]) < 0:
+                    mark = end(c, -d)
+                    for k in range(j + 1, min(j + 1 + BREAK_WAIT, len(today))):
+                        if -d * (end(today[k], -d) - mark) > 0:
+                            out.append({"i": j, "d": -d, "n": k, "price": past(today[k], mark, -d), "cross": j})
+                            break
+                        if d * (today[k]["c"] - level) > 0:
+                            break
+                break
+            if d * (end(c, d) - end(today[j - 1], d)) < 0:               # a lower high (higher low): the swing is forming
+                pull = j if d * (c["c"] - vwap[j]) > 0 else None
+    return out
+
+
+def _smc_drawing(sweep: dict, d: int, bars: list, entry: int) -> list:
+    """What the charts draw for one setup that gave an entry: the sweep (a dot), the broken structure level, the fair value gap and the OTE zone."""
+    size = d * (sweep["peak"] - sweep["x"])
+    box = lambda label, a, b, start, end, dashed: {"kind": "fvg", "label": label, "dir": d, "from": bars[start]["t"], "to": bars[end]["t"], "top": max(a, b), "bottom": min(a, b), "dashed": dashed}
+    near, far, formed = sweep["fvg"]
+    return [{"kind": "sweep", "dir": d, "t": bars[sweep["i"]]["t"]},
+            box("BOS", sweep["level"], sweep["level"], sweep["i"], sweep["bos"], False),
+            box("FVG", near, far, formed, entry, True),
+            box("OTE", sweep["peak"] - d * OTE_FROM * size, sweep["peak"] - d * OTE_TO * size, sweep["bos"], entry, False)]
+
+
+def _smc(today, before, drawings: dict = None) -> list:
+    """[(index, direction, sweep extreme)]. `drawings` (a dict to fill): {(index, direction): what the chart draws for that signal}."""
+    bars = before[-75:] + today
+    first = len(bars) - len(today)
+    prev_day = before[-75:]
+    out = []
+    for d in (1, -1):
+        low, high = ("l", "h") if d > 0 else ("h", "l")
+        swept_side, broken_side = ds.swings(bars, low), ds.swings(bars, high)
+        yesterday = (min if d > 0 else max)(c[low] for c in prev_day) if prev_day else None
+        sweep = None                                             # {x: the sweep's extreme, i, level: the swing to break, bos, gap, peak}
+        for i in range(first, len(bars)):
+            c = bars[i]
+            if sweep and d * (c[low] - sweep["x"]) < 0:
+                sweep = None                                     # taken out again: that sweep is spent
+            if sweep and sweep["bos"] is not None:
+                if sweep["gap"] is not None:
+                    size = d * (sweep["peak"] - sweep["x"])
+                    depth = d * (sweep["peak"] - c[low])
+                    if (i > sweep["bos"] and d * (c[low] - sweep["gap"]) <= 0 and depth >= OTE_FROM * size
+                            and d * (c["c"] - (sweep["peak"] - d * OTE_TO * size)) >= 0 and d * (c["c"] - c["o"]) > 0):
+                        out.append((i - first, d, sweep["x"]))
+                        if drawings is not None:
+                            drawings[(i - first, d)] = _smc_drawing(sweep, d, bars, i)
+                        sweep = None
+                        continue
+                if d * (c[high] - sweep["peak"]) > 0:
+                    sweep["peak"] = c[high]
+                if sweep["gap"] is None and i >= 2 and i - 2 >= sweep["i"] and d * (c[low] - bars[i - 2][high]) > 0:
+                    sweep["gap"] = c[low]                        # the near edge of the fair value gap
+                    sweep["fvg"] = (c[low], bars[i - 2][high], i - 2)
+                continue
+            if sweep:
+                if d * (c["c"] - sweep["level"]) > 0:            # break of structure
+                    gaps = [(bars[j][low], bars[j - 2][high], j - 2) for j in range(sweep["i"] + 2, i + 1) if d * (bars[j][low] - bars[j - 2][high]) > 0]
+                    sweep.update(bos=i, peak=c[high], gap=gaps[-1][0] if gaps else None, fvg=gaps[-1] if gaps else None)
+                    continue
+            known = [p for j, p in swept_side if j + 2 < i]
+            marks = known[-1:] + ([yesterday] if yesterday is not None else [])
+            taken = [m for m in marks if d * (c[low] - m) < 0 < d * (c["c"] - m)]
+            tops = [p for j, p in broken_side if j + 2 < i]
+            if taken and tops and d * (tops[-1] - c["c"]) > 0:
+                sweep = {"x": c[low], "i": i, "level": tops[-1], "bos": None, "gap": None, "peak": None}
+    return sorted(out)
+
+
+def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool = True, retest: bool = True, max_away: float = 0.0, skip_shapes: bool = True, vol: float = 1.5) -> tuple:
+    """([{t, i, d, stop (None: VWAP), t1, target}], VWAP per candle), oldest first."""
+    if not today or not before:
+        return [], []
+    day = lambda c: dt.datetime.fromtimestamp(c["t"], ds._IST).date()
+    prev = [c for c in before if day(c) == day(before[-1])]
+    lv = pivot_levels(prev)
+    vwap = [x[0] for x in ds.lines(today, weighted, 1.0)]
+    if key == "r_orb" and len(today) > 1 and today[1]["t"] - today[0]["t"] > 900:          # candles longer than 15 minutes have no first 15 minutes
+        return [], vwap
+    drawings: dict = {}
+    orb = {(x["i"], x["d"]): x for x in _orb(today, before, vwap, vol)} if key == "r_orb" else {}
+    found = [(i, d, None) for i, d in sorted(orb)] if key == "r_orb" else _smc(today, before, drawings) if key == "r_smc" else [(i, d, None) for i, d in _breakouts(key, today, prev, lv, vwap, pa_entry)]
+    if key == "r_cpr" and retest and not _gap(today, prev, lv):          # a gap day's entry is a retest already
+        waited = {(_retest(today, i, d, lv, vwap, pa_entry), d) for i, d, _ in found}
+        found = [(j, d, None) for j, d in sorted(x for x in waited if x[0] is not None)]
+    crossed = {(i, d): i for i, d, _ in found}                           # r_pivot: the candle that crossed VWAP, for each signal
+    if key == "r_pivot" and retest:
+        crossed = {(j, d): i for i, d, _ in found if (j := _line_retest(today, i, d, vwap, pa_entry)) is not None}
+        found = [(j, d, None) for j, d in sorted(crossed)]
+    if key == "r_cpr" and max_away > 0:                                  # no chasing: the close must still be near both lines
+        found = [(i, d, stop) for i, d, stop in found
+                 if max(d * (today[i]["c"] - lv["TC" if d > 0 else "BC"]), d * (today[i]["c"] - vwap[i])) <= max_away]
+    if key == "r_cpr" and skip_shapes:                                   # no entry off a doji, hammer or inverted hammer
+        found = [(i, d, stop) for i, d, stop in found if not undecided(today[i])]
+    out = []
+    for i, d, stop in found:
+        if pa_entry and i and key != "r_orb" and not confirms(today[i], today[i - 1], d):
+            continue
+        r1, r2 = (lv["R1"], lv["R2"]) if d > 0 else (lv["S1"], lv["S2"])
+        out.append({"t": today[i]["t"], "i": i, "d": d, "stop": stop, "r1": r1, "r2": r2, "full": key == "r_cpr", "at_close": key == "r_cpr", "opened_past": d * (today[0]["o"] - r1) >= 0})
+        if (i, d) in drawings:
+            out[-1]["zones"] = drawings[(i, d)]
+        if (i, d) in orb:
+            out[-1].update(n=orb[(i, d)]["n"], price=orb[(i, d)]["price"])
+        if key in ("r_pivot", "r_orb"):                                  # the stop: a close beyond the far end of the crossover candle
+            out[-1]["close_level"] = today[orb[(i, d)]["cross"] if key == "r_orb" else crossed[(i, d)]]["l" if d > 0 else "h"]
+    return out, vwap
+
+
+def breakout_entry(sig: dict, today: list, vwap: list):
+    """The same signal entered only once a later candle crosses the signal candle's high (PE: its low), at that level, or at the open when a candle
+    opens past it. None: not crossed within BREAK_WAIT candles, or a candle opened and closed back across VWAP first."""
+    d, i = sig["d"], sig["i"]
+    level = today[i]["h" if d > 0 else "l"]
+    for j in range(i + 1, min(i + 1 + BREAK_WAIT, len(today))):
+        c = today[j]
+        if d * ((c["h"] if d > 0 else c["l"]) - level) > 0:
+            return {**sig, "at_close": False, "n": j, "price": c["o"] if d * (c["o"] - level) > 0 else level}
+        if beyond(c, vwap[j], -d):
+            return None
+    return None
+
+
+def targets(sig: dict, entry: float, half: bool) -> tuple:
+    """(target 1 or None, final target or None)."""
+    d, r1, r2 = sig["d"], sig["r1"], sig["r2"]
+    ahead = lambda x: x if d * (x - entry) > 0 else None
+    if sig["opened_past"] or ahead(r1) is None:
+        return None, ahead(r2)
+    return (r1, ahead(r2)) if half else (None, r1)
+
+
+def walk(sig: dict, today: list, vwap: list, stop, t1, target, trail: bool, pa_exit: bool, exit_min: int = ds.EXIT_MIN, lock=None) -> dict:
+    """The trade from the signal candle's close (at_close) or the next candle's open. stop None: out when a candle closes beyond the signal's close_level, or back across VWAP without one."""
+    d, n, at_close = sig["d"], sig.get("n", sig["i"] + 1), bool(sig.get("at_close"))
+    entry = today[sig["i"]]["c"] if at_close else sig.get("price", today[n]["o"])
+    entry_t = today[sig["i"]]["t"] + (today[1]["t"] - today[0]["t"] if len(today) > 1 else 300) if at_close else today[n]["t"]
+    cur, banked, share, half_t, out = stop, 0.0, 1.0, None, None
+    for j in range(n, len(today)):
+        c = today[j]
+        if ds._minute(c) >= exit_min:
+            late = ds._minute(c) > exit_min and j > n
+            out = (today[j - 1]["c"], today[j - 1], "15:15") if late else (c["o"], c, "15:15")
+            break
+        best, worst = (c["h"], c["l"]) if d > 0 else (c["l"], c["h"])
+        if cur is not None and d * (worst - cur) <= 0:           # a price stop, on a touch, before any target of the same candle
+            out = (c["o"] if d * (c["o"] - cur) <= 0 and not (j == n and "price" in sig) else cur, c, "SL" if cur == stop else "Locked points" if cur == lock else "Trail stop")
+            break
+        if t1 is not None and half_t is None and d * (best - t1) >= 0:
+            banked, share, half_t = 0.5 * d * (t1 - entry), 0.5, c["t"]
+            if target is None:                                   # no second target: the rest runs with the stop at the entry
+                cur = entry if cur is None or d * (entry - cur) > 0 else cur
+        if target is not None and d * (best - target) >= 0:
+            out = (c["o"] if d * (c["o"] - target) >= 0 else target, c, "Target")
+            break
+        if lock is not None and d * (best - lock) >= 0 and (cur is None or d * (lock - cur) > 0):
+            cur = lock                                           # the fixed points are reached: from here a reversal exits with them
+            if d * (c["c"] - lock) < 0:                          # it already turned back inside this candle
+                out = (lock, c, "Locked points")
+                break
+        if stop is None and (beyond(c, vwap[j], -d) if sig.get("full") else d * (c["c"] - sig.get("close_level", vwap[j])) < 0):
+            out = (c["c"], c, "SL (close)")
+            break
+        if pa_exit and (at_close or j > n) and engulfs(c, today[j - 1], -d):
+            out = (c["c"], c, "Candle exit")
+            break
+        if half_t == c["t"] and (cur is None or d * (entry - cur) > 0):
+            cur = entry                                          # after Target 1 the rest does not give the profit back
+        if trail and j - n >= 2:                                 # a new higher low (lower high) confirmed by this candle
+            side = "l" if d > 0 else "h"
+            mid = today[j - 1][side]
+            if d * (mid - today[j - 2][side]) < 0 and d * (mid - c[side]) < 0 and (cur is None or d * (mid - cur) > 0):
+                cur = mid
+    if out is None:
+        out = (today[-1]["c"], today[-1], "end of data")
+    price, at, why = out
+    return {"entry_t": entry_t, "entry": entry, "exit_t": max(at["t"], entry_t), "exit": price, "why": why, "stop": cur if cur is not None else sig.get("close_level", vwap[sig["i"]]),
+            "t1_t": half_t, "points": banked + share * d * (price - entry)}

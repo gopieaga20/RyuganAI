@@ -33,7 +33,25 @@ const OWN = {
   fib: [num('fib_leg', 'Smallest swing (points)', 0, 5000, 1), num('fib_buffer', 'Stop buffer', 0, 500, 0.5), tick('fib_one_side', 'One side at a time')],
 };
 
-export const fieldsFor = strategy => [...COMMON, ...(String(strategy).startsWith('doc_') ? DOC : OWN[strategy] || [])];
+const MINE = [
+  pick('tf', 'Signal candles', [[1, '1 minute'], [3, '3 minutes'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour']]),
+  pick('stop_mode', 'Stop-loss', [['rule', "Strategy's rule"], ['points', 'Fixed points']]),
+  num('stop_pts', 'Stop (points)', 1, 2000, 0.5),
+  pick('target_mode', 'Target', [['rule', 'R1 / R2 (S1 / S2)'], ['points', 'Fixed points'], ['lock', 'Fixed points + R1 / R2 (locks the points)']]),
+  num('target_pts', 'Target (points)', 1, 5000, 0.5),
+  tick('own_half', 'Half at R1 / S1, the rest to R2 / S2'),
+  tick('own_trail', 'Trailing stop-loss'),
+  num('own_max_away', 'Skip if farther from CPR / VWAP than (points, 0 = off)', 0, 5000, 0.5),
+  tick('own_retest', 'Wait for retracement'),
+  tick('own_skip_shapes', 'Skip a doji, hammer or inverted hammer signal candle'),
+  tick('own_break', 'Enter when the signal candle high / low is crossed'),
+  num('own_vol', 'Breakout volume at least (× the 20-candle average, 0 = off)', 0, 20, 0.1),
+  tick('own_pa_entry', 'Price action entry candle'),
+  tick('own_pa_exit', 'Exit on an opposite engulfing candle'),
+];
+
+export const fieldsFor = strategy => String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : f.key !== 'own_vol'))
+  .map(f => f.key === 'target_mode' && !['r_cpr', 'r_pivot', 'r_orb'].includes(strategy) ? { ...f, options: f.options.filter(o => o[0] !== 'lock') } : f) : [...COMMON, ...(String(strategy).startsWith('doc_') ? DOC : OWN[strategy] || [])];
 
 /** The value each field shows: the strategy's own setting, else the backend's default. */
 export function fieldValue(field, settings, defaults) {
