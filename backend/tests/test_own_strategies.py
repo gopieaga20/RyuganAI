@@ -231,3 +231,39 @@ def test_s5_breaks_retraces_and_enters_on_the_candles_high():
     held = today[:4] + [c(20, 1014, 1019, 1009, 1017)] + today[5:]                                      # the pivots here: the level is 1010
     (s,), _ = own.signals("r_cprorb", held, PREV, False, pa_entry=False)
     assert (s["d"], s["close_level"]) == (1, 1003)
+
+
+def test_s6_holds_a_line_from_above_and_aims_at_the_next_two(monkeypatch):
+    monkeypatch.setattr(own, "formed", lambda *a: True)
+    lv = own.pivot_levels(PREV)                                        # CPR 1000, R1 1050, R2 1100, R3 1150
+    today = [c(0, 1060, 1070, 1055, 1065), c(5, 1052, 1064, 1048, 1062), c(10, 1062, 1072, 1060, 1070)]     # down to R1, green above it, then its high crossed
+    assert own._levels(today, lv, False) == [{"i": 1, "d": 1, "n": 2, "price": 1064, "cross": 1, "level": 1050, "r1": 1100, "r2": 1150}]
+    (s,), _ = own.signals("r_levels", today, PREV, False, pa_entry=False)
+    assert (s["d"], s["close_level"], s["r1"], s["r2"]) == (1, 1050, 1100, 1150)
+    red = [today[0], c(5, 1063, 1064, 1048, 1052), today[2]]
+    assert own._levels(red, lv, False) == []
+    lost = [today[0], today[1], c(10, 1060, 1062, 1040, 1045)]         # closed back under the line before the high was crossed
+    assert own._levels(lost, lv, False) == []
+    assert own.targets({"d": 1, "r1": None, "r2": None, "opened_past": False}, 1200, True) == (None, None)
+
+
+def test_s6_reversal_from_s1_does_not_need_price_to_come_from_above(monkeypatch):
+    monkeypatch.setattr(own, "formed", lambda *a: True)
+    lv = own.pivot_levels(PREV)                                        # S1 950
+    today = [c(0, 960, 962, 948, 949), c(5, 949, 965, 947, 960), c(10, 960, 970, 958, 968)]     # sitting on S1, then a green candle off it
+    (s,) = own._levels(today, lv, False)
+    assert (s["i"], s["d"], s["level"], s["price"]) == (1, 1, 950, 965)
+    up = [c(0, 1040, 1052, 1038, 1051), c(5, 1051, 1053, 1035, 1040), c(10, 1040, 1042, 1030, 1032)]     # the PE mirror off R1 1050
+    (s,) = own._levels(up, lv, False)
+    assert (s["i"], s["d"], s["level"]) == (1, -1, 1050)
+
+
+def test_s6_needs_a_swing_low_then_high_and_a_higher_low():
+    lows = [110, 108, 100, 106, 112, 118, 114, 108, 105, 107]            # swing low 100, swing high, then a dip that holds at 105
+    bars = [c(i * 5, x, x + 4, x, x + 2) for i, x in enumerate(lows)]
+    assert own.formed(bars, 9, 1) and not own.formed(bars, 9, -1)
+    assert not own.formed(bars, 4, 1)                                    # no swing high yet
+    broke = bars[:8] + [c(40, 99, 103, 98, 101), bars[9]]                # the dip went under the swing low
+    assert not own.formed(broke, 9, 1)
+    mirror = [c(i * 5, 300 - x, 300 - x, 296 - x, 298 - x) for i, x in enumerate(lows)]
+    assert own.formed(mirror, 9, -1)

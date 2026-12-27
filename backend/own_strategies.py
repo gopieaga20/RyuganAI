@@ -10,6 +10,14 @@ r_orb    first 15 minutes  the 9:15-9:30 candle's high (green: CE) or low (red: 
                            high / low. A close back inside first: the other side, on the failing candle's low / high.
 r_cprorb CPR + VWAP + 15m a close above the 9:15-9:30 high, the CPR top and VWAP, then price comes back to the broken level (the higher of that high and
                             the CPR top) and closes above it and VWAP; entry when that candle's high is crossed.
+                            Also (reverse): after the first 15 minutes, a green candle that turns up from S1 or S2 (PE: a red one from R1 or R2), entry on its
+                            high, stop beyond its low.
+r_levels CPR + S/R          lines: S3, S2, S1, the CPR bottom and top, R1, R2, R3. Price holds wholly above a line, comes down to it and a green candle closes
+                            above it again (a retest after a breakout, or a bounce off support); entry when that candle's high is crossed. The stop is a close
+                            back below that line; the targets are the next two lines above.
+                            A reversal from S1 / S2 (PE: R1 / R2) is looser: the green candle or the one before it reached the line, wherever price was
+                            earlier, and the candle closes above it (the first such candle).
+                            Every r_levels entry needs the day's swing structure first (formed): no CE while price is still making new lows.
 Stop: a candle CLOSES back across VWAP (r_pivot, r_orb, r_cprorb: beyond the far end of the breakout candle); r_cpr: a candle OPENS AND CLOSES back across it; r_smc: the sweep candle's low, on a touch.
 r_cpr only: a signal candle that closes farther than `max_away` from the CPR (its nearer edge) or from VWAP is skipped. Target "lock": the rule's targets, but
 once the fixed points are reached the stop moves there, so a reversal exits with them.
@@ -20,7 +28,8 @@ import datetime as dt
 import doc_strategies as ds
 
 NAMES = {"r_cpr": "S1. CPR + VWAP breakout", "r_pivot": "S2. VWAP + Pivot Points", "r_smc": "S3. SMC sweep + BOS + FVG + OTE", "r_orb": "S4. First 15 min high/low + VWAP",
-         "r_cprorb": "S5. CPR + VWAP + first 15 min"}
+         "r_cprorb": "S5. CPR + VWAP + first 15 min",
+         "r_levels": "S6. CPR + Support / Resistance"}
 ORB_END = 9 * 60 + 30
 BREAK_WAIT = 3
 RETEST_WAIT = 12                       # candles after the breakout in which the retracement must come
@@ -28,11 +37,12 @@ OTE_FROM, OTE_TO = 0.62, 0.79
 
 
 def pivot_levels(prev: list) -> dict:
-    """{P, TC, BC, R1, S1, R2, S2} of the previous session."""
+    """{P, TC, BC, R1, S1, R2, S2, R3, S3} of the previous session."""
     h, l, c = max(x["h"] for x in prev), min(x["l"] for x in prev), prev[-1]["c"]
     p = (h + l + c) / 3
     a = (h + l) / 2
-    return {"P": p, "TC": max(a, 2 * p - a), "BC": min(a, 2 * p - a), "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + h - l, "S2": p - (h - l)}
+    return {"P": p, "TC": max(a, 2 * p - a), "BC": min(a, 2 * p - a), "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + h - l, "S2": p - (h - l),
+            "R3": 2 * p + h - 2 * l, "S3": 2 * p - (2 * h - l)}
 
 
 def confirms(c: dict, prev: dict, d: int) -> bool:
@@ -198,6 +208,79 @@ def _cpr_orb(today: list, lv: dict, vwap: list, pa_entry: bool) -> list:
     return out
 
 
+LINES = ("S3", "S2", "S1", "BC", "TC", "R1", "R2", "R3")
+
+
+def formed(today: list, i: int, d: int) -> bool:
+    """CE: by candle i today has made a swing low and then a swing high, and every low since that high has held above that swing low (PE: the mirror).
+    A swing is a turn with two candles on each side."""
+    near, far = ("l", "h") if d > 0 else ("h", "l")
+    seen = today[:i + 1]
+    turns = ds.swings(seen, far)
+    if not turns:
+        return False
+    top = turns[-1][0]
+    before_it = [p for j, p in ds.swings(seen, near) if j < top]
+    return bool(before_it) and all(d * (c[near] - before_it[-1]) > 0 for c in seen[top:])
+
+
+def _levels(today: list, lv: dict, pa_entry: bool) -> list:
+    """r_levels, in _orb's shape, with the line that was held ("level") and the next two lines beyond the entry ("r1", "r2"; None past the last one)."""
+    found = {}
+    for name in LINES:
+        line = lv[name]
+        for d in (1, -1):
+            near, far = ("l", "h") if d > 0 else ("h", "l")
+            for i in range(1, len(today)):
+                c, b = today[i], today[i - 1]
+                reached = lambda x: d * (x[near] - line) <= 0
+                turned = lambda x: d * (x["c"] - line) > 0 and d * (x["c"] - x["o"]) > 0
+                if name in (("S1", "S2") if d > 0 else ("R1", "R2")):          # a reversal off support (PE: resistance)
+                    held = turned(c) and (reached(c) or reached(b)) and not (turned(b) and reached(b))
+                else:                                                          # price was wholly beyond the line and came back to it
+                    held = turned(c) and reached(c) and not reached(b)
+                if not held or not formed(today, i, d):
+                    continue
+                if pa_entry and not confirms(c, b, d):
+                    continue
+                for j in range(i + 1, min(i + 1 + BREAK_WAIT, len(today))):
+                    k = today[j]
+                    if d * (k[far] - c[far]) > 0:
+                        price = k["o"] if d * (k["o"] - c[far]) > 0 else c[far]
+                        cpr = ("TC", "BC") if name in ("TC", "BC") else ()           # the CPR's other line is not a target of its own
+                        ahead = sorted((lv[x] for x in LINES if x not in cpr and d * (lv[x] - price) > 0), key=lambda x: d * x)
+                        r1, r2 = (ahead + [None, None])[:2]
+                        found[(i, d)] = {"i": i, "d": d, "n": j, "price": price, "cross": i, "level": line, "r1": r1, "r2": r2}
+                        break
+                    if d * (k["c"] - line) <= 0:
+                        break
+    return [found[x] for x in sorted(found)]
+
+
+def _reversal(today: list, lv: dict, pa_entry: bool) -> list:
+    """r_cprorb's second entry, in _orb's shape: after the first 15 minutes, a candle comes to S1 / S2 from above and closes back above it, green (PE: R1 / R2,
+    red); entry when its far end is crossed. The stop is beyond that candle ("cross")."""
+    start = sum(1 for c in today if ds._minute(c) < ORB_END)
+    found = {}
+    for d in (1, -1):
+        near, far = ("l", "h") if d > 0 else ("h", "l")
+        for line in (lv["S1"], lv["S2"]) if d > 0 else (lv["R1"], lv["R2"]):
+            for i in range(max(start, 1), len(today)):
+                c, b = today[i], today[i - 1]
+                if not (d * (b["c"] - line) > 0 >= d * (c[near] - line) and d * (c["c"] - line) > 0 and d * (c["c"] - c["o"]) > 0):
+                    continue
+                if pa_entry and not confirms(c, b, d):
+                    continue
+                for j in range(i + 1, min(i + 1 + BREAK_WAIT, len(today))):
+                    k = today[j]
+                    if d * (k[far] - c[far]) > 0:
+                        found[(i, d)] = {"i": i, "d": d, "n": j, "price": k["o"] if d * (k["o"] - c[far]) > 0 else c[far], "cross": i}
+                        break
+                    if d * (k["c"] - line) <= 0:
+                        break
+    return [found[x] for x in sorted(found)]
+
+
 def _smc_drawing(sweep: dict, d: int, bars: list, entry: int) -> list:
     """What the charts draw for one setup that gave an entry: the sweep (a dot), the broken structure level, the fair value gap and the OTE zone."""
     size = d * (sweep["peak"] - sweep["x"])
@@ -255,7 +338,7 @@ def _smc(today, before, drawings: dict = None) -> list:
     return sorted(out)
 
 
-def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool = True, retest: bool = True, max_away: float = 0.0, skip_shapes: bool = True, vol: float = 1.5, colour: bool = True, body: bool = True) -> tuple:
+def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool = True, retest: bool = True, max_away: float = 0.0, skip_shapes: bool = True, vol: float = 1.5, colour: bool = True, body: bool = True, reverse: bool = True) -> tuple:
     """([{t, i, d, stop (None: VWAP), t1, target}], VWAP per candle), oldest first."""
     if not today or not before:
         return [], []
@@ -263,13 +346,16 @@ def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool 
     prev = [c for c in before if day(c) == day(before[-1])]
     lv = pivot_levels(prev)
     vwap = [x[0] for x in ds.lines(today, weighted, 1.0)]
-    opening = key in ("r_orb", "r_cprorb")                                 # built on the first 15 minutes, with their own entry candle
+    opening = key in ("r_orb", "r_cprorb")                                 # built on the first 15 minutes
+    own_entry = opening or key == "r_levels"                               # these say themselves which candle is crossed, and at what price
     if opening and len(today) > 1 and today[1]["t"] - today[0]["t"] > 900:          # candles longer than 15 minutes have no first 15 minutes
         return [], vwap
     drawings: dict = {}
-    made = _orb(today, before, vwap, vol, colour) if key == "r_orb" else _cpr_orb(today, lv, vwap, pa_entry) if key == "r_cprorb" else []
+    made = _orb(today, before, vwap, vol, colour) if key == "r_orb" else _cpr_orb(today, lv, vwap, pa_entry) if key == "r_cprorb" else _levels(today, lv, pa_entry) if key == "r_levels" else []
+    if key == "r_cprorb" and reverse:                                    # a breakout on the same candle wins
+        made = _reversal(today, lv, pa_entry) + made
     orb = {(x["i"], x["d"]): x for x in made}
-    found = [(i, d, None) for i, d in sorted(orb)] if opening else _smc(today, before, drawings) if key == "r_smc" else [(i, d, None) for i, d in _breakouts(key, today, prev, lv, vwap, pa_entry)]
+    found = [(i, d, None) for i, d in sorted(orb)] if own_entry else _smc(today, before, drawings) if key == "r_smc" else [(i, d, None) for i, d in _breakouts(key, today, prev, lv, vwap, pa_entry)]
     if key == "r_cpr" and retest and not _gap(today, prev, lv):          # a gap day's entry is a retest already
         waited = {(_retest(today, i, d, lv, vwap, pa_entry), d) for i, d, _ in found}
         found = [(j, d, None) for j, d in sorted(x for x in waited if x[0] is not None)]
@@ -286,7 +372,7 @@ def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool 
         found = [(i, d, stop) for i, d, stop in found if solid(today[i], vwap[i], d)]
     out = []
     for i, d, stop in found:
-        if pa_entry and i and not opening and not confirms(today[i], today[i - 1], d):
+        if pa_entry and i and not own_entry and not confirms(today[i], today[i - 1], d):
             continue
         r1, r2 = (lv["R1"], lv["R2"]) if d > 0 else (lv["S1"], lv["S2"])
         out.append({"t": today[i]["t"], "i": i, "d": d, "stop": stop, "r1": r1, "r2": r2, "full": key == "r_cpr", "at_close": key == "r_cpr", "opened_past": d * (today[0]["o"] - r1) >= 0})
@@ -296,6 +382,9 @@ def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool 
             out[-1].update(n=orb[(i, d)]["n"], price=orb[(i, d)]["price"], cross=orb[(i, d)]["cross"])
         if key == "r_pivot" or opening:                                  # the stop: a close beyond the far end of the crossover candle
             out[-1]["close_level"] = today[orb[(i, d)]["cross"] if opening else crossed[(i, d)]]["l" if d > 0 else "h"]
+        if key == "r_levels":                                            # the stop: a close back across the line; the targets: the lines ahead
+            x = orb[(i, d)]
+            out[-1].update(n=x["n"], price=x["price"], close_level=x["level"], r1=x["r1"], r2=x["r2"], opened_past=False)
     return out, vwap
 
 
@@ -316,7 +405,7 @@ def breakout_entry(sig: dict, today: list, vwap: list):
 def targets(sig: dict, entry: float, half: bool) -> tuple:
     """(target 1 or None, final target or None)."""
     d, r1, r2 = sig["d"], sig["r1"], sig["r2"]
-    ahead = lambda x: x if d * (x - entry) > 0 else None
+    ahead = lambda x: x if x is not None and d * (x - entry) > 0 else None
     if sig["opened_past"] or ahead(r1) is None:
         return None, ahead(r2)
     return (r1, ahead(r2)) if half else (None, r1)

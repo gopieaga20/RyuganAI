@@ -190,6 +190,7 @@ class Settings:
     own_retest: bool = True           # r_cpr: after the breakout, wait for price to come back to the line
     own_skip_shapes: bool = True      # r_cpr: no entry off a doji, hammer or inverted hammer
     own_vol: float = 1.5              # r_orb: the breakout candle's volume against the 20 before it (0: not checked)
+    own_reverse: bool = True          # r_cprorb: also enter on a turn from S1 / S2 (CE) or R1 / R2 (PE)
     own_body: bool = True             # r_pivot: the signal candle is green with open and close above VWAP (CE), red and below (PE)
     own_colour: bool = True           # r_orb: no CE off a red signal candle, no PE off a green one
     own_sr_near: float = 30.0         # r_orb: no CE with an earlier swing high this close above the entry, no PE with a swing low below (0: off)
@@ -1010,7 +1011,7 @@ def doc_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
 def own_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lot: int, spread_pct: float, is_index: bool, zones: list = None) -> list:
     """One session of one of the owner's strategies (own_strategies.py), in the engine's trade shape. One position at a time, at most max_trades."""
     sigs, vwap = own_strategies.signals(cfg.strategy, today, before, und != cs.UNDERLYING, cfg.own_pa_entry, cfg.own_retest,
-                                       cfg.own_max_away * (scale(und, today[0]["o"], cfg) if today else 1.0), cfg.own_skip_shapes, 0.0 if und == "SENSEX" else cfg.own_vol, cfg.own_colour, cfg.own_body)      # no Sensex future to read volume from
+                                       cfg.own_max_away * (scale(und, today[0]["o"], cfg) if today else 1.0), cfg.own_skip_shapes, 0.0 if und == "SENSEX" else cfg.own_vol, cfg.own_colour, cfg.own_body, cfg.own_reverse)      # no Sensex future to read volume from
     ks = scale(und, today[0]["o"], cfg) if today else 1.0
     first_min, last_min = (int(t[:2]) * 60 + int(t[3:]) for t in (cfg.first_entry, cfg.last_signal))
     out, free_from = [], 0
@@ -1229,7 +1230,7 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb", "r_levels"] = "cpr"
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
     ema_buffer: float = Field(default=1.0, ge=0, le=500)
@@ -1250,6 +1251,7 @@ class BacktestReq(BaseModel):
     own_break: bool = True
     own_vol: float = Field(1.5, ge=0, le=20)
     own_body: bool = True
+    own_reverse: bool = True
     own_colour: bool = True
     own_sr_near: float = Field(30.0, ge=0, le=5000)
     own_pa_entry: bool = True
@@ -1409,8 +1411,8 @@ async def backtest(req: BacktestReq):
         raise HTTPException(status_code=422, detail="The rule's own stop and target are for VWAP + support / resistance.")
     if req.stop_mode == "sweep" and req.min_risk > req.max_risk:
         raise HTTPException(status_code=422, detail="The least stop must not be more than the widest stop.")
-    if req.target_mode == "lock" and req.strategy not in ("r_cpr", "r_pivot", "r_orb", "r_cprorb"):
-        raise HTTPException(status_code=422, detail="The fixed points + strategy target is for strategies S1, S2, S4 and S5 only.")
+    if req.target_mode == "lock" and req.strategy not in ("r_cpr", "r_pivot", "r_orb", "r_cprorb", "r_levels"):
+        raise HTTPException(status_code=422, detail="The fixed points + strategy target is for strategies S1, S2, S4, S5 and S6 only.")
     if req.strategy in ("r_orb", "r_cprorb") and req.tf > 15:
         raise HTTPException(status_code=422, detail="The first 15 minutes need candles of 15 minutes or less.")
     if req.start > req.end:

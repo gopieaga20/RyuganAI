@@ -48,6 +48,7 @@ const MINE = [
   tick('own_skip_shapes', 'Skip a doji, hammer or inverted hammer signal candle'),
   tick('own_break', 'Enter when the signal candle high / low is crossed'),
   num('own_vol', 'Breakout volume at least (× the 20-candle average, 0 = off)', 0, 20, 0.1),
+  tick('own_reverse', 'Also enter on a reversal from S1 / S2 (CE) or R1 / R2 (PE)'),
   tick('own_body', 'Signal candle: green, open and close above VWAP (CE); red, below (PE)'),
   tick('own_colour', 'Skip a red signal candle for CE, a green one for PE'),
   num('own_sr_near', 'Skip if earlier resistance (CE) / support (PE) is within (points, 0 = off)', 0, 5000, 0.5),
@@ -57,7 +58,8 @@ const MINE = [
 
 export const fieldsFor = strategy => String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : !['own_vol', 'own_colour', 'own_sr_near'].includes(f.key)))
   .filter(f => strategy === 'r_pivot' || f.key !== 'own_body')
-  .map(f => f.key === 'target_mode' && !['r_cpr', 'r_pivot', 'r_orb', 'r_cprorb'].includes(strategy) ? { ...f, options: f.options.filter(o => o[0] !== 'lock') } : f) : [...COMMON, ...(String(strategy).startsWith('doc_') ? DOC : OWN[strategy] || [])];
+  .filter(f => strategy === 'r_cprorb' || f.key !== 'own_reverse')
+  .map(f => f.key === 'target_mode' && !['r_cpr', 'r_pivot', 'r_orb', 'r_cprorb', 'r_levels'].includes(strategy) ? { ...f, options: f.options.filter(o => o[0] !== 'lock') } : f) : [...COMMON, ...(String(strategy).startsWith('doc_') ? DOC : OWN[strategy] || [])];
 
 export const UNITS = [['pct', '% of price (any symbol)'], ['pts', 'Nifty points (scaled for other symbols)']];
 const OWN_UNIT = [['own', 'Points of the symbol (set on the Backtest page)']];          // converting these needs a symbol's price
