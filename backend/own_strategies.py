@@ -1,6 +1,8 @@
 """The owner's intraday strategies (keys r_*). CE rules below; a PE is the mirror image. Targets: R1 then R2 (S1 then S2) of the previous session's
 floor pivots; a day that opens past R1 (S1), or an entry past it, aims at R2 (S2) only. A fixed-points stop or target replaces the rule's own.
 
+r_orbx   opening range     the longest complete range of the first 5 / 15 / 30 / 60 minutes is closed beyond by a buffer; in at the next open; stop 1.5 ATR
+                            (at least 0.3%); targets 1R and 2R. A failed break frees that side again.
 r_cpr    CPR + VWAP        a candle opens AND closes above both the CPR top and VWAP, then (retest) price comes back to that line and closes above it again.
                             On a gap day: the same candle, but only after price has come back to the pivot.
                             Every r_cpr entry signal candle opens and closes above the CPR top and VWAP.
@@ -29,8 +31,12 @@ import doc_strategies as ds
 
 NAMES = {"r_cpr": "S1. CPR + VWAP breakout", "r_pivot": "S2. VWAP + Pivot Points", "r_smc": "S3. SMC sweep + BOS + FVG + OTE", "r_orb": "S4. First 15 min high/low + VWAP",
          "r_cprorb": "S5. CPR + VWAP + first 15 min",
-         "r_levels": "S6. CPR + Support / Resistance"}
+         "r_levels": "S6. CPR + Support / Resistance",
+         "r_orbx": "S7. Opening range 5 / 15 / 30 / 60 min"}
 ORB_END = 9 * 60 + 30
+OPEN_MINUTE, ORB_STAGES = 9 * 60 + 15, (5, 15, 30, 60)                  # r_orbx: the opening ranges, in minutes
+FAILED_WITHIN, HELD_OUTSIDE = 5, 2                                      # r_orbx: a failed break, in candles
+ATR_LEN, ATR_STOP, MIN_STOP = 14, 1.5, 0.003                            # r_orbx: the stop, 1.5 ATR and at least 0.3% of price
 BREAK_WAIT = 3
 RETEST_WAIT = 12                       # candles after the breakout in which the retracement must come
 OTE_FROM, OTE_TO = 0.62, 0.79
@@ -43,6 +49,37 @@ def pivot_levels(prev: list) -> dict:
     a = (h + l) / 2
     return {"P": p, "TC": max(a, 2 * p - a), "BC": min(a, 2 * p - a), "R1": 2 * p - l, "S1": 2 * p - h, "R2": p + h - l, "S2": p - (h - l),
             "R3": 2 * p + h - 2 * l, "S3": 2 * p - (2 * h - l)}
+
+
+LINE_NAMES = ("S3", "S2", "S1", "BC", "TC", "R1", "R2", "R3")
+CPR_LINE, PIVOT_LINE, UP_LINE, DOWN_LINE, RANGE_LINE = "#a78bfa", "#fbbf24", "#4ade80", "#f87171", "#22d3ee"
+# the pivot lines each strategy's rules look at; R1 / R2 / S1 / S2 are also the targets of S1-S5
+DRAWN = {"r_cpr": ("TC", "BC", "P"), "r_pivot": ("P",), "r_smc": (), "r_orb": (), "r_cprorb": ("TC", "BC", "S1", "S2", "R1", "R2"), "r_levels": LINE_NAMES, "r_orbx": ()}
+TARGETS = ("r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb")
+
+
+def drawing(key: str, today: list, before: list, pivot_targets: bool = True) -> dict:
+    """What the backtest chart draws for one day of a strategy: only the lines its rules use. {own, vwap (draw VWAP), steps, lines}."""
+    out = {"own": True, "vwap": key not in ("r_levels", "r_orbx"), "steps": [], "lines": []}
+    if not today:
+        return out
+
+    def add(title: str, price: float, color: str, dashed: bool = False) -> None:
+        out["lines"].append({"title": title, "color": color, "dashed": dashed, "points": [{"t": c["t"], "v": round(price, 2)} for c in today]})
+
+    if before:
+        day = lambda c: dt.datetime.fromtimestamp(c["t"], ds._IST).date()
+        lv = pivot_levels([c for c in before if day(c) == day(before[-1])])
+        names = DRAWN[key] + (("R1", "R2", "S1", "S2") if pivot_targets and key in TARGETS else ())
+        for name in dict.fromkeys(names):
+            title = {"TC": "CPR top", "BC": "CPR bottom", "P": "Pivot"}.get(name, name)
+            color = CPR_LINE if name in ("TC", "BC") else PIVOT_LINE if name == "P" else UP_LINE if name[0] == "R" else DOWN_LINE
+            add(title, lv[name], color, name == "P")
+    first = [c for c in today if ds._minute(c) < ORB_END]
+    if key in ("r_orb", "r_cprorb") and first:
+        add("15m high", max(c["h"] for c in first), RANGE_LINE)
+        add("15m low", min(c["l"] for c in first), RANGE_LINE)
+    return out
 
 
 def confirms(c: dict, prev: dict, d: int) -> bool:
@@ -177,6 +214,49 @@ def _orb(today: list, before: list, vwap: list, vol_mult: float, colour: bool = 
     return out
 
 
+def _multi_orb(today: list, before: list, buffer_pct: float) -> list:
+    """r_orbx: [(index, direction, stop distance)]. The range is the longest of the first 5 / 15 / 30 / 60 minutes that is complete; a close beyond it by
+    the buffer (the larger of buffer_pct of price and a tenth of the ATR) signals. Each range signals once a side, again only after a failed break: a
+    close back inside within FAILED_WITHIN candles, before HELD_OUTSIDE closes in a row outside."""
+    if len(today) < 2:
+        return []
+    length = (today[1]["t"] - today[0]["t"]) // 60
+    bars = before[-ATR_LEN:] + today
+    first = len(bars) - len(today)
+    ranges = []                                                          # (minute it ends, high, low)
+    for minutes in ORB_STAGES:
+        inside = [c for c in today if ds._minute(c) < OPEN_MINUTE + minutes]
+        if minutes >= length and inside:
+            ranges.append((OPEN_MINUTE + minutes, max(c["h"] for c in inside), min(c["l"] for c in inside)))
+    out, live = [], {1: None, -1: None}                                  # live[d]: the break that used up that side of its range
+    for i in range(1, len(today)):
+        c, b = today[i], today[i - 1]
+        done = [r for r in ranges if ds._minute(c) >= r[0]]
+        if not done:
+            continue
+        end, high, low = done[-1]
+        window = range(max(1, first + i - ATR_LEN + 1), first + i + 1)
+        atr = sum(max(bars[j]["h"], bars[j - 1]["c"]) - min(bars[j]["l"], bars[j - 1]["c"]) for j in window) / len(window)
+        gap = max(c["c"] * buffer_pct / 100, atr * 0.1)
+        for d in (1, -1):
+            x = live[d]
+            if x and x["end"] == end:
+                if d * (c["c"] - x["level"]) > 0:
+                    x["outside"] += 1
+                else:
+                    if i - x["i"] <= FAILED_WITHIN and x["outside"] < HELD_OUTSIDE and low < c["c"] < high:
+                        live[d] = None
+                    else:
+                        x["outside"] = 0
+                continue
+            level = high if d > 0 else low
+            mark = level + d * gap
+            if d * (c["c"] - mark) > 0 >= d * (b["c"] - mark):
+                live[d] = {"end": end, "level": level, "i": i, "outside": 0}
+                out.append((i, d, max(atr * ATR_STOP, c["c"] * MIN_STOP)))
+    return sorted(out)
+
+
 def _cpr_orb(today: list, lv: dict, vwap: list, pa_entry: bool) -> list:
     """r_cprorb, in _orb's shape. A close goes beyond the first 15 minutes, the CPR and VWAP; price comes back to the broken level and holds; entry when that
     candle's far end is crossed. A close back inside the level ends the wait."""
@@ -208,7 +288,7 @@ def _cpr_orb(today: list, lv: dict, vwap: list, pa_entry: bool) -> list:
     return out
 
 
-LINES = ("S3", "S2", "S1", "BC", "TC", "R1", "R2", "R3")
+LINES = LINE_NAMES
 
 
 def formed(today: list, i: int, d: int) -> bool:
@@ -338,7 +418,7 @@ def _smc(today, before, drawings: dict = None) -> list:
     return sorted(out)
 
 
-def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool = True, retest: bool = True, max_away: float = 0.0, skip_shapes: bool = True, vol: float = 1.5, colour: bool = True, body: bool = True, reverse: bool = True) -> tuple:
+def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool = True, retest: bool = True, max_away: float = 0.0, skip_shapes: bool = True, vol: float = 1.5, colour: bool = True, body: bool = True, reverse: bool = True, buffer_pct: float = 0.2) -> tuple:
     """([{t, i, d, stop (None: VWAP), t1, target}], VWAP per candle), oldest first."""
     if not today or not before:
         return [], []
@@ -351,11 +431,12 @@ def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool 
     if opening and len(today) > 1 and today[1]["t"] - today[0]["t"] > 900:          # candles longer than 15 minutes have no first 15 minutes
         return [], vwap
     drawings: dict = {}
+    wide = {(i, d): risk for i, d, risk in _multi_orb(today, before, buffer_pct)} if key == "r_orbx" else {}
     made = _orb(today, before, vwap, vol, colour) if key == "r_orb" else _cpr_orb(today, lv, vwap, pa_entry) if key == "r_cprorb" else _levels(today, lv, pa_entry) if key == "r_levels" else []
     if key == "r_cprorb" and reverse:                                    # a breakout on the same candle wins
         made = _reversal(today, lv, pa_entry) + made
     orb = {(x["i"], x["d"]): x for x in made}
-    found = [(i, d, None) for i, d in sorted(orb)] if own_entry else _smc(today, before, drawings) if key == "r_smc" else [(i, d, None) for i, d in _breakouts(key, today, prev, lv, vwap, pa_entry)]
+    found = [(i, d, None) for i, d in sorted(wide)] if key == "r_orbx" else [(i, d, None) for i, d in sorted(orb)] if own_entry else _smc(today, before, drawings) if key == "r_smc" else [(i, d, None) for i, d in _breakouts(key, today, prev, lv, vwap, pa_entry)]
     if key == "r_cpr" and retest and not _gap(today, prev, lv):          # a gap day's entry is a retest already
         waited = {(_retest(today, i, d, lv, vwap, pa_entry), d) for i, d, _ in found}
         found = [(j, d, None) for j, d in sorted(x for x in waited if x[0] is not None)]
@@ -376,6 +457,9 @@ def signals(key: str, today: list, before: list, weighted: bool, pa_entry: bool 
             continue
         r1, r2 = (lv["R1"], lv["R2"]) if d > 0 else (lv["S1"], lv["S2"])
         out.append({"t": today[i]["t"], "i": i, "d": d, "stop": stop, "r1": r1, "r2": r2, "full": key == "r_cpr", "at_close": key == "r_cpr", "opened_past": d * (today[0]["o"] - r1) >= 0})
+        if (i, d) in wide:                                               # in at the next open; the stop on a touch; own_day sets 1R / 2R from it
+            price = today[i + 1]["o"] if i + 1 < len(today) else today[i]["c"]
+            out[-1].update(stop=price - d * wide[(i, d)], r1=price + d * wide[(i, d)], r2=price + 2 * d * wide[(i, d)], opened_past=False)
         if (i, d) in drawings:
             out[-1]["zones"] = drawings[(i, d)]
         if (i, d) in orb:

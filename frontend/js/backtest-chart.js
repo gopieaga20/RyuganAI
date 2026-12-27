@@ -56,12 +56,13 @@ export const BacktestChart = (() => {
     drawing.setSymbol(sym);
     const today = cs.filter(c => c.t >= (j.vwap[0]?.t ?? Infinity));
     const L = j.levels;
-    if (L && today.length) {
+    const own = !!j.explain?.own;                                    // the owner's strategies send their own lines
+    if (L && today.length && !own) {
       const lvl = (key, color, width, style, title) => line(color, width, style, title).setData(today.map(c => ({ time: T(c.t), value: L[key] })));
       lvl('top', 'rgba(167,139,250,.95)', 2, 0, 'CPR top'); lvl('bottom', 'rgba(167,139,250,.95)', 2, 0, 'CPR bottom'); lvl('pivot', 'rgba(251,191,36,.9)', 1, 2, 'Pivot');
       lvl('pdh', 'rgba(74,222,128,.8)', 1, 1, 'PDH'); lvl('pdl', 'rgba(248,113,113,.8)', 1, 1, 'PDL');
     }
-    line('#ff8a3d', 2, 0, 'VWAP', false).setData(j.vwap.map(x => ({ time: T(x.t), value: x.v })));
+    if (j.explain?.vwap !== false) line('#ff8a3d', 2, 0, 'VWAP', false).setData(j.vwap.map(x => ({ time: T(x.t), value: x.v })));
     zones.set(zoneBoxes(j.zones, cs.map(c => ({ ts: c.t * 1000 }))));
     if (j.ema) for (const [key, color, title] of [['fast', '#38bdf8', 'EMA 9'], ['slow', '#e879f9', 'EMA 21']]) {
       const s = line(color, 2, 0, title);
@@ -80,7 +81,7 @@ export const BacktestChart = (() => {
     }
     const steps = j.explain?.steps || [];
     const marks = steps.map(s => ({ time: s.t, position: 'inBar', shape: 'circle', color: STEP_COLOR[s.n] || '#facc15', text: s.n === 'x' ? '✕' : s.n }));
-    showSteps(steps, trades, !!j.explain);
+    showSteps(steps, trades, !!j.explain && !own);
     const d = tradeDrawing(trades, cs);
     for (const g of d.segments) line(g.color, 2, g.style, g.title).setData(cs.filter(c => c.t >= g.from && c.t <= g.to).map(c => ({ time: T(c.t), value: g.value })));
     for (const l of d.trendlines) line('#22d3ee', 2, 0, 'Trendline', false).setData(l.map(x => ({ time: T(x.time), value: x.value })));

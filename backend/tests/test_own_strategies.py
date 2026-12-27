@@ -267,3 +267,52 @@ def test_s6_needs_a_swing_low_then_high_and_a_higher_low():
     assert not own.formed(broke, 9, 1)
     mirror = [c(i * 5, 300 - x, 300 - x, 296 - x, 298 - x) for i, x in enumerate(lows)]
     assert own.formed(mirror, 9, -1)
+
+
+def _five(rows):
+    """5-minute candles of 6 January from 9:15: (open, high, low, close)."""
+    t0 = int(dt.datetime(2026, 1, 6, 9, 15, tzinfo=own.ds._IST).timestamp())
+    return [{"t": t0 + 300 * i, "o": o, "h": h, "l": l, "c": c, "v": 0} for i, (o, h, l, c) in enumerate(rows)]
+
+
+def test_s7_breaks_the_longest_complete_range_and_a_failed_break_frees_the_side():
+    today = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1018),
+                   (1018, 1019, 1000, 1004), (1004, 1025, 1003, 1022), (1022, 1030, 1020, 1028)])
+    got = own._multi_orb(today, [], 0.2)
+    # 9:30 closes over the 15-minute high (1010); 9:35 closes back inside (failed); 9:40 breaks it again
+    assert [(i, d) for i, d, _ in got] == [(3, 1), (5, 1), (6, 1)]          # 9:45: the 30-minute range takes over
+    assert all(risk >= today[i]["c"] * 0.003 for i, _, risk in got)
+
+
+def test_s7_one_signal_a_side_while_the_break_holds_and_none_inside_the_buffer():
+    held = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1018),
+                  (1018, 1022, 1015, 1019), (1019, 1021, 1014, 1016)])
+    assert [(i, d) for i, d, _ in own._multi_orb(held, [], 0.2)] == [(3, 1)]
+    near = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1012, 1001, 1011)])
+    assert own._multi_orb(near, [], 0.2) == []                          # 1011 is within 0.2% of the 1010 high
+
+
+def test_s7_runs_in_the_engine_with_targets_at_one_and_two_r():
+    day = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1019), (1019, 1200, 1018, 1180)])
+    before = [{**c, "t": c["t"] - 86400} for c in day]
+    cfg = cb.Settings(strategy="r_orbx", stop_mode="rule", target_mode="rule", own_pa_entry=False, own_pa_exit=False)
+    got = cb.own_day(cfg, "NIFTY", dt.date(2026, 1, 6), day, before, 1, 0.5, True)
+    assert "r_orbx" in own.NAMES and len(got) == 1
+    t = got[0]
+    assert t["entry"] == 1019 and t["why"] == "Target"
+    assert abs(t["t1"] - (t["entry"] + t["risk"])) < 0.02 and abs(t["target"] - (t["entry"] + 2 * t["risk"])) < 0.02
+
+
+def test_the_backtest_chart_draws_only_the_lines_a_strategy_uses():
+    day = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1018)])
+    before = [{**c, "t": c["t"] - 86400} for c in day]
+    names = lambda key, targets=True: [x["title"] for x in own.drawing(key, day, before, targets)["lines"]]
+    assert names("r_cpr") == ["CPR top", "CPR bottom", "Pivot", "R1", "R2", "S1", "S2"]
+    assert names("r_orb") == ["R1", "R2", "S1", "S2", "15m high", "15m low"]
+    assert names("r_orb", False) == ["15m high", "15m low"]
+    assert names("r_levels") == ["S3", "S2", "S1", "CPR bottom", "CPR top", "R1", "R2", "R3"]
+    assert names("r_orbx") == [] and own.drawing("r_orbx", day, before)["vwap"] is False
+    assert own.drawing("r_orb", day, before)["lines"][-2]["points"][0]["v"] == 1010
+    cfg = cb.Settings(strategy="r_orb")
+    got = cb.day_chart({"bars": before + day, "cfg": cfg, "weighted": False, "tf": 5, "levels": {}, "strategy": "r_orb", "und": "NIFTY"}, "2026-01-06")
+    assert got["explain"]["own"] and got["explain"]["lines"]
