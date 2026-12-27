@@ -115,14 +115,17 @@ def test_cpr_skips_a_candle_far_from_the_lines():
     assert at(0) == [1] and at(100) == [1] and at(50) == []                     # 60 above the CPR
 
 
-def test_locked_points_are_kept_on_a_reversal():
+def test_after_the_fixed_points_only_a_reversal_candle_ends_the_trade_before_target_1():
     today = [c(0, 1000, 1001, 999, 1000), c(5, 1000, 1025, 999, 1022), c(10, 1022, 1023, 1001, 1003), c(15, 1003, 1070, 1002, 1065)]
     sig = {"d": 1, "i": 0, "full": True, "at_close": True}
     run = lambda bars, lock: own.walk(sig, bars, [990.0] * len(bars), None, None, 1060, False, False, lock=lock)
-    assert (run(today, 1020)["why"], run(today, 1020)["points"]) == ("Locked points", 20)
+    assert (run(today, 1020)["why"], run(today, 1020)["points"]) == ("Target", 60)          # red, but above the low before: a bounce
+    turned = today[:2] + [c(10, 1022, 1023, 990, 996), today[3]]                              # red and below the low before
+    assert (run(turned, 1020)["why"], run(turned, 1020)["points"]) == ("Reversal after lock", -4)
     assert (run(today, None)["why"], run(today, None)["points"]) == ("Target", 60)
     assert run(today[:2] + [c(10, 1022, 1062, 1021, 1061)], 1020)["why"] == "Target"      # no reversal: on to the strategy's target
-    assert run([today[0], c(5, 1000, 1025, 999, 1010)], 1020)["points"] == 20             # turned back inside the same candle
+    half = own.walk(sig, today[:2] + [c(10, 1022, 1045, 1021, 1041), c(15, 1041, 1042, 1005, 1008)], [990.0] * 4, None, 1040, 1060, False, False, lock=1020)
+    assert (half["why"], half["points"]) == ("Locked points", 30)                             # half at Target 1 (+40), the rest at +20
 
 
 def test_a_doji_or_hammer_is_not_an_entry_candle():
@@ -275,27 +278,27 @@ def _five(rows):
     return [{"t": t0 + 300 * i, "o": o, "h": h, "l": l, "c": c, "v": 0} for i, (o, h, l, c) in enumerate(rows)]
 
 
-def test_s7_breaks_the_longest_complete_range_and_a_failed_break_frees_the_side():
+def test_s7_breaks_the_first_5_minute_candle_and_a_failed_break_frees_the_side():
     today = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1018),
                    (1018, 1019, 1000, 1004), (1004, 1025, 1003, 1022), (1022, 1030, 1020, 1028)])
-    got = own._multi_orb(today, [], 0.2)
-    # 9:30 closes over the 15-minute high (1010); 9:35 closes back inside (failed); 9:40 breaks it again
-    assert [(i, d) for i, d, _ in got] == [(3, 1), (5, 1), (6, 1)]          # 9:45: the 30-minute range takes over
+    got = own._five_orb(today, [], 0.2)
+    # 9:30 closes over the first candle's high (1010); 9:35 closes back inside (failed); 9:40 breaks it again
+    assert [(i, d) for i, d, _ in got] == [(3, 1), (5, 1)]                  # 9:45 holds outside: no new signal
     assert all(risk >= today[i]["c"] * 0.003 for i, _, risk in got)
 
 
 def test_s7_one_signal_a_side_while_the_break_holds_and_none_inside_the_buffer():
     held = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1018),
                   (1018, 1022, 1015, 1019), (1019, 1021, 1014, 1016)])
-    assert [(i, d) for i, d, _ in own._multi_orb(held, [], 0.2)] == [(3, 1)]
+    assert [(i, d) for i, d, _ in own._five_orb(held, [], 0.2)] == [(3, 1)]
     near = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1012, 1001, 1011)])
-    assert own._multi_orb(near, [], 0.2) == []                          # 1011 is within 0.2% of the 1010 high
+    assert own._five_orb(near, [], 0.2) == []                          # 1011 is within 0.2% of the 1010 high
 
 
 def test_s7_runs_in_the_engine_with_targets_at_one_and_two_r():
     day = _five([(1000, 1010, 990, 1005), (1005, 1008, 995, 1000), (1000, 1009, 996, 1002), (1002, 1020, 1001, 1019), (1019, 1200, 1018, 1180)])
     before = [{**c, "t": c["t"] - 86400} for c in day]
-    cfg = cb.Settings(strategy="r_orbx", stop_mode="rule", target_mode="rule", own_pa_entry=False, own_pa_exit=False)
+    cfg = cb.Settings(strategy="r_orbx", stop_mode="rule", target_mode="rule", own_retest=False, own_pa_entry=False, own_pa_exit=False)
     got = cb.own_day(cfg, "NIFTY", dt.date(2026, 1, 6), day, before, 1, 0.5, True)
     assert "r_orbx" in own.NAMES and len(got) == 1
     t = got[0]
@@ -311,8 +314,33 @@ def test_the_backtest_chart_draws_only_the_lines_a_strategy_uses():
     assert names("r_orb") == ["R1", "R2", "S1", "S2", "15m high", "15m low"]
     assert names("r_orb", False) == ["15m high", "15m low"]
     assert names("r_levels") == ["S3", "S2", "S1", "CPR bottom", "CPR top", "R1", "R2", "R3"]
-    assert names("r_orbx") == [] and own.drawing("r_orbx", day, before)["vwap"] is False
+    assert names("r_orbx") == ["ORB high", "ORB mid", "ORB low"] and own.drawing("r_orbx", day, before)["vwap"] is True
+    assert [x["points"][0]["v"] for x in own.drawing("r_orbx", day, before)["lines"]] == [1010, 1000, 990]
     assert own.drawing("r_orb", day, before)["lines"][-2]["points"][0]["v"] == 1010
     cfg = cb.Settings(strategy="r_orb")
     got = cb.day_chart({"bars": before + day, "cfg": cfg, "weighted": False, "tf": 5, "levels": {}, "strategy": "r_orb", "und": "NIFTY"}, "2026-01-06")
     assert got["explain"]["own"] and got["explain"]["lines"]
+
+
+def test_s7_enters_when_price_comes_back_inside_the_first_candle_across_vwap():
+    down = _five([(1000, 1010, 990, 1005), (1005, 1006, 980, 985), (985, 1006, 984, 1004), (1004, 1007, 1000, 1005)])
+    vwap = [x[0] for x in own.ds.lines(down, False, 1.0)]
+    assert [(i, d) for i, d, _ in own._five_orb(down, [], 0.2, vwap)] == [(1, -1), (2, 1)]      # the breakdown PE, then one CE back inside
+    assert [(i, d) for i, d, _ in own._five_orb(down, [], 0.2)] == [(1, -1)]
+    assert [(i, d) for i, d, _ in own._five_orb(down, [], 0.2, [2000] * 4)] == [(1, -1)]        # under VWAP: no CE
+
+
+def test_s7_enters_on_the_retracement_candles_high_after_the_line():
+    today = _five([(1000, 1010, 990, 1005), (1005, 1009, 1001, 1008), (1012, 1020, 1004, 1006), (1006, 1009, 1003, 1008), (1008, 1024, 1007, 1022)])
+    vwap = [995] * len(today)
+    assert [(j, d, n, price) for j, d, _, n, price in own._orb_pullback(today, [], vwap)] == [(2, 1, 4, 1020)]   # red at the line, then its high
+    assert own._orb_pullback(today[:4], [], vwap) == []                                       # its high not crossed yet
+    assert own._orb_pullback(today, [], [1007] * len(today)) == []                            # the red candle closed under VWAP
+
+
+def test_s7_back_inside_is_entered_on_that_candles_close():
+    today = _five([(1000, 1010, 990, 1005), (1005, 1006, 980, 985), (985, 1006, 984, 1004), (1004, 1007, 1000, 1005)])
+    before = [{**c, "t": c["t"] - 86400} for c in today]
+    got = own.signals("r_orbx", today, before, False, pa_entry=False)[0]
+    assert [(s["i"], s["d"], s["at_close"]) for s in got] == [(2, 1, True)]                   # no wait: the close back inside, above VWAP
+    assert got[0]["stop"] < 1004 < got[0]["r1"]

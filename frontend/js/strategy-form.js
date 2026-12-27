@@ -39,7 +39,7 @@ const MINE = [
   pick('tf', 'Signal candles', [[1, '1 minute'], [3, '3 minutes'], [5, '5 minutes'], [15, '15 minutes'], [60, '1 hour']]),
   pick('stop_mode', 'Stop-loss', [['rule', "Strategy's rule"], ['points', 'Fixed points']]),
   num('stop_pts', 'Stop (points)', 1, 2000, 0.5),
-  pick('target_mode', 'Target', [['rule', 'R1 / R2 (S1 / S2)'], ['points', 'Fixed points'], ['lock', 'Fixed points + R1 / R2 (locks the points)']]),
+  pick('target_mode', 'Target', [['rule', 'R1 / R2 (S1 / S2)'], ['points', 'Fixed points'], ['lock', 'Fixed points + R1 / R2 (reversal exit)']]),
   num('target_pts', 'Target (points)', 1, 5000, 0.5),
   tick('own_half', 'Half at R1 / S1, the rest to R2 / S2'),
   tick('own_trail', 'Trailing stop-loss'),
@@ -49,6 +49,7 @@ const MINE = [
   tick('own_break', 'Enter when the signal candle high / low is crossed'),
   num('own_vol', 'Breakout volume at least (× the 20-candle average, 0 = off)', 0, 20, 0.1),
   num('own_buffer', 'Breakout buffer (% of price)', 0, 5, 0.05),
+  tick('own_inside', 'Also enter when price comes back inside the first candle, across VWAP'),
   tick('own_reverse', 'Also enter on a reversal from S1 / S2 (CE) or R1 / R2 (PE)'),
   tick('own_body', 'Signal candle: green, open and close above VWAP (CE); red, below (PE)'),
   tick('own_colour', 'Skip a red signal candle for CE, a green one for PE'),
@@ -57,10 +58,10 @@ const MINE = [
   tick('own_pa_exit', 'Exit on an opposite engulfing candle'),
 ];
 
-export const fieldsFor = strategy => String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : !['own_vol', 'own_colour', 'own_sr_near'].includes(f.key)))
+export const fieldsFor = strategy => String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || (strategy === 'r_orbx' && f.key === 'own_retest') || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : !['own_vol', 'own_colour', 'own_sr_near'].includes(f.key)))
   .filter(f => strategy === 'r_pivot' || f.key !== 'own_body')
   .filter(f => strategy === 'r_cprorb' || f.key !== 'own_reverse')
-  .filter(f => strategy === 'r_orbx' || f.key !== 'own_buffer')
+  .filter(f => strategy === 'r_orbx' || !['own_buffer', 'own_inside'].includes(f.key))
   .map(f => f.key === 'target_mode' && !['r_cpr', 'r_pivot', 'r_orb', 'r_cprorb', 'r_levels', 'r_orbx'].includes(strategy) ? { ...f, options: f.options.filter(o => o[0] !== 'lock') } : f) : [...COMMON, ...(String(strategy).startsWith('doc_') ? DOC : OWN[strategy] || [])];
 
 export const UNITS = [['pct', '% of price (any symbol)'], ['pts', 'Nifty points (scaled for other symbols)']];
