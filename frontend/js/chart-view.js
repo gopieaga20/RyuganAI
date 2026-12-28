@@ -18,8 +18,9 @@ import { indicatorMarks } from './indicator-marks.js';
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
 export const CHART_OVERLAYS = [
-  { id: 'cpr',    label: 'CPR + pivot',       on: true },
-  { id: 'levels', label: 'R1/R2, S1/S2 + prev H/L', on: true },
+  { id: 'pivots', label: 'S2 S1 P R1 R2',     on: true },
+  { id: 'cpr',    label: 'CPR',               on: true },
+  { id: 'levels', label: 'Prev day H/L',      on: true },
   { id: 'vwap',   label: 'VWAP',              on: true },
   { id: 'ema',    label: 'EMA 9/21',          on: false },
   { id: 'ind',    label: 'Indicator signals', on: true },
@@ -131,7 +132,7 @@ export const ChartView = (() => {
     fill('top', o.cpr); fill('bottom', o.cpr); fill('pdh', o.levels); fill('pdl', o.levels);
     // one day's pivots only: today's, or in bar replay the day being replayed
     const day = !state.cpr ? null : replay.on && cs.length ? levelsOfDay(map.get(dayOf(cs[cs.length - 1]))?.levels) : state.cpr.today;
-    dayLines.draw(day, { pivot: o.cpr, levels: o.levels });
+    dayLines.draw(day, { pivot: o.pivots, levels: o.pivots });
     zoneLayer.set(o.trades && state.tf.intraday ? zoneBoxes(state.cpr?.zones, cs) : []);
     if (o.vwap && state.tf.intraday && cs.length) { const v = vwapIst(cs); lv.vwap.setData(cs.map((c, i) => (Number.isFinite(v[i]) ? { time: t(c), value: v[i] } : { time: t(c) }))); }
     else lv.vwap.setData([]);
