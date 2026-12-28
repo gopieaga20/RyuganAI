@@ -15,3 +15,12 @@ test('a watchlist holds a symbol however its spaces and suffix are written', asy
   assert.ok(inWatchlist(list, 'BANKNIFTY') && inWatchlist(list, 'hdfcbank') && inWatchlist(list, 'RELIANCE.NS') && inWatchlist(list, 'NIFTY 50'));
   assert.ok(!inWatchlist(list, 'TCS') && !inWatchlist([], 'TCS') && !inWatchlist(undefined, 'TCS'));
 });
+
+test('a symbol is added to an own list, never to the movers list the server replaces every morning', async () => {
+  const { ownSymbols, listToAddTo, MOVERS_LIST } = await import('../js/symbols.js');
+  const lists = { [MOVERS_LIST]: ['YESBANK'], Mine: ['TCS'], Other: ['ITC'] };
+  assert.deepEqual(ownSymbols(lists), ['TCS', 'ITC']);
+  assert.equal(listToAddTo(lists, 'Other'), 'Other');
+  assert.equal(listToAddTo(lists, MOVERS_LIST), 'Mine');
+  assert.equal(listToAddTo({ [MOVERS_LIST]: [] }, MOVERS_LIST), 'My watchlist');
+});

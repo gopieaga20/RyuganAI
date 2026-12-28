@@ -2,7 +2,7 @@
 
 import { DOM } from './dom-utils.js';
 import { getPrice, _toYahooSym } from './market-data.js';
-import { inWatchlist } from './symbols.js';
+import { inWatchlist, ownSymbols, listToAddTo } from './symbols.js';
 
 /* ═══════════════════════════════════════════
    MODULE: WATCHLIST MANAGER
@@ -76,13 +76,17 @@ export const WL = (() => {
 
     /** Call `fn` whenever the active list, or what is in it, changes. */
     onChange(fn) { listeners.push(fn); },
-    /** Is this symbol in the list that is showing? */
-    has(sym) { return inWatchlist(state.lists[state.active], sym); },
-    /** Add a symbol to the list that is showing (nothing happens when it is there). Returns that list's name. */
+    /** Every symbol in the user's own lists (not the server's movers list): the Option chain page offers them. */
+    symbols() { return ownSymbols(state.lists); },
+    /** Is this symbol in one of the user's own lists? */
+    has(sym) { return inWatchlist(ownSymbols(state.lists), sym); },
+    /** Add a symbol to the user's own list and show that list. The movers list is replaced every morning, so nothing is added to it. Returns the list's name. */
     add(sym) {
-      const name = state.active;
-      if (!state.lists[name]) state.lists[name] = [];
-      if (!inWatchlist(state.lists[name], sym)) { state.lists[name].push(String(sym).trim().toUpperCase()); save(); renderItems(); changed(); }
+      const name = listToAddTo(state.lists, state.active);
+      const list = (state.lists[name] ||= []);
+      if (!inWatchlist(list, sym)) list.push(String(sym).trim().toUpperCase());
+      state.active = name;
+      save(); renderSelect(); renderItems(); changed();
       return name;
     },
 

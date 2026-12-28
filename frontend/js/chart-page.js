@@ -75,10 +75,14 @@ function openPicker(open) {
 }
 
 /* ───────────── watchlist ───────────── */
-/** "Add to watchlist" shows only while this symbol is not in the list that is showing in the sidebar. */
+/** "Add to watchlist", or a tick when the symbol is in one of the user's own lists. */
 function drawWatch() {
   const b = $('ch-wl');
-  if (b) b.hidden = !sel.sym || WL.has(sel.sym);
+  if (!b) return;
+  const has = WL.has(sel.sym);
+  b.hidden = !sel.sym;
+  b.disabled = has;
+  b.textContent = has ? '✓ In watchlist' : '＋ Add to watchlist';
 }
 
 /* ───────────── apply ───────────── */
@@ -194,7 +198,7 @@ function wire() {
   WL.onChange(drawWatch);
   $('ch-wl').addEventListener('click', () => {
     const list = WL.add(sel.sym);
-    DOM.setText('ch-apply-msg', `Added ${sel.sym} to the watchlist “${list}”.`);
+    DOM.setText('ch-apply-msg', `Added ${sel.sym} to the watchlist “${list}” and the Option chain page.`);
   });
   $('ch-paper').addEventListener('change', e => {
     const strategy = chosenStrategy();

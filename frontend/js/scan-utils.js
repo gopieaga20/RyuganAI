@@ -8,6 +8,7 @@ export function underlyingOf(sym) {
   if (s === 'NIFTY 50' || s === 'NIFTY' || s === '^NSEI') return { news: 'NIFTY', chain: 'NIFTY' };
   if (s === 'BANK NIFTY' || s === 'BANKNIFTY' || s === '^NSEBANK') return { news: 'BANKNIFTY', chain: 'BANKNIFTY' };
   if (s === 'SENSEX' || s === '^BSESN') return { news: 'SENSEX', chain: 'SENSEX' };   // BSE contracts (the server loads them from the BFO list)
+  if (s === 'INFOSYS') return { news: 'INFY', chain: 'INFY' };      // the name the first watchlists used
   return { news: s.replace(/\s+/g, ''), chain: s.replace(/\s+/g, '') };
 }
 

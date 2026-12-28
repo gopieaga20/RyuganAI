@@ -9,6 +9,7 @@ import { isLiveAllowed, prefsLoaded } from './strategy-prefs.js';
 import { DOM } from './dom-utils.js';
 import { State } from './state.js';
 import { WL } from './watchlist.js';
+import { MOVERS_LIST } from './symbols.js';
 import { CONFIG } from './config.js';
 import { fetchLiveTickers, fetchGlobalCues, debounceSearch } from './market-data.js';
 import { generateMorningBrief, analyzeFO, loadSectors } from './signals.js';
@@ -163,7 +164,7 @@ async function loadMovers() {
     const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/movers`, { cache: 'no-store' });
     const m = r.ok ? await r.json() : null;
     if (!m?.date) return;
-    WL.setList('Movers 9:20', [...m.gainers, ...m.losers].map(x => x.symbol), m.date);
+    WL.setList(MOVERS_LIST, [...m.gainers, ...m.losers].map(x => x.symbol), m.date);
     document.getElementById('wl-note').textContent = `“Movers 9:20” was last filled on ${m.date} at ${m.time} IST.`;
   } catch { /* the panel works without it */ }
 }

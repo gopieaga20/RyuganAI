@@ -217,7 +217,8 @@ export const ChartView = (() => {
   function fit() {
     const n = cur().length;
     if (!main || !n) return;
-    const bars = state.tf.intraday ? 150 : 180;
+    resize();
+    const bars = Math.max(45, Math.min(state.tf.intraday ? 150 : 180, Math.round(el.clientWidth / 6)));     // fewer on a narrow screen, so the candles stay readable
     main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - bars), to: n + 6 });
     main.priceScale('right').applyOptions({ autoScale: true });
   }

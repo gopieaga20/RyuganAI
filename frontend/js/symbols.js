@@ -15,6 +15,15 @@ export const inWatchlist = (list, sym) => {
   return (list || []).some(x => key(x) === key(sym));
 };
 
+/** The list the server fills with the day's movers: it is replaced every morning, so it is not one of the user's own lists. */
+export const MOVERS_LIST = 'Movers 9:20';
+
+/** Every symbol in the user's own watchlists, in order (the movers list left out). */
+export const ownSymbols = lists => Object.entries(lists || {}).filter(([name]) => name !== MOVERS_LIST).flatMap(([, syms]) => syms || []);
+
+/** The user's own list a new symbol goes to: the one showing, else the first of their own, else a new "My watchlist". */
+export const listToAddTo = (lists, active) => (active !== MOVERS_LIST && lists?.[active] ? active : Object.keys(lists || {}).find(n => n !== MOVERS_LIST) || 'My watchlist');
+
 /** Split a real contract symbol like NIFTY27OCT2623100CE into its parts, or null if it isn't one. */
 export function parseOptionSymbol(raw) {
   const m = String(raw || '').trim().toUpperCase().match(/^([A-Z0-9][A-Z0-9&-]*?)(\d{2})([A-Z]{3})(\d{2})(\d+)(CE|PE)$/);

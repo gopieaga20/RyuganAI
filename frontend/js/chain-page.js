@@ -5,6 +5,7 @@
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { Scanner } from './scanner.js';
+import { WL } from './watchlist.js';
 import { toCandles, vwapIst, istParts } from './candles.js';
 import { computeChainStats } from './option-chain.js';
 import { attachDrawing } from './draw-tools.js';
@@ -33,12 +34,14 @@ const charts = {};            // { U (the stock / index): {chart, candle, vol, v
 let started = false, chainSeq = 0, polling = false, candlesAt = 0;
 const candleSeq = { U: 0, CE: 0, PE: 0 };
 
+/** The Auto-Scanner's symbols, then the ones in the user's own watchlists. */
+const symbols = () => chainList([...Scanner.getUniverse(), ...WL.symbols()]);
 /** The picked symbol as the user knows it ("NIFTY 50"). */
-const undName = () => chainList(Scanner.getUniverse()).find(x => x.und === state.und)?.name || state.und;
+const undName = () => symbols().find(x => x.und === state.und)?.name || state.und;
 const undSymbol = () => _toYahooSym(undName());
 
 function drawSymbols() {
-  const list = chainList(Scanner.getUniverse());
+  const list = symbols();
   if (!list.some(x => x.und === state.und)) list.unshift({ name: state.und, und: state.und });
   $('och-syms').innerHTML = list.map(x => `<button type="button" class="och-sym${x.und === state.und ? ' on' : ''}" data-und="${DOM.esc(x.und)}">${DOM.esc(x.name)}</button>`).join('');
 }
@@ -282,6 +285,7 @@ export function openChainPage() {
   drawSymbols();
   if (!started) {
     started = true;
+    WL.onChange(drawSymbols);
     for (const b of document.querySelectorAll('#tab-chain .och-full-btn')) b.onclick = () => { const card = b.closest('.card'); setFull(card.classList.contains('full') ? null : card); };
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeChainFull(); });
     $('och-syms').onclick = e => { const b = e.target.closest('.och-sym'); if (b) pick(b.dataset.und); };

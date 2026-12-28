@@ -104,8 +104,10 @@ html:root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .hm-dlg dd { margin: 0; font-family: var(--font-mono); font-size: 14px; }
 
 /* ── Chart page ── */
-html:root #tab-chart .dash-chart { display: flex; flex-direction: column; height: calc(100vh - 150px); min-height: 640px; }
-html:root #tab-chart .dash-chart.full { height: 100vh; min-height: 0; }
+#tab-chart, #tab-chart.active { animation: none; transform: none; }      /* a transformed ancestor would trap the full view's position:fixed */
+html:root #tab-chart .dash-chart { display: flex; flex-direction: column; height: calc(100vh - 164px); min-height: 480px; }      /* the time axis stays on the first screen */
+html:root #tab-chart .dash-chart.full { height: auto; min-height: 0; }                /* from the header to the bottom edge */
+html:root #tab-chart .dash-chart.full .ch-main { height: auto; flex: 1; min-height: 0; }
 html:root #tab-chart .ch-main { flex: 1; min-height: 320px; }
 html:root #tab-chart .ch-title { font-size: 18px; }
 .ch-pick { position: relative; }
@@ -149,6 +151,19 @@ html:root .ch-field select { max-width: 260px; }
   .hm-price { font-size: 17px; }
   html:root #tab-chart .dash-chart { height: auto; min-height: 0; }
   html:root #tab-chart .ch-main { height: 60vh; flex: none; }
+}
+/* top bar on tablets and phones: the buttons on the right stay on the screen, the search box keeps room to type */
+@media (max-width: 960px) {
+  .tb-wl span, .tb-search button { display: none; }
+  html:root .tb-search { min-width: 90px; }
+  .tb-market .sb-clock { display: none; }
+}
+/* phones, upright or on their side: full view covers the whole screen, with one-line toolbars */
+@media (max-width: 720px), (max-height: 500px) {
+  html:root #tab-chart .dash-chart.full, html:root .och-charts .card.full { inset: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .dash-chart.full .ch-apply { display: none; }
+  .dash-chart.full .chart-ovl { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .dash-chart.full .chip-toggle { flex: none; }
 }
 @media (prefers-reduced-motion: reduce) { .hm-card, .sw-track, .sw-track::after { transition: none; } }
 
