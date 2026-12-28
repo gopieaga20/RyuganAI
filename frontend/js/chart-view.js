@@ -119,6 +119,7 @@ export const ChartView = (() => {
       const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}${strategyQuery()}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
+      if (seq !== loadSeq) return;                     // another symbol was picked while the answer was being read
       state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
@@ -226,6 +227,7 @@ export const ChartView = (() => {
     if (!main) return;
     stopReplay(false);
     state.sym = sym; state.candles = []; state.loading = true;
+    state.cpr = null;                                // the old symbol's levels and trade lines would stretch the new price axis
     drawing.setSymbol(sym);
     clearAll();
     if (unsub) { unsub(); unsub = null; }
