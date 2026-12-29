@@ -53,3 +53,12 @@ test('S8: the W / M wait and the wide-swing filter are off, described when on, a
   assert.match(sltpText({ ...form, ce_near: true }), /no entry within 0\.25× ATR of the band/);
   assert.match(formProblem({ ...form, ce_near_wait: 0 }), /Near the line/);
 });
+
+test('S8 may take signals up to the 15:15 square-off, the others up to 15:00', async () => {
+  const { formProblem: check } = await import('../js/backtest-utils.js');
+  const at = (strategy, last_signal) => check({ symbols: ['SENSEX'], start: '2026-12-01', end: '2026-12-29', today: new Date('2026-12-30'), strategy, last_signal }) || '';
+  assert.ok(!at('r_ce', '15:15').startsWith('No new trades'));
+  assert.match(at('r_ce', '15:30'), /15:30 is outside.*09:30 to 15:15/);
+  assert.match(at('r_ce', ''), /pick a time/);
+  assert.match(at('r_orbx', '15:15'), /09:30 to 15:00/);
+});

@@ -304,3 +304,13 @@ def test_a_signal_before_half_past_nine_needs_the_earlier_start():
     s = st(30)
     s[13]["turn"] = True                                                       # 09:28, entry 09:29
     assert ce.day_trades(cfg(), today, s, 1.0) == [] and len(ce.day_trades(cfg(first_entry="09:15"), today, s, 1.0)) == 1
+
+
+def test_a_late_last_signal_never_enters_at_or_after_the_square_off():
+    t0 = int(dt.datetime(2026, 12, 29, 15, 0, tzinfo=ds._IST).timestamp())
+    today = [{**bar(i, 100, 101, 99, 100), "t": t0 + i * 60} for i in range(30)]
+    for turn, n in ((6, 1), (13, 1), (14, 0), (20, 0)):                        # 15:06 and 15:13 enter; 15:14 would enter at 15:15
+        s = st(30)
+        s[turn]["turn"] = True
+        got = ce.day_trades(cfg(last_signal="15:15"), today, s, 1.0)
+        assert len(got) == n and all(ds._minute({"t": x["exit_t"]}) <= ds.EXIT_MIN for x in got)

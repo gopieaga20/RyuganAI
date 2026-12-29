@@ -108,7 +108,7 @@ const OWN_TEXT = {
 };
 export const isSr = s => s === 'vwap_sr' || s === 'vwap_sr_cpr' || s === 'vwap_sr_stock';
 /** The latest "no new trades after" time a strategy can use: the two with their own entry rules and the five built on candles run to 15:00; the CPR / VWAP signal strategies stop at 14:30. */
-export const lastEntry = st => isSr(st) || isDoc(st) || isOwn(st) || ['smc', 'liq', 'ema', 'vwma', 'fib'].includes(st) ? '15:00' : '14:30';
+export const lastEntry = st => st === 'r_ce' ? '15:15' : isSr(st) || isDoc(st) || isOwn(st) || ['smc', 'liq', 'ema', 'vwma', 'fib'].includes(st) ? '15:00' : '14:30';
 /** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one CE and one PE a day). */
 /** S8 starts with the market, as its TradingView script does. */
 export const S8_SETTINGS = { ...OWN_SETTINGS, first_entry: '09:15' };
@@ -258,7 +258,7 @@ export function formProblem({ symbols, start, end, today = new Date(), ...p }) {
   if (!symbols.length) return 'Pick at least one symbol.';
   if (p.lots !== undefined && !(Number.isInteger(p.lots) && p.lots >= 1 && p.lots <= 100)) return 'Lots a trade: a whole number from 1 to 100.';
   if (p.lot_qty !== undefined && !(Number.isInteger(p.lot_qty) && p.lot_qty >= 0 && p.lot_qty <= 100000)) return 'Lot size: a whole number (0 = the exchange lot).';
-  if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= lastEntry(p.strategy))) return `No new trades after: a time from 09:30 to ${lastEntry(p.strategy)}.`;
+  if (p.last_signal !== undefined && !(/^\d\d:\d\d$/.test(p.last_signal) && p.last_signal >= '09:30' && p.last_signal <= lastEntry(p.strategy))) return `No new trades after: ${p.last_signal ? `${p.last_signal} is outside the allowed times. Pick` : 'pick'} a time from 09:30 to ${lastEntry(p.strategy)}${p.strategy === 'r_ce' ? ' (open trades are closed at 15:15)' : ''}.`;
   if (p.sectors && p.sectors !== 'off' && p.sector_list !== undefined && !p.sector_list.length) return 'Tick at least one sector for the sector check.';
   if (p.tf !== undefined && ![1, 3, 5, 10, 15, 30, 60].includes(p.tf)) return 'Pick a candle timeframe: 1, 3, 5, 10, 15, 30 or 60 minutes.';
   if (p.max_trades !== undefined && !(Number.isInteger(p.max_trades) && p.max_trades >= 1 && p.max_trades <= 10)) return 'Max trades a day: a whole number from 1 to 10.';
