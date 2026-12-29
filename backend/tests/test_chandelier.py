@@ -275,3 +275,16 @@ def test_no_entry_near_the_line_until_a_candle_closes_clear_of_it():
 def test_the_line_and_the_half_candle_rules_together():
     day = [bar(i, *v) for i, v in enumerate(((105, 106, 104, 104), (104, 105, 98, 99), (106, 106, 96, 97), (99, 100, 96, 97), (97, 98, 96, 97)))]
     assert near_day(day) == [2] and near_day(day, ce_conf=True) == [3]                          # candle 2: 3 of its 9 points are below the line
+
+
+def test_the_chart_gets_all_three_levels_of_a_trade():
+    cs = market()
+    trades = cb.simulate(cs, "NIFTY", 65, 0.5, cfg=cfg(ce_book="half"))["trades"]
+    assert {t["dir"] for t in trades} == {1, -1}
+    for t in trades:
+        assert [x["name"] for x in t["plan"]] == ["TP1", "TP2", "TP3"] and [x["book"] for x in t["plan"]] == [True, True, False]
+        assert all(abs(x["price"] - (t["entry"] + t["dir"] * k * t["risk"])) < 0.05 for k, x in enumerate(t["plan"], 1))
+        assert abs(t["plan"][0]["price"] - t["t1"]) < 0.02 and abs(t["plan"][1]["price"] - t["target"]) < 0.02
+    assert not any(x["book"] for t in cb.simulate(cs, "NIFTY", 65, 0.5, cfg=cfg(ce_book="none"))["trades"] for x in t["plan"])
+    fixed = cb.simulate(cs, "NIFTY", 65, 0.5, cfg=cfg(target_mode="points", target_pts=40))["trades"]
+    assert fixed and all(len(t["plan"]) == 1 and abs(t["plan"][0]["price"] - t["target"]) < 0.02 for t in fixed)

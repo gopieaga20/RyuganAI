@@ -197,6 +197,14 @@ def plan(entry: float, risk: float, d: int, cfg, scale: float = 1.0) -> list:
     return [(entry + d * r[k] * risk, share) for k, share in BOOK[cfg.ce_book]]
 
 
+def levels(entry: float, move: float, targets: list, cfg) -> list:
+    """What the charts draw: [{name, price, book}]. book: False = only a guide, the trade does not exit there. move: 1R, signed in the trade's direction."""
+    if cfg.target_mode == "points":
+        return [{"name": "TP1", "price": round(targets[0][0], 2), "book": True}]
+    used = {k for k, _ in BOOK[cfg.ce_book]}
+    return [{"name": f"TP{k}", "price": round(entry + r * move, 2), "book": k in used} for k, r in ((1, cfg.ce_tp1), (2, cfg.ce_tp2), (3, cfg.ce_tp3))]
+
+
 def walk(today: list, st: list, n: int, d: int, stop: float, targets: list, follow: bool, cfg) -> dict:
     """One trade from the open of candle n. st: the states of today's candles."""
     entry, first, cur = today[n]["o"], stop, stop

@@ -1109,6 +1109,7 @@ def ce_day(cfg: Settings, und: str, day: dt.date, today: list, flips: dict, lot:
                  "target": round(at[-1][0], 2) if at else None, "risk": round(abs(entry - w["first_stop"]), 2), "exit_t": w["exit_t"], "exit": round(w["exit"], 2), "why": w["why"],
                  "exit_stop": round(w["stop"], 2), "close_stop": False, "full_stop": False, "at_close": False, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),
                  "pnl": round(option_pnl(w["points"], entry, (w["exit_t"] - w["entry_t"]) / 86400, is_index, lot, spread_pct), 2), "parts": w["parts"]}
+        trade["plan"] = chandelier.levels(entry, w["d"] * abs(entry - w["first_stop"]), at, cfg)
         if len(at) > 1:
             trade.update(t1=round(at[0][0], 2), t1_t=w["parts"][0]["t"] if w["parts"] else None, book=chandelier.booking(at) + (", stop to the entry after the first" if cfg.ce_be else ""))
         if len(at) > 2:

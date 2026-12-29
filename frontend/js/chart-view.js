@@ -12,6 +12,7 @@ import { tradeMarks, createTradeLayer } from './trade-marks.js';
 import { paperTrades } from './trade-feed.js';
 import { createLevelLines, levelsOfDay, signalMarks, emaLines, vwmaOnCandles } from './day-levels.js';
 import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
+import { createTradeBox, pickTrade, roomFor } from './trade-box.js';
 import { strategyQuery } from './chart-strategy.js';
 import { indicatorMarks } from './indicator-marks.js';
 
@@ -32,6 +33,7 @@ const css = (name, fallback) => getComputedStyle(document.documentElement).getPr
 
 export const ChartView = (() => {
   let main = null, el = null;
+  let tradeBox = null;                     // S8's latest trade: entry, stop and targets
   let zoneLayer = null;                    // the order block strategy's boxes
   let candleS = null, volS = null, drawing = null, dayLines = null;     // dayLines: today's S2, S1, P, R1, R2
   let lv = {};                   // CPR level line series (step lines, one value per session)
@@ -95,6 +97,7 @@ export const ChartView = (() => {
     tradeLayer = createTradeLayer(main);
     dayLines = createLevelLines(candleS);
     zoneLayer = createZoneLayer(main, candleS);
+    tradeBox = createTradeBox(main, candleS);
     main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     const step = (color, width = 1, style = 0) => main.addLineSeries({ color, lineWidth: width, lineStyle: style, lineType: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     lv = {
@@ -124,7 +127,11 @@ export const ChartView = (() => {
       const d = await r.json();
       if (seq !== loadSeq) return;                     // another symbol was picked while the answer was being read
       state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null, bands: d.bands || null };
-      if (main && seq === loadSeq) render();
+      if (main && seq === loadSeq) {
+        render();
+        const seen = main.timeScale().getVisibleLogicalRange();
+        if (!quiet && !replay.on && tradeBox.shown && seen && seen.to >= cur().length) fit();      // still at the latest candle: make room for the tags
+      }
     } catch { /* no levels: the candles still show */ }
   }
 
@@ -150,12 +157,14 @@ export const ChartView = (() => {
     const bands = state.cpr && cs.length ? vwmaOnCandles(state.cpr.bands, cs) : [];
     lv.ceLong.setData(bands.map(p => ({ time: p.time, value: p.fast })));
     lv.ceShort.setData(bands.map(p => ({ time: p.time, value: p.slow })));
-    // each trade's stop and target, from entry to exit (gaps between trades)
+    const boxed = o.trades && state.tf.intraday ? pickTrade(state.cpr?.trades, cs) : null;
+    tradeBox.set(boxed, cs);
+    // every other trade's stop and target, from entry to exit (gaps between trades)
     for (const key of ['stop', 'target']) {
     const pts = [];
     if (o.trades && state.cpr) {
       let until = -1;                                  // several strategies overlap: one line can show one trade at a time, the earliest
-      for (const tr of [...state.cpr.trades].sort((x, y) => x.entry_t - y.entry_t)) {
+      for (const tr of state.cpr.trades.filter(x => x !== boxed).sort((x, y) => x.entry_t - y.entry_t)) {
         const a = at(cs, (tr.at_close ? tr.signal_t : tr.entry_t) * 1000), b = at(cs, tr.exit_t * 1000);
         if (a < 0 || b < 0) continue;
         if (!Number.isFinite(tr[key]) || a <= until) continue;
@@ -199,6 +208,7 @@ export const ChartView = (() => {
     tradeLayer.clear();
     dayLines.clear();
     zoneLayer.clear();
+    tradeBox.clear();
     candleS.setMarkers([]);
     idxByTime = new Map();
     updateLegend(-1);
@@ -226,7 +236,7 @@ export const ChartView = (() => {
     if (!main || !n) return;
     resize();
     const bars = Math.max(45, Math.min(state.tf.intraday ? 150 : 180, Math.round(el.clientWidth / 6)));     // fewer on a narrow screen, so the candles stay readable
-    main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - bars), to: n + 6 });
+    main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - bars), to: n + (tradeBox.shown ? roomFor(main.timeScale().width(), Math.min(n, bars)) : 6) });
     main.priceScale('right').applyOptions({ autoScale: true });
   }
 
@@ -250,7 +260,7 @@ export const ChartView = (() => {
       if (state.tf.intraday) marks.push(...sweepMarks(state.cpr.zones, cs));
       for (const tr of state.cpr.trades) {
         const ce = tr.dir > 0;
-        if (tr.exit_t * 1000 > last) continue;                           // in replay: the exit has not happened yet
+        if (tr.exit_t * 1000 > last || (tr.plan && tr.why === 'end of data')) continue;      // in replay: the exit has not happened yet; S8's open trade: nor has its own
         const b = at(cs, tr.exit_t * 1000);
         if (b >= 0) marks.push({ time: t(cs[b]), position: ce ? 'aboveBar' : 'belowBar', shape: 'square', color: tr.points >= 0 ? '#3ddc97' : '#ff6b6b',
           text: `${tr.why === 'Target' ? 'TP' : /^(SL|Trail)/.test(tr.why) ? 'SL' : 'exit'} ${tr.points >= 0 ? '+' : ''}${tr.points.toFixed(1)}`, size: 1 });

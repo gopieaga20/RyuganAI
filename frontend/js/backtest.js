@@ -581,7 +581,7 @@ async function chartTrade(k, scroll = false) {
   for (const r of document.querySelectorAll('#cbt-trades tr[data-k]')) r.classList.toggle('row-on', +r.dataset.k === k);
   if (scroll) $('cbt-chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   DOM.setText('cbt-ch-msg', 'Loading…');
-  const err = await BacktestChart.show(t.sym, t.day, same).catch(e => String(e));
+  const err = await BacktestChart.show(t.sym, t.day, same, t).catch(e => String(e));
   if (shown === k) DOM.setText('cbt-ch-msg', err || `Entry ${num(t.entry)} · ${t.stop == null ? `option stop ₹${num(t.opt_stop)} · option target ${t.opt_target == null ? 'none' : `₹${num(t.opt_target)}`}` : `stop ${num(t.stop)} (${num(t.risk)} pts) · target ${t.target == null ? 'none' : num(t.target)}`}${t.exit_stop != null && t.exit_stop !== t.stop ? ` · last stop ${num(t.exit_stop)}` : ''} · exit ${num(t.exit)}${t.contract && t.contract !== t.sym ? ` · ${contractTitle(t.contract)} bought ₹${num(t.entry_prem)}, sold ₹${num(t.exit_prem)}` : ''}`);
 }
 
