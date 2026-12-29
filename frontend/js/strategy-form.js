@@ -58,7 +58,25 @@ const MINE = [
   tick('own_pa_exit', 'Exit on an opposite engulfing candle'),
 ];
 
-export const fieldsFor = strategy => String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || (strategy === 'r_orbx' && f.key === 'own_retest') || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : !['own_vol', 'own_colour', 'own_sr_near'].includes(f.key)))
+const time = (key, label) => ({ key, label, type: 'time' });
+const CHANDELIER = [
+  MINE[0], num('ce_atr', 'ATR length (candles)', 1, 500), num('ce_mult', 'ATR multiplier', 0.1, 20, 0.1), tick('ce_close', 'Use close extremes (off: high / low)'),
+  pick('ce_filter', 'Adaptive filter (needs close extremes)', [['none', 'Off'], ['kalman', 'Kalman filter'], ['llama', 'LLAMA']]), num('ce_filter_len', 'Adaptive filter length', 1, 200),
+  tick('ce_adx', 'Use ADX filter'), num('ce_adx_min', 'ADX threshold', 0, 100, 0.5), num('ce_adx_len', 'ADX length', 1, 200),
+  tick('ce_htf', 'Use higher timeframe trend filter'), pick('ce_htf_tf', 'Higher timeframe', [[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [1440, '1 day']]), num('ce_htf_len', 'Higher timeframe EMA length', 1, 200),
+  tick('ce_wm', 'Wait for a W / M breakout'), num('ce_wm_tol', 'W / M: two lows / highs within (× ATR)', 0, 10, 0.05), num('ce_wm_height', 'W / M: height at least (× ATR)', 0, 20, 0.05), num('ce_wm_wait', 'W / M: break within (candles)', 1, 100), num('ce_wm_recent', 'W / M: also one broken before the signal (candles)', 0, 100),
+  tick('ce_conf', 'Entry candle must close beyond the entry point'), num('ce_conf_pct', 'Entry candle: % of its body beyond', 1, 100, 1), pick('ce_conf_at', 'Entry point', [['line', 'Line the signal broke (band or W / M middle)'], ['close', 'Close of the signal candle']]), num('ce_conf_wait', 'Entry candle: within (candles after the signal)', 1, 100),
+  tick('ce_near', 'Avoid entry near the green / red line'), num('ce_near_atr', 'Near the line: closer than (× ATR)', 0, 10, 0.05), pick('ce_near_by', 'Near the line: then wait for a candle that closes', [['clear', 'Beyond the line by that distance'], ['close', 'Beyond the line by any amount']]), num('ce_near_wait', 'Near the line: wait at most (candles)', 1, 100),
+  num('ce_wide', 'Skip wide swings: closes span over (× ATR, 0 = off)', 0, 50, 0.1),
+  pick('stop_mode', 'Stop-loss', [['rule', "Strategy's own (below)"], ['points', 'Fixed points']]), num('stop_pts', 'Stop (points)', 1, 2000, 0.5),
+  pick('ce_stop', 'Own stop', [['atr', '× ATR from the entry'], ['line', 'Chandelier line (trailing)'], ['both', '× ATR, then the Chandelier line']]), num('ce_sl', 'Stop (× ATR)', 0.1, 20, 0.1),
+  pick('target_mode', 'Target', [['rule', "Strategy's own (below)"], ['points', 'Fixed points']]), num('target_pts', 'Target (points)', 1, 5000, 0.5),
+  pick('ce_book', 'Own targets', [['half', 'Half at Target 1, rest at Target 2'], ['thirds', 'A third at each of Targets 1, 2, 3'], ['tp1', 'All at Target 1'], ['tp2', 'All at Target 2'], ['tp3', 'All at Target 3'], ['none', 'No target']]), num('ce_tp1', 'Target 1 (× risk)', 0.1, 50, 0.1), num('ce_tp2', 'Target 2 (× risk)', 0.1, 50, 0.1), num('ce_tp3', 'Target 3 (× risk)', 0.1, 50, 0.1),
+  tick('ce_be', 'Move the stop to the entry after the first part'), tick('ce_flip', 'Exit when the trend turns the other way'),
+  time('first_entry', 'No trades before'), time('last_signal', 'No new trades after'), num('max_trades', 'Trades a day (backtest only)', 1, 10),
+];
+
+export const fieldsFor = strategy => strategy === 'r_ce' ? CHANDELIER : String(strategy).startsWith('r_') ? MINE.filter(f => (strategy !== 'r_smc' || f.key !== 'own_trail') && (strategy === 'r_cpr' || !['own_skip_shapes', 'own_max_away'].includes(f.key)) && (['r_cpr', 'r_pivot'].includes(strategy) || (strategy === 'r_orbx' && f.key === 'own_retest') || !['own_retest', 'own_break'].includes(f.key)) && (strategy === 'r_orb' ? f.key !== 'own_pa_entry' : !['own_vol', 'own_colour', 'own_sr_near'].includes(f.key)))
   .filter(f => strategy === 'r_pivot' || f.key !== 'own_body')
   .filter(f => strategy === 'r_cprorb' || f.key !== 'own_reverse')
   .filter(f => strategy === 'r_orbx' || !['own_buffer', 'own_inside'].includes(f.key))
@@ -97,7 +115,7 @@ export function formHtml(settings, defaults, prefix, esc) {
     let v = fieldValue(f, settings, defaults);
     if (distance && unit === 'pct' && (settings[f.key] ?? '') === '' && v !== undefined) v = convertDistance(Number(v), 'pct');      // a default, in points
     if (f.type === 'checkbox') return `<label class="ch-set-check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${esc(f.label)}</label>`;
-    const control = f.type === 'select' ? select(id, f.options, v)
+    const control = f.type === 'select' ? select(id, f.options, v) : f.type === 'time' ? `<input type="time" id="${id}" value="${esc(v ?? '')}">`
       : `<input type="number" id="${id}" min="${distance && unit !== 'pts' ? 0 : f.min}" max="${f.max}" step="any" value="${v ?? ''}">`;
     return wrap(id, labelFor(f, unit), control);
   }).join('');
@@ -117,7 +135,7 @@ export function collect(strategy, settings, read) {
     const v = read(f.key);
     if (v === undefined || v === '') continue;
     if (f.type === 'checkbox') out[f.key] = !!v;
-    else if (f.type === 'number' || typeof f.options[0][0] === 'number') out[f.key] = Number(v);
+    else if (f.type === 'number' || typeof f.options?.[0][0] === 'number') out[f.key] = Number(v);
     else out[f.key] = v;
   }
   return out;

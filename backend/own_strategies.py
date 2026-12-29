@@ -33,7 +33,8 @@ import doc_strategies as ds
 NAMES = {"r_cpr": "S1. CPR + VWAP breakout", "r_pivot": "S2. VWAP + Pivot Points", "r_smc": "S3. SMC sweep + BOS + FVG + OTE", "r_orb": "S4. First 15 min high/low + VWAP",
          "r_cprorb": "S5. CPR + VWAP + first 15 min",
          "r_levels": "S6. CPR + Support / Resistance",
-         "r_orbx": "S7. First 5-min candle breakout"}
+         "r_orbx": "S7. First 5-min candle breakout",
+         "r_ce": "S8. Chandelier Exit trend flip"}                                 # its rules are in chandelier.py
 ORB_END = 9 * 60 + 30
 OPEN_MINUTE, FIVE = 9 * 60 + 15, 5                                      # r_orbx: the range is the first 5 minutes
 FAILED_WITHIN, HELD_OUTSIDE = 5, 2                                      # r_orbx: a failed break, in candles

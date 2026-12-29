@@ -71,9 +71,12 @@ def price_trade(t: dict, under: dict, option: dict) -> Optional[tuple]:
     entry = fill(first, under[t["entry_t"]], t["entry"], t["dir"])
     if t["exit_t"] in option:
         out = fill(option[t["exit_t"]], under[t["exit_t"]], t["exit"], t["dir"])
-        half = t.get("t1_t")                                                       # fib: half was sold at the first target
+        half = None if "parts" in t else t.get("t1_t")                                                       # fib: half was sold at the first target
         if half in option and half in under:
             out = (out + fill(option[half], under[half], t["t1"], t["dir"])) / 2
+        parts = [p for p in t.get("parts") or () if p["t"] in option and p["t"] in under]        # S8: each part sold at its own target
+        if parts:
+            out = out * (1 - sum(p["share"] for p in parts)) + sum(p["share"] * fill(option[p["t"]], under[p["t"]], p["price"], t["dir"]) for p in parts)
         return entry, out
     earlier = [k for k in option if t["entry_t"] <= k <= t["exit_t"]]           # no trade in the contract at that moment: its last price before it
     return (entry, option[max(earlier)]["c"]) if earlier else None
@@ -149,6 +152,7 @@ async def run_premium(req, job: dict, charts: dict, gate=None) -> dict:
             continue
         lot = req.lot_qty or (cb.hooks["lot"](und) if cb.hooks["lot"] else None) or 1
         qty = lot * req.lots
+        bars = await cb.settle(bars, sym, req, req.tf)
         r = await asyncio.to_thread(cb.simulate, bars, und, qty, req.spread_pct, start, req.end, req.settings(), gate)
         charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy, "und": und, "cfg": req.settings()}
         sizes[sym] = lot

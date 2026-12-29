@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 import auth
 import autotrader
+import chandelier
 import cpr_backtest as cb
 import cpr_sweep as cs
 import doc_strategies
@@ -210,7 +211,7 @@ def todays_trades(candles: list, lot: int, cfg: cb.Settings, now: dt.datetime, b
         if t["signal_t"] == forming:
             continue
         end = t["why"] == "end of data"
-        flip = t["why"] in ("VWAP flip", "Rejected", "EMA cross", "VWMA close", *doc_strategies.CLOSE_EXITS) and t["exit_t"] == forming                  # decided by a close that has not happened yet
+        flip = t["why"] in ("VWAP flip", "Rejected", "EMA cross", "VWMA close", *doc_strategies.CLOSE_EXITS, chandelier.FLIP) and t["exit_t"] == forming                  # decided by a close that has not happened yet
         out.append({**t, "open": end or flip, "final": not (end or flip)})
     return out
 
@@ -280,6 +281,7 @@ async def tick(pool, now: Optional[dt.datetime] = None) -> list:
                     if entering:
                         look[f"{und} · {e['name']}"] = "no candles of today" if not candles else f"last candle is from {cs._ist(candles[-1]).strftime('%d %b %H:%M')}, not today"
                     continue
+                candles = await cb.settle(candles, symbol, cfg, tf)
                 own = und == UNDERLYING and not sc["lots"]                         # the strategy's own size
                 job = {**e, "und": und, "lots": sc["lots"] or (e["lots"] if und == UNDERLYING else 1), "lot_qty": e["lot_qty"] if own else 0}
                 found = await asyncio.to_thread(todays_trades, candles, lot, cfg, now, bar, und)
@@ -459,7 +461,9 @@ def alert_text(name: str, symbol: str, t: dict, tf: int, agree: tuple = (), opti
     lines += [f"BUY {side} · {symbol}", f"Entry near {t['entry']:,.2f} at {at} ({tf}-minute candles)", f"Stop-loss {t['stop']:,.2f}" + (" (a candle opening and closing beyond it)" if t.get("full_stop") else " (a candle close beyond it)" if t.get("close_stop") else ""),
               f"Exit target {t['target']:,.2f}, else 15:15" if t["target"] is not None else
               f"Exit at {t['exit_on']}, else 15:15" if t.get("exit_on") else "Exit 15:15 (no target)"]
-    if t.get("t1") is not None:
+    if t.get("book"):
+        lines.append(t["book"])
+    elif t.get("t1") is not None:
         lines.append(f"First target {t['t1']:,.2f}: book half there and move the stop to the entry")
     if agree:
         lines.append(f"Also signalled the same way today by: {', '.join(agree)}")
@@ -525,6 +529,7 @@ async def alerts(pool, now: Optional[dt.datetime] = None) -> list:
                     continue
                 if cb.needs_volume(e["settings"]):
                     candles = await cb.index_volume(candles, und, 9, f"{e['tf']}m")
+                candles = await cb.settle(candles, symbol, e["settings"], e["tf"])
                 found[e["name"]] = await asyncio.to_thread(todays_trades, candles, 1, e["settings"], now, e["tf"] * 60, und)
             except Exception as err:                                              # one bad symbol must never stop the others
                 failed.append(symbol)

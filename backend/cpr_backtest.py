@@ -71,10 +71,11 @@ from dataclasses import dataclass, replace
 from typing import Callable, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 import auth
 import autotrader
+import chandelier
 import cpr_sweep as cs
 import ema_cross
 import ema_vwma
@@ -201,6 +202,39 @@ class Settings:
     own_pa_exit: bool = True          # r_*: an engulfing candle the other way closes the trade
     own_trail: bool = False           # r_*: move the stop to each new higher low (lower high)
     own_half: bool = True             # r_*: book half at Target 1 and run the rest to Target 2 (off: all out at Target 1)
+    ce_atr: int = 22                  # r_ce (chandelier.py): candles of the ATR and of the highest / lowest close
+    ce_mult: float = 3.0              # how many ATR the bands stand away
+    ce_close: bool = True             # highest / lowest close (off: high / low)
+    ce_htf: bool = False              # only with the trend of a higher timeframe's EMA
+    ce_htf_tf: int = 240
+    ce_htf_len: int = 63
+    ce_adx: bool = False              # only with ADX at least ce_adx_min
+    ce_adx_min: float = 20.0
+    ce_adx_len: int = 14
+    ce_filter: str = "none"           # smooth the close first: none | kalman | llama
+    ce_filter_len: int = 20
+    ce_stop: str = "atr"              # atr | line (trails the band) | both
+    ce_sl: float = 1.0                # the stop, in ATR
+    ce_tp1: float = 1.0               # targets, in multiples of the risk
+    ce_tp2: float = 2.0
+    ce_tp3: float = 3.0
+    ce_book: str = "half"             # half (1, 2) | thirds (1, 2, 3) | tp1 | tp2 | tp3 (all there) | none
+    ce_be: bool = True                # after the first part, the stop moves to the entry
+    ce_flip: bool = True              # out when the trend turns the other way
+    ce_wm: bool = False               # after the turn, wait for a W (CE) / M (PE) to break its middle peak / dip
+    ce_wm_tol: float = 0.75           # the two lows / highs at most this many ATR apart
+    ce_wm_height: float = 1.0         # the middle at least this many ATR away from them
+    ce_wm_wait: int = 15              # the break must come within this many candles of the second low / high
+    ce_wm_recent: int = 10            # a W / M that broke up to this many candles before the turn counts
+    ce_conf: bool = False             # the entry candle must close beyond the entry point with ce_conf_pct % of its body
+    ce_conf_pct: float = 50.0
+    ce_conf_at: str = "line"          # the entry point: line (the band / W-M middle the signal broke) | close (the signal candle's close)
+    ce_conf_wait: int = 5             # candles after the signal in which that candle must come
+    ce_near: bool = False             # a signal that closes too near the band waits for a candle that closes clear of it
+    ce_near_atr: float = 0.25         # near = less than this many ATR beyond the band
+    ce_near_by: str = "clear"         # the waited-for candle closes beyond the band by that distance (clear) | by anything (close)
+    ce_near_wait: int = 10            # candles after the signal in which it must come
+    ce_wide: float = 0.0              # no entry when the last ce_atr closes span more ATR than this (0 = off)
     doc_max_stop: float = 0.0         # doc_*: skip a trade whose stop is farther than this from the entry (0 = off)
     trend_swing: int = 2              # vwap_trendline: a swing high / low is not exceeded by this many candles each side
     sectors: str = "off"              # off | all (every sector in sector_list with the trade since today's open) | two (all but one)
@@ -693,6 +727,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
         gate = None
     out_days, trades = [], []
     zones = []                                                                  # liq: what the charts draw (liquidity.signals)
+    flips = {c["t"]: s for c, s in zip(candles, chandelier.states(candles, cfg))} if cfg.strategy == chandelier.KEY else {}      # its bands run on across days
     for k, day in enumerate(days):
         k_day = k                                                             # (k is reused below for the unit scale)
         if k < 2 or (start and day < start) or (end and day > end):
@@ -711,7 +746,7 @@ def simulate(candles: list, und: str, lot: int = 1, spread_pct: float = 0.5, sta
             continue
         if cfg.strategy in own_strategies.NAMES:                             # the owner's four: their own entries, stops and targets
             before = [c for d in days[max(0, k - 3): k] for c in by[d]]
-            row["trades"] = own_day(cfg, und, day, today, before, lot, spread_pct, is_index, zones)
+            row["trades"] = ce_day(cfg, und, day, today, flips, lot, spread_pct, is_index) if flips else own_day(cfg, und, day, today, before, lot, spread_pct, is_index, zones)
             row["trade"] = row["trades"][0] if row["trades"] else None
             trades += row["trades"]
             out_days.append(row)
@@ -1065,6 +1100,25 @@ def own_day(cfg: Settings, und: str, day: dt.date, today: list, before: list, lo
     return out
 
 
+def ce_day(cfg: Settings, und: str, day: dt.date, today: list, flips: dict, lot: int, spread_pct: float, is_index: bool) -> list:
+    """One session of S8 (chandelier.py), in the engine's trade shape."""
+    out = []
+    for w in chandelier.day_trades(cfg, today, [flips[c["t"]] for c in today], scale(und, today[0]["o"], cfg)):
+        entry, at = w["entry"], w["targets"]
+        trade = {"day": day.isoformat(), "dir": w["d"], "signal_t": w["sig"]["t"], "breakout_t": None, "entry_t": w["entry_t"], "entry": round(entry, 2), "stop": round(w["first_stop"], 2),
+                 "target": round(at[-1][0], 2) if at else None, "risk": round(abs(entry - w["first_stop"]), 2), "exit_t": w["exit_t"], "exit": round(w["exit"], 2), "why": w["why"],
+                 "exit_stop": round(w["stop"], 2), "close_stop": False, "full_stop": False, "at_close": False, "points": round(w["points"], 2), "pct": round(w["points"] / entry * 100, 3),
+                 "pnl": round(option_pnl(w["points"], entry, (w["exit_t"] - w["entry_t"]) / 86400, is_index, lot, spread_pct), 2), "parts": w["parts"]}
+        if len(at) > 1:
+            trade.update(t1=round(at[0][0], 2), t1_t=w["parts"][0]["t"] if w["parts"] else None, book=chandelier.booking(at) + (", stop to the entry after the first" if cfg.ce_be else ""))
+        if len(at) > 2:
+            trade["t2"] = round(at[1][0], 2)
+        if not at and cfg.ce_flip:
+            trade["exit_on"] = "the trend turning"
+        out.append(trade)
+    return out
+
+
 def summarise(trades: list) -> dict:
     n = len(trades)
     pnl = [t["pnl"] for t in trades]
@@ -1113,6 +1167,39 @@ def needs_volume(cfg) -> bool:
     return cfg.strategy == "vwma" or cfg.strategy.startswith("doc_gap") or (cfg.strategy == "r_orb" and cfg.own_vol > 0)
 
 
+_older: dict = {}                  # (symbol, days) -> (day fetched, time fetched, 5-minute candles of finished days)
+
+
+async def _older_candles(sym: str, days: int) -> list:
+    """5-minute candles of the last `days` days without today, asked once a day (after a failure: again in five minutes)."""
+    now = autotrader.now_ist()
+    hit = _older.get((sym, days))
+    if hit and hit[0] == now.date() and (hit[2] or time.time() - hit[1] < 300):
+        return hit[2]
+    got = [c for c in await _candles(sym, days) if cs._ist(c).date() < now.date()]
+    if len(_older) > 30:
+        _older.clear()
+    _older[(sym, days)] = (now.date(), time.time(), got)
+    return got
+
+
+async def settle(candles: list, sym: str, cfg, tf: int) -> list:
+    """S8 only: its bands and the higher timeframe's EMA need more history than one or two weeks of long candles. The candles with older ones put before them
+    (5 minutes and up), each with "he", the higher timeframe's EMA. Every other strategy gets its candles back as they are."""
+    if cfg.strategy != chandelier.KEY or not candles or not hooks["history"]:
+        return candles
+    if not cfg.ce_htf and tf <= 5 and max(cfg.ce_atr, cfg.ce_adx_len, cfg.ce_filter_len) <= 30:
+        return candles
+    first = cs._ist(candles[0]).date()
+    older = await _older_candles(sym, (autotrader.now_ist().date() - first).days + chandelier.history_days(cfg, tf))
+    if tf >= 5 and older:
+        whole = next((cs._ist(c).date() for c in candles if cs._ist(c).date() > first), first)      # the first day may be cut
+        candles = resample([c for c in older if cs._ist(c).date() < whole], tf, 5) + [c for c in candles if cs._ist(c).date() >= whole]
+    if cfg.ce_htf:
+        candles = [{**c, "he": x} for c, x in zip(candles, chandelier.htf_ema(candles, older, cfg.ce_htf_tf, cfg.ce_htf_len))]
+    return candles
+
+
 async def index_volume(candles: list, und: str, days: int, interval: str = "5m") -> list:
     """An index has no volume of its own: its candles with the current future's volume added as "fv" (EMA 9 + VWMA 20). Stocks and options come back as they are."""
     fut = hooks["future"](und) if hooks.get("future") else None
@@ -1159,7 +1246,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     picked = None
     if cfg:
         try:
-            given = json.loads(cfg) if len(cfg) <= 4000 else None
+            given = json.loads(cfg) if len(cfg) <= 6000 else None
             name = str(given.pop("name", "") or given.get("strategy", "cpr"))[:60]
             keys = set(BacktestReq.model_fields) - {"symbols", "start", "end", "option_mode", "contracts", "sectors", "sector_list"}
             today_d = autotrader.now_ist().date()
@@ -1181,7 +1268,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
         runs = [(n, replace(c, max_trades=1000), tf) for n, c, tf in runs]
     r = simulate(candles, und, lot)
     if runs:
-        trades, zones, by_tf, vwma = [], [], {5: candles}, None
+        trades, zones, by_tf, vwma, bands = [], [], {5: candles}, None, None
         for name, cfg, tf in runs:
             if tf not in by_tf:                                           # 1 and 3-minute candles are Angel's own; 1-minute ones for a week only (they are many)
                 got_c = await _candles(symbol, min(days, 7) + 5 if tf == 1 else days + 5, f"{tf}m") if tf in (1, 3) else candles
@@ -1194,10 +1281,14 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
                     bars = resample(await index_volume(candles, und, days + 5), tf, 5)
                 if cfg.strategy == "vwma":
                     vwma = vwma or {"tf": tf, "points": vwma_lines(bars)}
-            got = await asyncio.to_thread(simulate, bars, und, lot, 0.0, None, None, cfg) if bars else {"trades": []}
+            since = cs._ist(bars[0]).date() if bars else None
+            bars = await settle(bars, symbol, cfg, tf)
+            if cfg.strategy == chandelier.KEY and bars and bands is None:
+                bands = {"tf": tf, "points": [p for p in await asyncio.to_thread(chandelier.points, bars, cfg) if p["t"] >= candles[0]["t"]]}
+            got = await asyncio.to_thread(simulate, bars, und, lot, 0.0, since, None, cfg) if bars else {"trades": []}
             trades += [{**t, "strategy": name} for t in got["trades"]]
             zones += got.get("zones", [])
-        r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": sorted(trades, key=lambda t: t["signal_t"]), "zones": zones, "vwma": vwma}
+        r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": sorted(trades, key=lambda t: t["signal_t"]), "zones": zones, "vwma": vwma, "bands": bands}
     else:                                                                  # nothing applied: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
     today = await premarket.day_levels(price_symbol(symbol), autotrader.now_ist().date(), hooks["history"])
@@ -1234,7 +1325,40 @@ class BacktestReq(BaseModel):
     rej_wick: float = Field(default=1.0, ge=0, le=10)
     max_trades: int = Field(default=1, ge=1, le=10)
     candle: Literal["any", "match"] = "any"
-    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb", "r_levels", "r_orbx"] = "cpr"
+    strategy: Literal["cpr", "vwap", "cpr_vwap", "cpr_vwap_late", "cpr_vwap_rules", "vwap_early", "vwap_simple", "cpr_vwap_ab", "vwap_trendline", "vwap_sr", "vwap_sr_cpr", "vwap_sr_stock", "smc", "liq", "ema", "vwma", "fib", "doc_gap_ce", "doc_gap_pe", "doc_fibpb_ce", "doc_fibpb_pe", "doc_failfib_pe", "doc_failfib_ce", "doc_e9v_ce", "doc_e9v_pe", "doc_band_ce", "doc_band_pe", "doc_brej_pe", "doc_brej_ce", "doc_pivot_pe", "r_cpr", "r_pivot", "r_smc", "r_orb", "r_cprorb", "r_levels", "r_orbx", "r_ce"] = "cpr"
+    ce_atr: int = Field(22, ge=1, le=500)
+    ce_mult: float = Field(3.0, ge=0.1, le=20)
+    ce_close: bool = True
+    ce_htf: bool = False
+    ce_htf_tf: Literal[15, 30, 60, 120, 240, 1440] = 240
+    ce_htf_len: int = Field(63, ge=1, le=200)
+    ce_adx: bool = False
+    ce_adx_min: float = Field(20.0, ge=0, le=100)
+    ce_adx_len: int = Field(14, ge=1, le=200)
+    ce_filter: Literal["none", "kalman", "llama"] = "none"
+    ce_filter_len: int = Field(20, ge=1, le=200)
+    ce_stop: Literal["atr", "line", "both"] = "atr"
+    ce_sl: float = Field(1.0, ge=0.1, le=20)
+    ce_tp1: float = Field(1.0, ge=0.1, le=50)
+    ce_tp2: float = Field(2.0, ge=0.1, le=50)
+    ce_tp3: float = Field(3.0, ge=0.1, le=50)
+    ce_book: Literal["half", "thirds", "tp1", "tp2", "tp3", "none"] = "half"
+    ce_be: bool = True
+    ce_flip: bool = True
+    ce_wm: bool = False
+    ce_wm_tol: float = Field(0.75, ge=0, le=10)
+    ce_wm_height: float = Field(1.0, ge=0, le=20)
+    ce_wm_wait: int = Field(15, ge=1, le=100)
+    ce_wm_recent: int = Field(10, ge=0, le=100)
+    ce_conf: bool = False
+    ce_conf_pct: float = Field(50.0, ge=1, le=100)
+    ce_conf_at: Literal["line", "close"] = "line"
+    ce_conf_wait: int = Field(5, ge=1, le=100)
+    ce_near: bool = False
+    ce_near_atr: float = Field(0.25, ge=0, le=10)
+    ce_near_by: Literal["clear", "close"] = "clear"
+    ce_near_wait: int = Field(10, ge=1, le=100)
+    ce_wide: float = Field(0.0, ge=0, le=50)
     smc_entry: Literal["choch", "all", "ob"] = "choch"
     smc_buffer: float = Field(default=5.0, ge=0, le=500)
     ema_buffer: float = Field(default=1.0, ge=0, le=500)
@@ -1314,6 +1438,13 @@ class BacktestReq(BaseModel):
     lot_qty: int = Field(default=0, ge=0, le=100000)                         # 0: the exchange lot size
     tf: Literal[1, 3, 5, 10, 15, 30, 60] = 5                                       # candle minutes (5 = the strategy)
 
+    @model_validator(mode="after")
+    def _targets_in_order(self):
+        used = [getattr(self, f"ce_tp{k}") for k, _ in chandelier.BOOK[self.ce_book]]
+        if self.strategy == chandelier.KEY and self.target_mode == "rule" and used != sorted(set(used)):
+            raise ValueError("Chandelier Exit: each target must be farther than the one before it.")
+        return self
+
     def settings(self) -> Settings:
         return Settings(**{f: getattr(self, f) for f in Settings.__dataclass_fields__})
 
@@ -1367,6 +1498,7 @@ async def _run(req: BacktestReq) -> None:
                 if req.strategy == "vwma" and ("fv" in candles[0] or first is None):                          # an index: from when there is volume to work with (None: never)
                     volume_from[sym] = cs._ist(first).date().isoformat() if first else None
             bars = resample(candles, req.tf, req.tf if req.tf in (1, 3) else 5)
+            bars = await settle(bars, sym, req, req.tf)
             r = await asyncio.to_thread(simulate, bars, und, qty, req.spread_pct, req.start, req.end, req.settings(), gate)
             data_to = max([data_to] + [c["t"] for c in bars if cs._ist(c).date() <= req.end])
             charts[sym] = {"bars": bars, "levels": {d["day"]: d["levels"] for d in r["days"]}, "weighted": und != cs.UNDERLYING, "tf": req.tf, "strategy": req.strategy, "zones": r.get("zones"), "und": und, "cfg": req.settings()}
@@ -1464,7 +1596,10 @@ def day_chart(c: dict, day: str) -> Optional[dict]:
         before = [x for d in days[max(0, k - 3): k] for x in by[d]]
         explain = doc_strategies.explain(cfg.strategy, by[want], before, scale(c["und"], by[want][0]["o"], cfg), cfg.doc_swing, cfg.doc_sd, c["und"] != cs.UNDERLYING, cfg.doc_flip, cfg.doc_half, cfg.doc_near)
     if cfg is not None and cfg.strategy in own_strategies.NAMES:             # the owner's strategies: only the lines their rules use
-        explain = own_strategies.drawing(cfg.strategy, by[want], by[days[k - 1]] if k else [], cfg.target_mode != "points")
+        if cfg.strategy == chandelier.KEY:
+            explain = {"own": True, "vwap": False, "steps": [], "lines": chandelier.drawing([x for d in days[: k + 1] for x in by[d]], cfg, want)}
+        else:
+            explain = own_strategies.drawing(cfg.strategy, by[want], by[days[k - 1]] if k else [], cfg.target_mode != "points")
     return {"explain": explain, "zones": zones, "ema": ema, "vwma": vwma, "day": day, "prev_day": days[k - 1].isoformat() if k else None, "tf": c["tf"], "levels": c["levels"].get(day),
             "candles": candles, "vwap": vwap}
 

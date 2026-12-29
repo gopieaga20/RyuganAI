@@ -105,6 +105,8 @@ export const ChartView = (() => {
       ema21: main.addLineSeries({ color: '#e879f9', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       vwmaFast: main.addLineSeries({ color: '#2962ff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       vwmaSlow: main.addLineSeries({ color: '#f23645', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      ceLong: main.addLineSeries({ color: '#26a69a', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
+      ceShort: main.addLineSeries({ color: '#ef5350', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       target: main.addLineSeries({ color: 'rgba(61,220,151,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
       stop: main.addLineSeries({ color: 'rgba(239,83,80,.9)', lineWidth: 1, lineStyle: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }),
     };
@@ -121,7 +123,7 @@ export const ChartView = (() => {
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
       if (seq !== loadSeq) return;                     // another symbol was picked while the answer was being read
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null, bands: d.bands || null };
       if (main && seq === loadSeq) render();
     } catch { /* no levels: the candles still show */ }
   }
@@ -144,6 +146,10 @@ export const ChartView = (() => {
     const vwma = state.cpr && cs.length ? vwmaOnCandles(state.cpr.vwma, cs) : [];
     lv.vwmaFast.setData(vwma.map(p => ({ time: p.time, value: p.fast })));
     lv.vwmaSlow.setData(vwma.map(p => ({ time: p.time, value: p.slow })));
+    // S8: the two Chandelier bands, on the timeframe the strategy runs on
+    const bands = state.cpr && cs.length ? vwmaOnCandles(state.cpr.bands, cs) : [];
+    lv.ceLong.setData(bands.map(p => ({ time: p.time, value: p.fast })));
+    lv.ceShort.setData(bands.map(p => ({ time: p.time, value: p.slow })));
     // each trade's stop and target, from entry to exit (gaps between trades)
     for (const key of ['stop', 'target']) {
     const pts = [];
