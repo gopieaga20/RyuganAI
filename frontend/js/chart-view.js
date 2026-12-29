@@ -13,9 +13,10 @@ import { paperTrades } from './trade-feed.js';
 import { createLevelLines, levelsOfDay, signalMarks, emaLines, vwmaOnCandles } from './day-levels.js';
 import { createZoneLayer, zoneBoxes, sweepMarks } from './zone-layer.js';
 import { createTradeBox, pickTrade, roomFor } from './trade-box.js';
-import { strategyQuery } from './chart-strategy.js';
+import { strategyQuery, chosen } from './chart-strategy.js';
 import { indicatorMarks } from './indicator-marks.js';
 
+const CHART_MINUTES = { '1m': 1, '3m': 3, '5m': 5, '15m': 15, '1h': 60 };
 const IST_SHIFT = 19800;   // lightweight-charts draws UTC; shift so the axis reads IST
 
 export const CHART_OVERLAYS = [
@@ -122,11 +123,11 @@ export const ChartView = (() => {
     if (!state.tf.intraday) return;
     const days = state.tf.interval === '1m' ? 5 : state.tf.interval === '5m' ? 10 : 30;
     try {
-      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}${strategyQuery()}`, { cache: 'no-store' });
+      const r = await fetch(`${CONFIG.PROXY_BASE || ''}/api/cpr/history?symbol=${encodeURIComponent(sym)}&days=${days}${strategyQuery(CHART_MINUTES[state.tf.key])}`, { cache: 'no-store' });
       if (!r.ok || seq !== loadSeq) return;
       const d = await r.json();
       if (seq !== loadSeq) return;                     // another symbol was picked while the answer was being read
-      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null, bands: d.bands || null };
+      state.cpr = { byDay: new Map(d.days.map(x => [x.day, x])), trades: d.trades, strategy: d.strategy || null, today: d.today || null, kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null, bands: d.bands || null, otherTf: d.other_tf || null };
       if (main && seq === loadSeq) {
         render();
         const seen = main.timeScale().getVisibleLogicalRange();
@@ -227,6 +228,8 @@ export const ChartView = (() => {
     const L = state.cpr?.byDay.get(dayOf(c))?.levels;
     if (L && state.overlays.cpr) h += `<span class="lg-e50">CPR ${n2(L.bottom)}–${n2(L.top)}</span><span class="lg-e9">P ${n2(L.pivot)}</span>`;
     if (state.overlays.vwap && state.tf.intraday) { const vw = vwapIst(cs.slice(0, i + 1))[i]; if (Number.isFinite(vw)) h += `<span class="lg-vw">VWAP ${n2(vw)}</span>`; }
+    const x = state.cpr?.otherTf;
+    if (x && state.overlays.trades && !chosen().startsWith('builtin:')) h += `<span class="lg-e50">S8 on ${+x.shown}m candles; its alerts and paper trades use the saved ${x.saved.map(Number).join(', ')}m</span>`;
     legendEl.innerHTML = h;
   }
 

@@ -1238,11 +1238,22 @@ async def last_price(symbol: str):
     return {"symbol": symbol, "price": candles[-1]["c"]}
 
 
+def on_chart(runs: list, tf: int) -> tuple:
+    """S8 as TradingView shows it: on the candles of the chart that is open (tf minutes, 0 = not said) and every signal of the day. Its alerts and paper trades
+    keep the saved candle size. ([(name, settings, tf)], {"shown", "saved"} when that differs, else None)."""
+    if tf not in (1, 3, 5, 15, 60):
+        return runs, None
+    mine = [r for r in runs if r[1].strategy == chandelier.KEY]
+    out = [(n, replace(c, max_trades=1000), tf) if c.strategy == chandelier.KEY else (n, c, t) for n, c, t in runs]
+    saved = sorted({t for _, _, t in mine if t != tf})
+    return out, {"shown": tf, "saved": saved} if saved else None
+
+
 @router.get("/history")
-async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
+async def history(symbol: str, request: Request, days: int = 10, cfg: str = "", tf: int = 0):
     """For the charts: each session's CPR levels, today's pivots (the pre-market numbers) and the trades of the symbol's strategies (none when none is
     applied or chosen). days = calendar days of candles (max 60). cfg = one strategy's settings (JSON, the Backtest page's names, with "name") to show
-    instead; "kinds" names the strategies shown."""
+    instead; "kinds" names the strategies shown. tf = the chart's candles in minutes (on_chart)."""
     import premarket
     picked = None
     if cfg:
@@ -1267,6 +1278,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
         runs = []
     if runs and not picked:                                                    # the strategies applied live: as the alerts see them, every signal of the day (its own "trades a day" is for backtests)
         runs = [(n, replace(c, max_trades=1000), tf) for n, c, tf in runs]
+    runs, other_tf = on_chart(runs, tf)
     r = simulate(candles, und, lot)
     if runs:
         trades, zones, by_tf, vwma, bands = [], [], {5: candles}, None, None
@@ -1293,7 +1305,7 @@ async def history(symbol: str, request: Request, days: int = 10, cfg: str = ""):
     else:                                                                  # nothing applied: levels yes, trades no
         r = {"days": [{**d, "trade": None} for d in r["days"]], "trades": []}
     today = await premarket.day_levels(price_symbol(symbol), autotrader.now_ist().date(), hooks["history"])
-    return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "kinds": sorted({c.strategy for _, c, _ in runs}), "today": today, **r}
+    return {"symbol": symbol, "strategy": ", ".join(n for n, _, _ in runs) or None, "kinds": sorted({c.strategy for _, c, _ in runs}), "today": today, "other_tf": other_tf, **r}
 
 
 class BacktestReq(BaseModel):

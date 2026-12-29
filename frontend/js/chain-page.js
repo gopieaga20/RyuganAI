@@ -174,14 +174,15 @@ function paintTrades(side) {
 /** The day's pivots and the strategy signals of the picked symbol. */
 async function loadHistory() {
   const und = state.und, had = state.hist;
-  if (had?.und === und && Date.now() - had.at < HIST_MS) return;
-  state.hist = { und, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [], kinds: had?.und === und ? had.kinds : [], zones: had?.und === und ? had.zones : [], vwma: had?.und === und ? had.vwma : null };
+  const tf = TF_MIN[state.tf];
+  if (had?.und === und && had.tf === tf && Date.now() - had.at < HIST_MS) return;
+  state.hist = { und, tf, at: Date.now(), today: had?.und === und ? had.today : null, trades: had?.und === und ? had.trades : [], kinds: had?.und === und ? had.kinds : [], zones: had?.und === und ? had.zones : [], vwma: had?.und === und ? had.vwma : null };
   try {
-    const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5${strategyQuery()}`, { cache: 'no-store' });
+    const r = await fetch(`${base()}/api/cpr/history?symbol=${encodeURIComponent(undName())}&days=5${strategyQuery(tf)}`, { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
-    if (state.und !== und) return;
-    state.hist = { und, at: Date.now(), today: d.today || null, trades: d.trades || [], kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
+    if (state.und !== und || TF_MIN[state.tf] !== tf) return;
+    state.hist = { und, tf, at: Date.now(), today: d.today || null, trades: d.trades || [], kinds: d.kinds || [], zones: d.zones || [], vwma: d.vwma || null };
     for (const side of ['U', 'CE', 'PE']) paintTrades(side);
   } catch { /* the candles still show */ }
 }

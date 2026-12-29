@@ -4,7 +4,7 @@
 import { CONFIG } from './config.js';
 import { DOM } from './dom-utils.js';
 import { createSymbolPicker } from './symbol-picker.js';
-import { OWN_NAMES, OWN_SETTINGS, isOwn, SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, inUnit, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
+import { OWN_NAMES, OWN_SETTINGS, S8_SETTINGS, isOwn, SLTP_DEFAULTS, sltpText, formProblem, DISTANCE_KEYS, convertDistance, inUnit, progressPct, elapsedText, istDate, coverText, CHART_DISTANCES, tradeSide, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, docConditions, volumeText, isSr, isDoc, liveProblem } from './backtest-utils.js';
 import { ContractPicker } from './backtest-options.js';
 import { contractTitle } from './chain-utils.js';
 import { BacktestChart } from './backtest-chart.js';
@@ -245,8 +245,9 @@ function resetSltp() {                                   // the live rules, show
   if ($('cbt-strategy').value !== 'cpr') setField('cbt-stop-mode', 'vwap');     // as when the strategy is picked from the list
   srSettings(); showSltp(); showUnit();
 }
+let wasS8 = false;
 let wasSr = false, wasSmc = false;                      // wasSmc: a strategy with its own stop (Smart Money Concepts, order block + FVG + liquidity)
-const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, OWN_SETTINGS])) };
+const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, k === 'r_ce' ? S8_SETTINGS : OWN_SETTINGS])) };
 const CE_KEEP = new Set(['cbt-first', 'cbt-last', 'cbt-max-trades']);        // S8 shows these too
 const OWN_KEEP = new Set(['cbt-unit', 'cbt-preset', 'cbt-preset-load', 'cbt-max-open', 'cbt-preset-save', 'cbt-opt-mode', 'cbt-opt-exits', 'cbt-opt-offset', 'cbt-opt-und', 'cbt-opt-expiry', 'cbt-opt-strike', 'cbt-opt-side',
   'cbt-strategy', 'cbt-from', 'cbt-to', 'cbt-tf', 'cbt-quick', 'cbt-spread', 'cbt-lots', 'cbt-lot-qty', 'cbt-stop-mode', 'cbt-stop-pts', 'cbt-target-mode', 'cbt-target-pts', 'cbt-own-max-away', 'cbt-own-retest', 'cbt-own-skip-shapes', 'cbt-own-break', 'cbt-own-vol', 'cbt-own-sr-near', 'cbt-own-colour', 'cbt-own-body', 'cbt-own-reverse', 'cbt-own-buffer', 'cbt-own-inside', 'cbt-own-pa-entry', 'cbt-own-pa-exit', 'cbt-own-trail', 'cbt-own-half']);
@@ -278,7 +279,9 @@ function showEma(ema, fixed) {
 const optionTf = () => isSr($('cbt-strategy').value) ? '1' : '5';
 /** Picking VWAP + support / resistance sets its own stop, target, trades a day and last time; leaving it puts the usual ones back. */
 function srSettings() {
-  const sr = isSr($('cbt-strategy').value);
+  const sr = isSr($('cbt-strategy').value), s8 = $('cbt-strategy').value === 'r_ce';
+  if (wasS8 && !s8) setField('cbt-first', '09:30');                  // S8's own start
+  wasS8 = s8;
   if (wasSmc && !OWN[$('cbt-strategy').value] && !sr) {              // leaving one of them: the usual settings again
     setField('cbt-stop-mode', $('cbt-strategy').value !== 'cpr' ? 'vwap' : 'sweep'); setField('cbt-target-mode', SLTP_DEFAULTS.target_mode);
     setField('cbt-max-trades', SLTP_DEFAULTS.max_trades); setField('cbt-room', SLTP_DEFAULTS.room_min);

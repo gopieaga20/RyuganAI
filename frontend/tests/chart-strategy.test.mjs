@@ -44,3 +44,8 @@ test('the two lists: one holds the choice, the other is empty', () => {
   assert.deepEqual(listValues('saved:Gone', [], builtins), { saved: 'all', builtin: '' });
   assert.deepEqual(listValues('builtin:nothing', [], builtins), { saved: 'all', builtin: '' });
 });
+
+test('S8 starts with the market, the other own strategies at their usual time', () => {
+  assert.equal(builtinSettings('r_ce').first_entry, '09:15');
+  assert.equal(builtinSettings('r_orbx').first_entry, '09:30');
+});

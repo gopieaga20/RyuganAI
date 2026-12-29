@@ -110,6 +110,8 @@ export const isSr = s => s === 'vwap_sr' || s === 'vwap_sr_cpr' || s === 'vwap_s
 /** The latest "no new trades after" time a strategy can use: the two with their own entry rules and the five built on candles run to 15:00; the CPR / VWAP signal strategies stop at 14:30. */
 export const lastEntry = st => isSr(st) || isDoc(st) || isOwn(st) || ['smc', 'liq', 'ema', 'vwma', 'fib'].includes(st) ? '15:00' : '14:30';
 /** What picking VWAP + support / resistance sets, so a run matches its Telegram alerts (one CE and one PE a day). */
+/** S8 starts with the market, as its TradingView script does. */
+export const S8_SETTINGS = { ...OWN_SETTINGS, first_entry: '09:15' };
 export const SR_SETTINGS = { stop_mode: 'rule', target_mode: 'rule', max_trades: 2, last_signal: '15:00' };
 /** What picking Smart Money Concepts + VWAP sets: the order block's stop, a target of 2x the risk. */
 export const SMC_SETTINGS = { stop_mode: 'rule', target_mode: 'rr', target_rr: 2, max_trades: 2, room_min: 0, last_signal: '14:30' };

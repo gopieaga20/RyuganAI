@@ -2,10 +2,10 @@
 /* The "Strategy" picker of the Dashboard and Option chain charts: your chosen (or approved) strategies, any saved Backtest setting, or any built-in strategy
    with the settings the Backtest page starts it with. The picked one goes to GET /api/cpr/history as `cfg`; the choice is remembered in this browser. */
 import { CONFIG } from './config.js';
-import { inUnit, SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, OWN_NAMES, OWN_SETTINGS, isSr } from './backtest-utils.js';
+import { inUnit, SLTP_DEFAULTS, SR_SETTINGS, SMC_SETTINGS, LIQ_SETTINGS, EMA_SETTINGS, VWMA_SETTINGS, FIB_SETTINGS, DOC_SETTINGS, DOC_NAMES, OWN_NAMES, OWN_SETTINGS, S8_SETTINGS, isSr } from './backtest-utils.js';
 
 const KEY = 'ryugan_chart_strategy';
-const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, OWN_SETTINGS])) };
+const OWN = { smc: SMC_SETTINGS, liq: LIQ_SETTINGS, ema: EMA_SETTINGS, vwma: VWMA_SETTINGS, fib: FIB_SETTINGS, ...Object.fromEntries(Object.keys(DOC_NAMES).map(k => [k, DOC_SETTINGS])), ...Object.fromEntries(Object.keys(OWN_NAMES).map(k => [k, k === 'r_ce' ? S8_SETTINGS : OWN_SETTINGS])) };
 const listeners = [];
 let presets = [];
 let hidden = [];                                  // built-ins removed on the Indicator page
@@ -35,12 +35,13 @@ export function chosenSettings(value = read(), saved = presets, label = v => v) 
 
 export const builtins = () => [...document.querySelectorAll('#cbt-strategy option')].filter(o => o.value !== 'vwap_trendline' && o.value !== 'cpr').map(o => [o.value, o.textContent.replace('(installed)', '').trim()]);
 
-/** The extra part of the history request. A saved setting's symbols and dates are not sent. */
-export function strategyQuery() {
+/** The extra part of the history request. A saved setting's symbols and dates are not sent. minutes: the chart's candles, which S8 is worked out on. */
+export function strategyQuery(minutes = 0) {
+  const tf = minutes ? `&tf=${minutes}` : '';
   const s = chosenSettings(read(), presets, id => builtins().find(([v]) => v === id)?.[1] || id);
-  if (!s) return '';
+  if (!s) return tf;
   const { symbols, sector_list, start, end, ...cfg } = s;
-  return `&cfg=${encodeURIComponent(JSON.stringify(cfg))}`;
+  return `${tf}&cfg=${encodeURIComponent(JSON.stringify(cfg))}`;
 }
 
 /** What each of the two lists shows for a choice: one of them has it, the other stands on its "—" (value ''). A built-in saved under its own name shows as saved. */

@@ -288,3 +288,19 @@ def test_the_chart_gets_all_three_levels_of_a_trade():
     assert not any(x["book"] for t in cb.simulate(cs, "NIFTY", 65, 0.5, cfg=cfg(ce_book="none"))["trades"] for x in t["plan"])
     fixed = cb.simulate(cs, "NIFTY", 65, 0.5, cfg=cfg(target_mode="points", target_pts=40))["trades"]
     assert fixed and all(len(t["plan"]) == 1 and abs(t["plan"][0]["price"] - t["target"]) < 0.02 for t in fixed)
+
+
+def test_the_chart_shows_s8_on_its_own_candles_and_every_signal():
+    s8, other = cfg(max_trades=1), cb.Settings(strategy="vwap", max_trades=2)
+    runs = [("mine", s8, 5), ("other", other, 5)]
+    got, note = cb.on_chart(runs, 1)
+    assert [(n, c.max_trades, tf) for n, c, tf in got] == [("mine", 1000, 1), ("other", 2, 5)] and note == {"shown": 1, "saved": [5]}
+    assert cb.on_chart(runs, 5)[1] is None and cb.on_chart(runs, 5)[0][0][1].max_trades == 1000
+    assert cb.on_chart(runs, 0) == (runs, None) and cb.on_chart(runs, 240) == (runs, None)      # not said, or no such candles
+
+
+def test_a_signal_before_half_past_nine_needs_the_earlier_start():
+    today = [{**bar(i, 100, 101, 99, 100), "t": int(dt.datetime(2026, 12, 29, 9, 15, tzinfo=ds._IST).timestamp()) + i * 60} for i in range(30)]
+    s = st(30)
+    s[13]["turn"] = True                                                       # 09:28, entry 09:29
+    assert ce.day_trades(cfg(), today, s, 1.0) == [] and len(ce.day_trades(cfg(first_entry="09:15"), today, s, 1.0)) == 1
